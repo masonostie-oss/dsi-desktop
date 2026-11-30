@@ -1,7 +1,10 @@
-// DSi desktop - step 3: bottom-screen keyboard + pad toggle, typing in Notes.
+// DSi desktop - step 4: SD card file browser (Finder-style window).
 // Both screens are 256x192 8-bit bitmaps with 2 colors, drawn via back buffers.
 
 #include <nds.h>
+#include <fat.h>
+#include <dirent.h>
+#include <unistd.h>
 #include <string.h>
 #include "icons.h"
 
@@ -37,8 +40,8 @@ static int in_rect(int x, int y, int rx, int ry, int rw, int rh)
 
 // ---------------------------------------------------------------- font
 // 3x5 font. Each row is 3 bits, bit 2 = left pixel.
-// Order: A-Z, 0-9, '.', '-'
-static const u8 font[38][5] = {
+// Order: A-Z, 0-9, '.', '-', '_', ':', '/'
+static const u8 font[41][5] = {
     {2,5,7,5,5}, {6,5,6,5,6}, {3,4,4,4,3}, {6,5,5,5,6}, {7,4,6,4,7}, // A-E
     {7,4,6,4,4}, {3,4,5,5,3}, {5,5,7,5,5}, {7,2,2,2,7}, {1,1,1,5,2}, // F-J
     {5,5,6,5,5}, {4,4,4,4,7}, {5,7,7,5,5}, {6,5,5,5,5}, {2,5,5,5,2}, // K-O
@@ -47,8 +50,23 @@ static const u8 font[38][5] = {
     {7,1,2,4,7},                                                      // Z
     {7,5,5,5,7}, {2,6,2,2,7}, {6,1,2,4,7}, {6,1,2,1,6}, {5,5,7,1,1}, // 0-4
     {7,4,6,1,6}, {3,4,7,5,7}, {7,1,2,2,2}, {7,5,7,5,7}, {7,5,7,1,6}, // 5-9
-    {0,0,0,0,2}, {0,0,7,0,0},                                         // . -
+    {0,0,0,0,2}, {0,0,7,0,0}, {0,0,0,0,7}, {0,2,0,2,0}, {1,1,2,4,4}, // . - _ : /
 };
+
+static int glyph_index(char ch)
+{
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+    if (ch >= '0' && ch <= '9') return 26 + (ch - '0');
+    switch (ch) {
+        case '.': return 36;
+        case '-': return 37;
+        case '_': return 38;
+        case ':': return 39;
+        case '/': return 40;
+    }
+    return -1;
+}
 
 static int text_w_s(const char *s, int sc)
 {
@@ -59,15 +77,8 @@ static int text_w_s(const char *s, int sc)
 static void text_s(int x, int y, const char *s, u8 c, int sc)
 {
     for (; *s; s++, x += 4 * sc) {
-        char ch = *s;
-        int g = -1;
-        if (ch >= 'a' && ch <= 'z') ch -= 32;
-        if (ch >= 'A' && ch <= 'Z')      g = ch - 'A';
-        else if (ch >= '0' && ch <= '9') g = 26 + (ch - '0');
-        else if (ch == '.')              g = 36;
-        else if (ch == '-')              g = 37;
+        int g = glyph_index(*s);
         if (g < 0) continue;
-
         for (int j = 0; j < 5; j++)
             for (int i = 0; i < 3; i++)
                 if ((font[g][j] >> (2 - i)) & 1)
@@ -130,6 +141,75 @@ static void note_type(char c)
     }
 }
 
+// ---------------------------------------------------------------- file browser
+#define MAX_ENTS 128
+#define NAME_MAX_LEN 40
+
+typedef struct {
+    char name[NAME_MAX_LEN];
+    u8 dir;
+} Ent;
+
+static Ent ents[MAX_ENTS];
+static int nents = 0;
+static int fscroll = 0;
+static int fsel = -1;
+static char cwd_str[160] = "";
+static int sd_ok = 0;
+
+static int at_root(void)
+{
+    // paths look like "sd:/" or "fat:/" at the root
+    const char *colon = strchr(cwd_str, ':');
+    if (!colon) return 1;
+    return colon[1] == 0 || (colon[1] == '/' && colon[2] == 0);
+}
+
+static void add_ent(const char *name, int dir)
+{
+    if (nents >= MAX_ENTS) return;
+    strncpy(ents[nents].name, name, NAME_MAX_LEN - 1);
+    ents[nents].name[NAME_MAX_LEN - 1] = 0;
+    ents[nents].dir = (u8)dir;
+    nents++;
+}
+
+static void load_dir(void)
+{
+    nents = 0;
+    fscroll = 0;
+    fsel = -1;
+
+    if (!getcwd(cwd_str, sizeof(cwd_str)))
+        strcpy(cwd_str, "?");
+
+    if (!at_root())
+        add_ent("..", 1);
+
+    DIR *d = opendir(".");
+    if (!d) return;
+
+    // pass 0: folders first, pass 1: files
+    for (int pass = 0; pass < 2; pass++) {
+        rewinddir(d);
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+                continue;
+            int is_dir = (e->d_type == DT_DIR);
+            if (is_dir == (pass == 0))
+                add_ent(e->d_name, is_dir);
+        }
+    }
+    closedir(d);
+}
+
+static void enter_dir(const char *name)
+{
+    if (chdir(name) == 0)
+        load_dir();
+}
+
 // ---------------------------------------------------------------- window
 typedef struct {
     int open;
@@ -138,9 +218,93 @@ typedef struct {
 } Window;
 
 #define TITLE_H 11
+#define ROW_H 8
 
 static Window win = { 0, 60, 40, 130, 90, "" };
 static int frame = 0;
+
+static int win_is_finder(void)
+{
+    return win.open && strcmp(win.title, "SD CARD") == 0;
+}
+
+static int finder_list_y(void) { return win.y + TITLE_H + 12; }
+static int finder_rows(void)   { return (win.h - TITLE_H - 12 - 4) / ROW_H; }
+
+static void finder_clamp_scroll(void)
+{
+    int max = nents - finder_rows();
+    if (max < 0) max = 0;
+    if (fscroll > max) fscroll = max;
+    if (fscroll < 0) fscroll = 0;
+}
+
+static void draw_arrow_box(int bx, int by, int up)
+{
+    rect(bx, by, 10, 10, BLACK);
+    rect(bx + 1, by + 1, 8, 8, WHITE);
+    for (int r = 0; r < 4; r++) {
+        int row = up ? (by + 3 + r) : (by + 6 - r);
+        rect(bx + 4 - r, row, 2 * r + 2, 1, BLACK);
+    }
+}
+
+static void draw_finder_body(const Window *wn)
+{
+    int x = wn->x, y = wn->y, w = wn->w;
+
+    if (!sd_ok) {
+        text(x + 8, y + TITLE_H + 8, "NO SD CARD", BLACK);
+        return;
+    }
+
+    // path header
+    int max_chars = (w - 12) / 4;
+    int len = (int)strlen(cwd_str);
+    const char *shown = cwd_str;
+    if (len > max_chars) shown = cwd_str + (len - max_chars);
+    text(x + 6, y + TITLE_H + 3, shown, BLACK);
+    rect(x, y + TITLE_H + 10, w, 1, BLACK);
+
+    int list_y = finder_list_y();
+    int rows = finder_rows();
+    int name_chars = (w - 16 - 15) / 4;
+
+    for (int i = 0; i < rows; i++) {
+        int idx = fscroll + i;
+        if (idx >= nents) break;
+        int ry = list_y + i * ROW_H;
+        int sel = (idx == fsel);
+        u8 fg = sel ? WHITE : BLACK;
+        u8 bg = sel ? BLACK : WHITE;
+
+        rect(x + 2, ry, w - 16, ROW_H, bg);
+
+        if (ents[idx].dir) {
+            // folder glyph: tab + hollow body
+            rect(x + 5, ry + 1, 3, 1, fg);
+            rect(x + 5, ry + 2, 7, 5, fg);
+            rect(x + 6, ry + 3, 5, 3, bg);
+        } else {
+            // file glyph: hollow page
+            rect(x + 6, ry + 1, 5, 6, fg);
+            rect(x + 7, ry + 2, 3, 4, bg);
+        }
+
+        char buf[NAME_MAX_LEN];
+        strncpy(buf, ents[idx].name, NAME_MAX_LEN - 1);
+        buf[NAME_MAX_LEN - 1] = 0;
+        if (name_chars > 0 && name_chars < NAME_MAX_LEN) buf[name_chars] = 0;
+        text(x + 15, ry + 1, buf, fg);
+    }
+
+    if (nents == 0)
+        text(x + 8, list_y + 2, "EMPTY", BLACK);
+
+    // scroll arrows on the right edge
+    draw_arrow_box(x + w - 12, list_y, 1);
+    draw_arrow_box(x + w - 12, list_y + rows * ROW_H - 10, 0);
+}
 
 static void draw_notes_body(const Window *wn)
 {
@@ -152,7 +316,6 @@ static void draw_notes_body(const Window *wn)
     int col = 0, row = 0;
     for (int i = 0; i <= note_len; i++) {
         if (i == note_len) {
-            // blinking caret
             if ((frame >> 4) & 1)
                 rect(bx + col * 4, by + row * 7 + 5, 3, 1, BLACK);
             break;
@@ -199,8 +362,26 @@ static void draw_window(const Window *wn)
     // body
     if (strcmp(wn->title, "NOTES") == 0)
         draw_notes_body(wn);
+    else if (strcmp(wn->title, "SD CARD") == 0)
+        draw_finder_body(wn);
     else
         text(x + 8, y + TITLE_H + 8, "COMING SOON", BLACK);
+}
+
+static void open_window(const char *title)
+{
+    win.open = 1;
+    win.title = title;
+    win.x = 40;
+    win.y = 30;
+    if (strcmp(title, "SD CARD") == 0) {
+        win.w = 170;
+        win.h = 120;
+        if (sd_ok) load_dir();
+    } else {
+        win.w = 130;
+        win.h = 90;
+    }
 }
 
 // ---------------------------------------------------------------- cursor
@@ -259,7 +440,6 @@ static void build_keys(void)
             add_key(x0 + i * KEY_PITCH_X, y, KEY_W, rows[r][i], NULL, 2);
     }
 
-    // row 4: ZXCVBNM + DEL
     {
         const char *z = "ZXCVBNM";
         int y = KEY_TOP + 3 * KEY_PITCH_Y;
@@ -270,7 +450,6 @@ static void build_keys(void)
         add_key(x0 + 7 * KEY_PITCH_X, y, 2 * KEY_PITCH_X - 1, '\b', "DEL", 1);
     }
 
-    // row 5: SPACE + RETURN
     {
         int y = KEY_TOP + 4 * KEY_PITCH_Y;
         int sp_w = 6 * KEY_PITCH_X - 1;
@@ -329,14 +508,12 @@ static void render_bottom(int mode, int cx, int cy, int pressed)
         for (int i = 0; i < nkeys; i++)
             draw_key(&keys[i], i == pressed);
     } else {
-        // trackpad area: border + faint dots
         for (int y = TAB_H; y < H; y++)
             for (int x = 0; x < W; x++)
                 if ((x & 7) == 0 && (y & 7) == 0)
                     px(x, y, BLACK);
         rect(0, TAB_H, W, 1, BLACK);
 
-        // crosshair mirrors the cursor position on the top screen
         rect(cx - 5, cy - 1, 11, 3, WHITE);
         rect(cx - 1, cy - 5, 3, 11, WHITE);
         rect(cx - 4, cy, 9, 1, BLACK);
@@ -396,6 +573,7 @@ int main(void)
     BG_PALETTE_SUB[WHITE] = RGB15(31, 31, 31);
     BG_PALETTE_SUB[BLACK] = RGB15(0, 0, 0);
 
+    sd_ok = fatInitDefault();
     build_keys();
 
     int mode = MODE_KEYS;
@@ -404,6 +582,7 @@ int main(void)
 
     int dragging = 0, drag_dx = 0, drag_dy = 0;
     int last_icon = -1, last_click_frame = -1000;
+    int last_row = -1, last_row_frame = -1000;
     int touch_started_in_tabs = 0;
 
     while (1) {
@@ -449,6 +628,12 @@ int main(void)
         if (cy < 0) cy = 0;
         if (cy > H - 1) cy = H - 1;
 
+        // ---- A / B scroll the file list
+        if (win_is_finder()) {
+            if (down & KEY_A) { fscroll++; finder_clamp_scroll(); }
+            if (down & KEY_B) { fscroll--; finder_clamp_scroll(); }
+        }
+
         // ---- click (L)
         if (down & KEY_L) {
             int handled = 0;
@@ -461,6 +646,33 @@ int main(void)
                     dragging = 1;
                     drag_dx = cx - win.x;
                     drag_dy = cy - win.y;
+                } else if (win_is_finder() && sd_ok) {
+                    int ly = finder_list_y();
+                    int rows = finder_rows();
+                    if (in_rect(cx, cy, win.x + win.w - 12, ly, 10, 10)) {
+                        fscroll--;
+                        finder_clamp_scroll();
+                    } else if (in_rect(cx, cy, win.x + win.w - 12,
+                                       ly + rows * ROW_H - 10, 10, 10)) {
+                        fscroll++;
+                        finder_clamp_scroll();
+                    } else if (in_rect(cx, cy, win.x + 2, ly,
+                                       win.w - 16, rows * ROW_H)) {
+                        int idx = fscroll + (cy - ly) / ROW_H;
+                        if (idx < nents) {
+                            if (idx == last_row && frame - last_row_frame < 25 &&
+                                ents[idx].dir) {
+                                char name[NAME_MAX_LEN];
+                                strcpy(name, ents[idx].name);
+                                enter_dir(name);
+                                last_row = -1;
+                            } else {
+                                fsel = idx;
+                                last_row = idx;
+                                last_row_frame = frame;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -473,10 +685,7 @@ int main(void)
 
                 if (hit >= 0 && hit == last_icon &&
                     frame - last_click_frame < 25) {
-                    win.open = 1;
-                    win.title = icons[hit].name;
-                    win.x = 60;
-                    win.y = 40;
+                    open_window(icons[hit].name);
                 }
                 last_icon = hit;
                 last_click_frame = frame;
