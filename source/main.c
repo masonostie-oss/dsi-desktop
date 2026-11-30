@@ -1,10 +1,11 @@
-// DSi desktop - step 4: SD card file browser (Finder-style window).
+// DSi desktop - Notes can save/open .txt files on the SD card.
 // Both screens are 256x192 8-bit bitmaps with 2 colors, drawn via back buffers.
 
 #include <nds.h>
 #include <fat.h>
 #include <dirent.h>
 #include <unistd.h>
+#include <stdio.h>
 #include <string.h>
 #include "icons.h"
 
@@ -126,10 +127,29 @@ static void draw_icon_with_label(const Icon *ic, int selected)
     text(lx, ly, ic->name, selected ? WHITE : BLACK);
 }
 
+// ---------------------------------------------------------------- state
+static int frame = 0;
+static int sd_ok = 0;
+static char root_path[160] = "";   // where the SD card starts, ends with '/'
+
+// small status message shown in the Notes window
+static char status_msg[32] = "";
+static int status_until = 0;
+
+static void set_status(const char *s)
+{
+    size_t n = strlen(s);
+    if (n > sizeof(status_msg) - 1) n = sizeof(status_msg) - 1;
+    memcpy(status_msg, s, n);
+    status_msg[n] = 0;
+    status_until = frame + 120;
+}
+
 // ---------------------------------------------------------------- notes text
 #define NOTE_MAX 255
 static char note[NOTE_MAX + 1];
 static int note_len = 0;
+static char note_path[200] = "";   // empty = unsaved new note
 
 static void note_type(char c)
 {
@@ -139,6 +159,61 @@ static void note_type(char c)
         note[note_len++] = c;
         note[note_len] = 0;
     }
+}
+
+static void note_new(void)
+{
+    note_len = 0;
+    note[0] = 0;
+    note_path[0] = 0;
+    set_status("NEW NOTE");
+}
+
+static void note_save(void)
+{
+    if (!sd_ok) { set_status("NO SD CARD"); return; }
+
+    if (!note_path[0]) {
+        // pick the first free name: note1.txt, note2.txt, ...
+        for (int n = 1; n < 100; n++) {
+            snprintf(note_path, sizeof(note_path), "%snote%d.txt", root_path, n);
+            FILE *t = fopen(note_path, "r");
+            if (!t) break;
+            fclose(t);
+            note_path[0] = 0;
+        }
+        if (!note_path[0]) { set_status("TOO MANY NOTES"); return; }
+    }
+
+    FILE *f = fopen(note_path, "wb");
+    if (!f) { set_status("SAVE FAILED"); note_path[0] = 0; return; }
+    size_t wrote = fwrite(note, 1, (size_t)note_len, f);
+    fclose(f);
+    set_status(wrote == (size_t)note_len ? "SAVED" : "SAVE FAILED");
+}
+
+static int note_load(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { set_status("OPEN FAILED"); return 0; }
+
+    char buf[NOTE_MAX + 1];
+    size_t n = fread(buf, 1, NOTE_MAX, f);
+    fclose(f);
+
+    note_len = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (buf[i] == '\r') continue;                   // drop Windows CRs
+        if (buf[i] == '\n' || (buf[i] >= 32 && buf[i] < 127))
+            note[note_len++] = buf[i];
+    }
+    note[note_len] = 0;
+
+    size_t pl = strlen(path);
+    if (pl > sizeof(note_path) - 1) pl = sizeof(note_path) - 1;
+    memcpy(note_path, path, pl);
+    note_path[pl] = 0;
+    return 1;
 }
 
 // ---------------------------------------------------------------- file browser
@@ -155,7 +230,6 @@ static int nents = 0;
 static int fscroll = 0;
 static int fsel = -1;
 static char cwd_str[160] = "";
-static int sd_ok = 0;
 
 static int at_root(void)
 {
@@ -168,8 +242,10 @@ static int at_root(void)
 static void add_ent(const char *name, int dir)
 {
     if (nents >= MAX_ENTS) return;
-    strncpy(ents[nents].name, name, NAME_MAX_LEN - 1);
-    ents[nents].name[NAME_MAX_LEN - 1] = 0;
+    size_t n = strlen(name);
+    if (n > NAME_MAX_LEN - 1) n = NAME_MAX_LEN - 1;
+    memcpy(ents[nents].name, name, n);
+    ents[nents].name[n] = 0;
     ents[nents].dir = (u8)dir;
     nents++;
 }
@@ -210,6 +286,17 @@ static void enter_dir(const char *name)
         load_dir();
 }
 
+static int is_txt(const char *name)
+{
+    size_t n = strlen(name);
+    if (n < 5) return 0;
+    const char *e = name + n - 4;
+    return e[0] == '.' &&
+           (e[1] == 't' || e[1] == 'T') &&
+           (e[2] == 'x' || e[2] == 'X') &&
+           (e[3] == 't' || e[3] == 'T');
+}
+
 // ---------------------------------------------------------------- window
 typedef struct {
     int open;
@@ -221,11 +308,15 @@ typedef struct {
 #define ROW_H 8
 
 static Window win = { 0, 60, 40, 130, 90, "" };
-static int frame = 0;
 
 static int win_is_finder(void)
 {
     return win.open && strcmp(win.title, "SD CARD") == 0;
+}
+
+static int win_is_notes(void)
+{
+    return win.open && strcmp(win.title, "NOTES") == 0;
 }
 
 static int finder_list_y(void) { return win.y + TITLE_H + 12; }
@@ -258,7 +349,6 @@ static void draw_finder_body(const Window *wn)
         return;
     }
 
-    // path header
     int max_chars = (w - 12) / 4;
     int len = (int)strlen(cwd_str);
     const char *shown = cwd_str;
@@ -281,19 +371,19 @@ static void draw_finder_body(const Window *wn)
         rect(x + 2, ry, w - 16, ROW_H, bg);
 
         if (ents[idx].dir) {
-            // folder glyph: tab + hollow body
             rect(x + 5, ry + 1, 3, 1, fg);
             rect(x + 5, ry + 2, 7, 5, fg);
             rect(x + 6, ry + 3, 5, 3, bg);
         } else {
-            // file glyph: hollow page
             rect(x + 6, ry + 1, 5, 6, fg);
             rect(x + 7, ry + 2, 3, 4, bg);
         }
 
         char buf[NAME_MAX_LEN];
-        strncpy(buf, ents[idx].name, NAME_MAX_LEN - 1);
-        buf[NAME_MAX_LEN - 1] = 0;
+        size_t n = strlen(ents[idx].name);
+        if (n > NAME_MAX_LEN - 1) n = NAME_MAX_LEN - 1;
+        memcpy(buf, ents[idx].name, n);
+        buf[n] = 0;
         if (name_chars > 0 && name_chars < NAME_MAX_LEN) buf[name_chars] = 0;
         text(x + 15, ry + 1, buf, fg);
     }
@@ -301,17 +391,37 @@ static void draw_finder_body(const Window *wn)
     if (nents == 0)
         text(x + 8, list_y + 2, "EMPTY", BLACK);
 
-    // scroll arrows on the right edge
     draw_arrow_box(x + w - 12, list_y, 1);
     draw_arrow_box(x + w - 12, list_y + rows * ROW_H - 10, 0);
+}
+
+// Notes window buttons (positions relative to the window)
+#define NB_Y_FROM_BOTTOM 12
+#define NB_H 9
+#define NB_SAVE_X 6
+#define NB_SAVE_W 26
+#define NB_NEW_X 36
+#define NB_NEW_W 22
+
+static void draw_button(int x, int y, int w, const char *label)
+{
+    rect(x, y, w, NB_H, BLACK);
+    rect(x + 1, y + 1, w - 2, NB_H - 2, WHITE);
+    text(x + (w - text_w(label)) / 2, y + 2, label, BLACK);
+}
+
+static const char *file_name_of(const char *path)
+{
+    const char *s = strrchr(path, '/');
+    return s ? s + 1 : path;
 }
 
 static void draw_notes_body(const Window *wn)
 {
     int cols = (wn->w - 16) / 4;
-    int rows = (wn->h - TITLE_H - 12) / 7;
+    int rows = (wn->h - TITLE_H - 22) / 7;
     int bx = wn->x + 8;
-    int by = wn->y + TITLE_H + 6;
+    int by = wn->y + TITLE_H + 5;
 
     int col = 0, row = 0;
     for (int i = 0; i <= note_len; i++) {
@@ -328,6 +438,25 @@ static void draw_notes_body(const Window *wn)
         text(bx + col * 4, by + row * 7, s, BLACK);
         col++;
     }
+
+    // button row
+    int ty = wn->y + wn->h - NB_Y_FROM_BOTTOM;
+    rect(wn->x, ty - 3, wn->w, 1, BLACK);
+    draw_button(wn->x + NB_SAVE_X, ty, NB_SAVE_W, "SAVE");
+    draw_button(wn->x + NB_NEW_X, ty, NB_NEW_W, "NEW");
+
+    // status text: message if recent, otherwise the file name
+    const char *msg = (frame < status_until) ? status_msg
+                    : (note_path[0] ? file_name_of(note_path) : "UNSAVED");
+    char shown[24];
+    size_t n = strlen(msg);
+    int fit = (wn->w - (NB_NEW_X + NB_NEW_W + 12)) / 4;
+    if (fit < 1) fit = 1;
+    if (fit > (int)sizeof(shown) - 1) fit = (int)sizeof(shown) - 1;
+    if ((int)n > fit) n = (size_t)fit;
+    memcpy(shown, msg, n);
+    shown[n] = 0;
+    text(wn->x + NB_NEW_X + NB_NEW_W + 6, ty + 2, shown, BLACK);
 }
 
 static void draw_window(const Window *wn)
@@ -335,7 +464,6 @@ static void draw_window(const Window *wn)
     if (!wn->open) return;
     int x = wn->x, y = wn->y, w = wn->w, h = wn->h;
 
-    // shadow, body, 1px border
     rect(x + 2, y + 2, w, h, BLACK);
     rect(x, y, w, h, WHITE);
     rect(x, y, w, 1, BLACK);
@@ -343,23 +471,19 @@ static void draw_window(const Window *wn)
     rect(x, y, 1, h, BLACK);
     rect(x + w - 1, y, 1, h, BLACK);
 
-    // title bar: stripes + line underneath
     for (int s = 2; s <= 8; s += 2)
         rect(x + 1, y + s, w - 2, 1, BLACK);
     rect(x, y + TITLE_H - 1, w, 1, BLACK);
 
-    // close box (7x7, hollow) with a white gap around it
     rect(x + 5, y + 1, 9, 9, WHITE);
     rect(x + 6, y + 2, 7, 7, BLACK);
     rect(x + 7, y + 3, 5, 5, WHITE);
 
-    // centered title on a white patch
     int tw = text_w(wn->title);
     int tx = x + (w - tw) / 2;
     rect(tx - 3, y + 1, tw + 6, 9, WHITE);
     text(tx, y + 3, wn->title, BLACK);
 
-    // body
     if (strcmp(wn->title, "NOTES") == 0)
         draw_notes_body(wn);
     else if (strcmp(wn->title, "SD CARD") == 0)
@@ -382,6 +506,18 @@ static void open_window(const char *title)
         win.w = 130;
         win.h = 90;
     }
+}
+
+// Build "<cwd>/<name>" and open it in Notes.
+static void open_text_file(const char *name)
+{
+    char path[200];
+    size_t cl = strlen(cwd_str);
+    const char *sep = (cl > 0 && cwd_str[cl - 1] == '/') ? "" : "/";
+    snprintf(path, sizeof(path), "%s%s%s", cwd_str, sep, name);
+
+    open_window("NOTES");
+    note_load(path);
 }
 
 // ---------------------------------------------------------------- cursor
@@ -538,7 +674,6 @@ static void render_top(int cx, int cy, int sel)
         for (int x = 0; x < W; x++)
             back_top[y * W + x] = ((x & 1) && (y & 1)) ? BLACK : WHITE;
 
-    // menu bar
     rect(0, 0, W, MENU_H - 1, WHITE);
     rect(0, MENU_H - 1, W, 1, BLACK);
     rect(6, 3, 5, 5, BLACK);
@@ -574,6 +709,13 @@ int main(void)
     BG_PALETTE_SUB[BLACK] = RGB15(0, 0, 0);
 
     sd_ok = fatInitDefault();
+    if (sd_ok && getcwd(root_path, sizeof(root_path) - 2)) {
+        size_t rl = strlen(root_path);
+        if (rl > 0 && root_path[rl - 1] != '/') {
+            root_path[rl] = '/';
+            root_path[rl + 1] = 0;
+        }
+    }
     build_keys();
 
     int mode = MODE_KEYS;
@@ -646,6 +788,12 @@ int main(void)
                     dragging = 1;
                     drag_dx = cx - win.x;
                     drag_dy = cy - win.y;
+                } else if (win_is_notes()) {
+                    int ty = win.y + win.h - NB_Y_FROM_BOTTOM;
+                    if (in_rect(cx, cy, win.x + NB_SAVE_X, ty, NB_SAVE_W, NB_H))
+                        note_save();
+                    else if (in_rect(cx, cy, win.x + NB_NEW_X, ty, NB_NEW_W, NB_H))
+                        note_new();
                 } else if (win_is_finder() && sd_ok) {
                     int ly = finder_list_y();
                     int rows = finder_rows();
@@ -660,11 +808,13 @@ int main(void)
                                        win.w - 16, rows * ROW_H)) {
                         int idx = fscroll + (cy - ly) / ROW_H;
                         if (idx < nents) {
-                            if (idx == last_row && frame - last_row_frame < 25 &&
-                                ents[idx].dir) {
+                            if (idx == last_row && frame - last_row_frame < 25) {
                                 char name[NAME_MAX_LEN];
                                 strcpy(name, ents[idx].name);
-                                enter_dir(name);
+                                if (ents[idx].dir)
+                                    enter_dir(name);
+                                else if (is_txt(name))
+                                    open_text_file(name);
                                 last_row = -1;
                             } else {
                                 fsel = idx;
