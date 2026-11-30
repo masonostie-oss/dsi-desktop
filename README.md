@@ -35,7 +35,7 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
    make
    ```
 
-3. Run the resulting `.nds` file in melonDS, or copy it to your DSi's SD card and launch it from TWiLight Menu++.
+3. Run the resulting `.nds` file in melonDS (will need to be properly set up for dsi for certain features), or copy it to your DSi's SD card and launch it from TWiLight Menu++.
 
 ## Project layout
 
