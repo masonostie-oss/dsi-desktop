@@ -11,11 +11,11 @@ ARM_NONE_EABI_PATH	?= $(WONDERFUL_TOOLCHAIN)/toolchain/gcc-arm-none-eabi/bin/
 # User config
 # ===========
 
-NAME		:= template_arm9
+NAME            := dsi-desktop
 
-GAME_TITLE	:= ARM9 only template
-GAME_SUBTITLE	:= Built with BlocksDS
-GAME_AUTHOR	:= blocksds.skylyrac.net
+GAME_TITLE   := DSi Desktop
+GAME_SUBTITLE := Mac-style desktop shell
+GAME_AUTHOR  := Mason
 GAME_ICON	:= icon.gif
 
 # A compile_commands.json file is created if this is set to 1
@@ -34,16 +34,16 @@ SDIMAGE		:= image.bin
 
 SOURCEDIRS	:= source
 INCLUDEDIRS	:=
-GFXDIRS		:= graphics
-BINDIRS		:= data
-AUDIODIRS	:= audio
+GFXDIRS         :=
+BINDIRS         :=
+AUDIODIRS       :=
 # List of folders to combine into the root of NitroFS:
 NITROFSDIR	:=
 
 # Defines passed to all files
 # ---------------------------
 
-DEFINES		:= -DSAMPLE_DEFINE -DSAMPLE_DEFINE_WITH_VALUE=123
+DEFINES         :=
 
 # Libraries
 # ---------
@@ -120,7 +120,7 @@ SOURCES_CPP	+= $(shell find -L $(SOURCEDIRS) -name "*.cpp")
 # Compiler and linker flags
 # -------------------------
 
-DEFINES		+= -D__NDS__ -D__BLOCKSDS__ -DARM9
+DEFINES         :=
 
 ARCH		:= -mthumb -mcpu=arm946e-s+nofp
 
