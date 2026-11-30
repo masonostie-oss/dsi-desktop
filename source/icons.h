@@ -1,0 +1,92 @@
+// icons.h - 11x11 1-bit icons, one u16 per row.
+// Bit 10 = leftmost pixel (x=0), bit 0 = x=10. 1 = black.
+// Pixel test: (icon[y] >> (10 - x)) & 1
+#pragma once
+#include <stdint.h>
+
+#define ICON_W 11
+#define ICON_H 11
+
+// trash
+//       ###    
+//    ######### 
+//     #######  
+//     # # # #  
+//     # # # #  
+//     # # # #  
+//     # # # #  
+//     # # # #  
+//     # # # #  
+//     # # # #  
+//     #######  
+static const uint16_t icon_trash[ICON_H] = { 0x070, 0x3FE, 0x1FC, 0x154, 0x154, 0x154, 0x154, 0x154, 0x154, 0x154, 0x1FC };
+
+// hdd
+//              
+//    ######### 
+//   #         #
+//   #         #
+//   #         #
+//   ###########
+//   #         #
+//   # ####  # #
+//   #         #
+//   ###########
+//              
+static const uint16_t icon_hdd[ICON_H] = { 0x000, 0x3FE, 0x401, 0x401, 0x401, 0x7FF, 0x401, 0x5E5, 0x401, 0x7FF, 0x000 };
+
+// notes
+//    #######   
+//    #     ##  
+//    #     ### 
+//    #       # 
+//    #       # 
+//    # ####  # 
+//    #       # 
+//    # ####  # 
+//    #       # 
+//    # ##    # 
+//    ######### 
+static const uint16_t icon_notes[ICON_H] = { 0x3F8, 0x20C, 0x20E, 0x202, 0x202, 0x2F2, 0x202, 0x2F2, 0x202, 0x2C2, 0x3FE };
+
+// camera
+//              
+//      #####   
+//   ###########
+//   #         #
+//   #   ###   #
+//   #  #   #  #
+//   #  #   #  #
+//   #  #   #  #
+//   #   ###   #
+//   #         #
+//   ###########
+static const uint16_t icon_camera[ICON_H] = { 0x000, 0x0F8, 0x7FF, 0x401, 0x471, 0x489, 0x489, 0x489, 0x471, 0x401, 0x7FF };
+
+// paint
+//            ##
+//           ###
+//          ### 
+//         ###  
+//        ###   
+//       #####  
+//     ####     
+//    #####     
+//    ###       
+//   ##         
+//              
+static const uint16_t icon_paint[ICON_H] = { 0x003, 0x007, 0x00E, 0x01C, 0x038, 0x07C, 0x1E0, 0x3E0, 0x380, 0x600, 0x000 };
+
+// sound
+//              
+//        #   # 
+//       ##  # #
+//    #### # # #
+//    #  # # # #
+//    #  # # # #
+//    #  # # # #
+//    #### # # #
+//       ##  # #
+//        #   # 
+//              
+static const uint16_t icon_sound[ICON_H] = { 0x000, 0x022, 0x065, 0x3D5, 0x255, 0x255, 0x255, 0x3D5, 0x065, 0x022, 0x000 };
