@@ -7,6 +7,8 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <stdlib.h>
 #include "icons.h"
 
 #define W 256
@@ -735,6 +737,8 @@ int main(void)
 
         if (down & KEY_SELECT)
             mode = (mode == MODE_KEYS) ? MODE_PAD : MODE_KEYS;
+        if (down & KEY_START) exit(0);
+        if (down & KEY_START) exit(0);
 
         // ---- stylus
         int pressed_key = -1;
