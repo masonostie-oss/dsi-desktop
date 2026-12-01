@@ -8,7 +8,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include <stdlib.h>
 #include "icons.h"
 
 #define W 256
@@ -510,7 +509,7 @@ static void open_window(const char *title)
     }
 }
 
-// Build "<cwd>/<name>" and open it in Notes.
+// Build "<cwd>/<n>" and open it in Notes.
 static void open_text_file(const char *name)
 {
     char path[200];
@@ -737,7 +736,6 @@ int main(void)
 
         if (down & KEY_SELECT)
             mode = (mode == MODE_KEYS) ? MODE_PAD : MODE_KEYS;
-        if (down & KEY_START) exit(0);
         if (down & KEY_START) exit(0);
 
         // ---- stylus

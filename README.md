@@ -11,42 +11,50 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 - Top screen: menu bar, dotted desktop pattern, six labelled icons, arrow cursor
 - Draggable windows with a striped title bar and close box
 - Bottom screen: on-screen keyboard and an absolute-position trackpad, with a KEYS/PAD tab to switch
-- Notes window you can type into
-- SD card browser: lists folders and files and lets you navigate into folders
+- Notes window you can type into, with SAVE and NEW buttons (saves noteN.txt to the SD card)
+- SD card browser: navigate folders, and double-click a .txt file to open it in Notes
 
 ## Controls
 
-| Input | Action |
-| --- | --- |
-| Stylus (Pad mode) | Move the cursor to the touched position |
-| Stylus (Keys mode) | Tap keys on the keyboard |
-| L | Click. Press twice quickly to open an icon or folder |
-| Hold L on a title bar | Drag the window |
-| D-pad | Nudge the cursor |
-| SELECT | Switch between Keys and Pad |
-| A / B | Scroll the file list down / up |
+| Input                 | Action                                               |
+| --------------------- | ---------------------------------------------------- |
+| Stylus (Pad mode)     | Move the cursor to the touched position              |
+| Stylus (Keys mode)    | Tap keys on the keyboard                             |
+| L                     | Click. Press twice quickly to open an icon or folder |
+| Hold L on a title bar | Drag the window                                      |
+| D-pad                 | Nudge the cursor                                     |
+| SELECT                | Switch between Keys and Pad                          |
+| A / B                 | Scroll the file list down / up                       |
+| START                 | Exit back to TWiLight Menu++                         |
 
 ## Building
 
 1. Install the [Wonderful Toolchain](https://wonderful.asie.pl/) and BlocksDS (see the [BlocksDS setup docs](https://blocksds.github.io/docs/)).
+
 2. Open a Wonderful Toolchain shell and run:
 
-   ```sh
+   ```
    make
    ```
 
 3. Run the resulting `.nds` file in melonDS (will need to be properly set up for dsi for certain features), or copy it to your DSi's SD card and launch it from TWiLight Menu++.
 
+## Running as your DSi's startup app
+
+In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-desktop.nds in TWiLight Menu++. TWiLight then launches the desktop on boot, and START relaunches it.
+
 ## Project layout
 
-- `source/main.c`: the desktop, input and file browser
-- `source/icons.h`: the 11x11 icons as one `u16` per row (bit 10 is the leftmost pixel)
+- `arm9/source/main.c`: the desktop, input, Notes and file browser
+- `arm9/source/icons.h`: the 11x11 icons as one `u16` per row (bit 10 is the leftmost pixel)
+- `arm7/source/main.c`: the ARM7 core, based on the BlocksDS `rom_combined` template (Zlib license, copyright header kept). It is a separate file so a loader can be added on this side later.
+- `Makefile`, `Makefile.arm9`, `Makefile.arm7`: the combined build, also adapted from the BlocksDS template (CC0)
 
 ## Roadmap
 
-- Save and open text files in Notes
-- Working menu bar and trash
 - Launch `.nds` files from the browser
+- Working menu bar and trash
+- Punctuation keys, longer notes with scrolling
 - Paint, calculator and control panels
 - Multiple windows, lowercase text, shaded icons
 
