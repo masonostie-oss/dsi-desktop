@@ -30,6 +30,9 @@ const char *launch_result_str(launch_result_t r);
 // the staging area. Nothing is run. Safe to call repeatedly.
 launch_result_t launch_stage(const char *path);
 
+// The same, with arg1 passed to the program as argv[1] (NULL for none).
+launch_result_t launch_stage_arg(const char *path, const char *arg1);
+
 // Info about the last successful launch_stage(), for display.
 typedef struct {
     uint32_t entry9, ram9, size9;

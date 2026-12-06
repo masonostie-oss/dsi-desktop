@@ -26,6 +26,9 @@
 #define MENU_H 11
 #define TAB_H 11
 
+// L and A both click (and hold to drag or paint)
+#define CLICK_KEYS (KEY_L | KEY_A)
+
 #define WHITE 0
 #define BLACK 1
 #define RED 2      // Paint only: the desktop itself stays black and white
@@ -200,43 +203,67 @@ static void set_status(const char *s)
     status_until = frame + 120;
 }
 
-// ---------------------------------------------------------------- ARM7 link test
-// Stage B test: Y sends a PING over the FIFO and the ARM7 core answers with an
-// ack carrying the same counter. The command words are duplicated in
-// arm7/source/main.c, so keep the two copies in sync.
+// FIFO channel shared with arm7/source/main.c (keep the two in sync)
 #define IPC_CMD_PING 0x01000000u
 #define IPC_ACK_FLAG 0x80000000u
 #define IPC_CH       FIFO_USER_01
 
-static volatile u32 ping_acked = 0;   // last counter the ARM7 acknowledged
-static u32 ping_sent = 0;             // last counter we sent (0 = none yet)
-static int ping_sent_frame = -1000;
-
-// Runs in interrupt context: only record the answer.
-static void arm7_reply(u32 value, void *userdata)
-{
-    (void)userdata;
-    if (value & IPC_ACK_FLAG)
-        ping_acked = value & 0xFFFFu;
-}
-
-static void ping_arm7(void)
-{
-    ping_sent = (ping_sent + 1) & 0xFFFFu;
-    if (ping_sent == 0) ping_sent = 1;
-    ping_sent_frame = frame;
-    fifoSendValue32(IPC_CH, IPC_CMD_PING | ping_sent);
-}
-
-// Shown in the top-right of the menu bar so it is obvious which build is
-// running. Bump it whenever a step is delivered.
+// Shown in the About box so it is obvious which build is running. Bump it
+// whenever a step is delivered.
 #define BUILD_TAG "C16"
+
+// ---------------------------------------------------------------- battery
+// The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
+// says "fine" (15) or "low" (1).
+static u32 battery = 0;
+static int battery_frame = -1000;
+
+static void battery_poll(void)
+{
+    if (frame - battery_frame > 120 || battery_frame < 0) {
+        battery = getBatteryLevel();
+        battery_frame = frame;
+    }
+}
+
+static int battery_level(void)   // 0..15
+{
+    battery_poll();
+    return (int)(battery & BATTERY_LEVEL_MASK);
+}
+
+static int battery_charging(void) { return (battery & BATTERY_CHARGER_CONNECTED) != 0; }
+
+// 0..4 bars: the DSi's own battery icon only has 4 steps too
+static int battery_bars(void)
+{
+    int l = battery_level();
+    if (!isDSiMode()) return l >= 12 ? 4 : 1;
+    return l >= 12 ? 4 : l >= 8 ? 3 : l >= 4 ? 2 : l >= 1 ? 1 : 0;
+}
+
+#define BATT_W 15   // menu-bar battery, with its nub
+
+static void draw_battery(int x, int y)
+{
+    int bars = battery_bars();
+    frame_rect(x, y, 13, 7, BLACK);
+    rect(x + 13, y + 2, 2, 3, BLACK);
+    for (int i = 0; i < bars; i++)
+        rect(x + 2 + i * 2 + i / 2 * 0, y + 2, 2, 3, BLACK);
+    if (bars < 4) rect(x + 2 + bars * 2, y + 2, 9 - bars * 2, 3, WHITE);
+    if (battery_charging()) {       // a small bolt over the bars
+        rect(x + 6, y + 1, 2, 2, BLACK);
+        rect(x + 5, y + 3, 3, 1, BLACK);
+        rect(x + 5, y + 4, 2, 2, BLACK);
+        px(x + 8, y + 2, WHITE);
+        px(x + 4, y + 4, WHITE);
+    }
+}
 
 static void draw_link_status(void)
 {
-    char buf[24];
-
-    text(W - text_w(BUILD_TAG) - 4, 3, BUILD_TAG, BLACK);
+    draw_battery(W - BATT_W - 3, 2);
 
     // The latest status message (SAVED, STAGED OK, errors...) is also shown in
     // the menu bar, so it is visible whichever window is open.
@@ -248,17 +275,6 @@ static void draw_link_status(void)
         shown[n] = 0;
         text(120, 3, shown, BLACK);
     }
-
-    if (ping_sent == 0) return;
-
-    if (ping_acked == ping_sent)
-        snprintf(buf, sizeof(buf), "ARM7 OK %u", (unsigned)ping_acked);
-    else if (frame - ping_sent_frame > 60)
-        snprintf(buf, sizeof(buf), "NO REPLY");
-    else
-        snprintf(buf, sizeof(buf), "PING");
-
-    text(W - text_w(buf) - text_w(BUILD_TAG) - 36, 3, buf, BLACK);
 }
 
 // small status message shown in the SD card window
@@ -758,7 +774,7 @@ static void click_arcade(Window *wn, int cx, int cy);
 static void draw_settings_body(const Window *wn);
 static void click_settings(Window *wn, int cx, int cy);
 static void draw_about_body(const Window *wn);
-static int ed_touched, battery_frame;
+static int ed_touched;
 static int is_settings(const Window *wn) { return strcmp(wn->title, "SETTINGS") == 0; }
 static int is_utilities(const Window *wn) { return strcmp(wn->title, "UTILITIES") == 0; }
 static int is_calc(const Window *wn)      { return strcmp(wn->title, "CALCULATOR") == 0; }
@@ -869,8 +885,8 @@ static Window *open_window(const char *title)
         ed_touched = 0;
         battery_frame = -1000;
     } else if (is_about(wn)) {
-        wn->w = 122;
-        wn->h = 112;
+        wn->w = 160;
+        wn->h = 134;
     } else if (is_utilities(wn)) {
         wn->w = 140;
         wn->h = 60;
@@ -1022,6 +1038,11 @@ static const char *launch_staged(void)
 #define ARC_KIND_GAME 1
 #define ARC_KIND_DSIWARE 2
 #define ARC_KIND_UNKNOWN 3
+#define ARC_KIND_GBA  4
+
+// The two tabs at the top of the window
+#define ARC_TAB_NDS 0
+#define ARC_TAB_GBA 1
 
 typedef struct {
     char name[ARC_NAME_LEN];   // file name without .nds
@@ -1029,8 +1050,13 @@ typedef struct {
     u8 kind;                   // ARC_KIND_*, worked out when first shown
 } Game;
 
-static Game *games = NULL;
+static Game *games = NULL;          // .nds files (DS and DSi tab)
 static int ngames = 0;
+static Game *gbas = NULL;           // .gba files (GBA tab)
+static int ngbas = 0;
+static int arc_tab = ARC_TAB_NDS;
+static Game *scan_list;             // where arc_add() puts what it finds
+static int *scan_n;
 static int arc_scanned = 0;
 static int arc_scroll = 0;
 static int arc_sel = -1;
@@ -1094,21 +1120,27 @@ static int arc_skip_file(const char *path, const char *name)
 
 static void arc_add(const char *dir, const char *name)
 {
-    if (ngames >= ARC_MAX) return;
-    Game *g = &games[ngames];
+    if (*scan_n >= ARC_MAX) return;
+    Game *g = &scan_list[*scan_n];
     size_t dl = strlen(dir);
     const char *sep = (dl > 0 && dir[dl - 1] == '/') ? "" : "/";
     int n = snprintf(g->path, sizeof(g->path), "%s%s%s", dir, sep, name);
     if (n < 0 || n >= (int)sizeof(g->path)) return;   // path too long to launch
     if (arc_skip_file(g->path, name)) return;
-    for (int i = 0; i < ngames; i++)
-        if (str_icmp(games[i].path, g->path) == 0) return;   // seen already
-    size_t nl = strlen(name) - 4;                     // drop ".nds"
+    for (int i = 0; i < *scan_n; i++)
+        if (str_icmp(scan_list[i].path, g->path) == 0) return;   // seen already
+    size_t nl = strlen(name) - 4;                     // drop ".nds" / ".gba"
     if (nl >= sizeof(g->name)) nl = sizeof(g->name) - 1;
     memcpy(g->name, name, nl);
     g->name[nl] = 0;
-    g->kind = 0xFF;                                   // not checked yet
-    ngames++;
+    g->kind = (scan_list == gbas) ? ARC_KIND_GBA : 0xFF;   // .nds: not checked yet
+    (*scan_n)++;
+}
+
+static int is_gba(const char *name)
+{
+    size_t n = strlen(name);
+    return n >= 5 && str_icmp(name + n - 4, ".gba") == 0;
 }
 
 static void arc_scan_dir(const char *dir, int depth)
@@ -1116,7 +1148,7 @@ static void arc_scan_dir(const char *dir, int depth)
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *e;
-    while ((e = readdir(d)) != NULL && ngames < ARC_MAX) {
+    while ((e = readdir(d)) != NULL && *scan_n < ARC_MAX) {
         music_keepalive();
         const char *nm = e->d_name;
         if (nm[0] == '.') continue;
@@ -1129,43 +1161,64 @@ static void arc_scan_dir(const char *dir, int depth)
             int n = snprintf(sub, sizeof(sub), "%s%s%s", dir, sep, nm);
             if (n > 0 && n < (int)sizeof(sub))
                 arc_scan_dir(sub, depth - 1);
-        } else if (is_nds(nm)) {
+        } else if (scan_list == gbas ? is_gba(nm) : is_nds(nm)) {
             arc_add(dir, nm);
         }
     }
     closedir(d);
 }
 
+// alphabetical, ignoring case (insertion sort: small lists, rare runs)
+static void arc_sort(Game *list, int n)
+{
+    for (int i = 1; i < n; i++) {
+        Game t = list[i];
+        int j = i - 1;
+        while (j >= 0 && str_icmp(list[j].name, t.name) > 0) {
+            list[j + 1] = list[j];
+            j--;
+        }
+        list[j + 1] = t;
+    }
+}
+
 static void arcade_scan(void)
 {
     if (!games) games = calloc(ARC_MAX, sizeof(Game));
-    ngames = 0;
+    if (!gbas) gbas = calloc(ARC_MAX, sizeof(Game));
+    ngames = ngbas = 0;
     arc_scroll = 0;
     arc_sel = -1;
     arc_scanned = 1;
-    if (!games || !sd_ok) return;
+    if (!games || !gbas || !sd_ok) return;
     find_card_root();
 
     // TWiLight's usual folders first, then the root of the card (files only)
-    static const char *const dirs[] = { "roms/nds", "nds", "games", "homebrew", "roms" };
+    static const char *const dirs[] = { "roms/nds", "roms/dsi", "nds", "games", "homebrew", "roms" };
+    static const char *const gdirs[] = { "roms/gba", "gba", "roms" };
     char path[ARC_PATH_LEN];
+    scan_list = games;
+    scan_n = &ngames;
     for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
         snprintf(path, sizeof(path), "%s%s", card_root, dirs[i]);
         arc_scan_dir(path, 2);
     }
     arc_scan_dir(card_root, 0);
+    arc_sort(games, ngames);
 
-    // alphabetical, ignoring case (insertion sort: small lists, rare runs)
-    for (int i = 1; i < ngames; i++) {
-        Game t = games[i];
-        int j = i - 1;
-        while (j >= 0 && str_icmp(games[j].name, t.name) > 0) {
-            games[j + 1] = games[j];
-            j--;
-        }
-        games[j + 1] = t;
+    scan_list = gbas;
+    scan_n = &ngbas;
+    for (unsigned i = 0; i < sizeof(gdirs) / sizeof(gdirs[0]); i++) {
+        snprintf(path, sizeof(path), "%s%s", card_root, gdirs[i]);
+        arc_scan_dir(path, 2);
     }
+    arc_scan_dir(card_root, 0);
+    arc_sort(gbas, ngbas);
 }
+
+// the list the window shows now
+static Game *arc_list(void) { return arc_tab == ARC_TAB_GBA ? gbas : games; }
+static int arc_count(void)  { return arc_tab == ARC_TAB_GBA ? ngbas : ngames; }
 
 // Retail games are built with Nintendo's SDK, whose ARM9 startup code begins
 // by switching interrupts off: "mov r12, #0x04000000" then
@@ -1202,8 +1255,9 @@ static u8 arc_kind_of(const char *path)
 
 static u8 arc_kind(int i)
 {
-    if (games[i].kind == 0xFF) games[i].kind = arc_kind_of(games[i].path);
-    return games[i].kind;
+    Game *g = &arc_list()[i];
+    if (g->kind == 0xFF) g->kind = arc_kind_of(g->path);
+    return g->kind;
 }
 
 // ---- nds-bootstrap hand-off for retail games
@@ -1337,15 +1391,63 @@ static const char *arc_start_retail(const Game *g)
     return NULL;
 }
 
-// Stage the selected entry and ask the main loop to hand off to it.
+// ---- GBA games
+// A DSi has no GBA slot, so GBA games run in an emulator, found where
+// TWiLight Menu++ keeps it:
+//  - GBARunner3, if it is installed, started with the game as argv[1];
+//  - otherwise GBARunner2 for the DSi, started through nds-bootstrap-hb with
+//    the game as HOMEBREW_ARG (TWiLight's own way). GBARunner2 needs the GBA
+//    BIOS as bios.bin at the top of the card, in gba/ or in _gba/.
+static const char *arc_find(char *out, size_t n, const char *const *names, int count)
+{
+    for (int i = 0; i < count; i++) {
+        snprintf(out, n, "%s%s", card_root, names[i]);
+        if (file_exists(out)) return out;
+    }
+    return NULL;
+}
+
+static const char *arc_start_gba(const Game *g)
+{
+    char emu[ARC_PATH_LEN], nbs[ARC_PATH_LEN], ini[ARC_PATH_LEN], bios[ARC_PATH_LEN];
+    find_card_root();
+
+    static const char *const gbar3[] = { "_nds/TWiLightMenu/emulators/GBARunner3.nds" };
+    if (arc_find(emu, sizeof(emu), gbar3, 1)) {
+        launch_result_t r = launch_stage_arg(emu, g->path);
+        return r == LAUNCH_OK ? NULL : launch_result_str(r);
+    }
+
+    static const char *const gbar2[] = { "_nds/GBARunner2_arm7dldi_dsi.nds",
+                                         "_nds/GBARunner2_arm7dldi_nodsp_dsi.nds" };
+    if (!arc_find(emu, sizeof(emu), gbar2, 2)) return "NO GBARUNNER IN _NDS";
+    static const char *const bioses[] = { "bios.bin", "gba/bios.bin", "_gba/bios.bin" };
+    if (!arc_find(bios, sizeof(bios), bioses, 3)) return "NEEDS GBA BIOS.BIN";
+    static const char *const hb[] = { "_nds/nds-bootstrap-hb-release.nds",
+                                      "_nds/nds-bootstrap-hb-nightly.nds" };
+    if (!arc_find(nbs, sizeof(nbs), hb, 2)) return "NO NDS-BOOTSTRAP-HB";
+
+    snprintf(ini, sizeof(ini), "%s_nds/nds-bootstrap.ini", card_root);
+    const char *keys[] = { "NDS_PATH", "HOMEBREW_ARG", "RAM_DRIVE_PATH",
+                           "DSI_MODE", "BOOST_CPU", "BOOST_VRAM" };
+    const char *vals[] = { emu, g->path, "", "0", "1", "0" };
+    if (!ini_set_keys(ini, keys, vals, 6)) return "INI WRITE FAILED";
+
+    launch_result_t r = launch_stage_arg(nbs, g->path);
+    return r == LAUNCH_OK ? NULL : launch_result_str(r);
+}
+
+// Stage entry i of the list shown and ask the main loop to hand off to it.
 static void arcade_play(int i)
 {
-    if (i < 0 || i >= ngames) return;
-    Game *g = &games[i];
+    if (i < 0 || i >= arc_count()) return;
+    Game *g = &arc_list()[i];
     u8 k = arc_kind(i);
     const char *err = NULL;
     nds_staged = 0;
-    if (k == ARC_KIND_DSIWARE) {
+    if (k == ARC_KIND_GBA) {
+        err = arc_start_gba(g);
+    } else if (k == ARC_KIND_DSIWARE) {
         err = "DSIWARE NOT YET";
     } else if (k == ARC_KIND_GAME) {
         err = arc_start_retail(g);
@@ -1368,12 +1470,14 @@ static void arcade_play(int i)
 
 // ---- Arcade window
 #define AB_PLAY_W 30
+#define ARC_TAB_W 40
+#define ARC_TAB_X(t) (4 + (t) * (ARC_TAB_W - 1))
 static int arc_list_y(const Window *wn) { return wn->y + TITLE_H + 12; }
 static int arc_rows(const Window *wn)   { return (wn->h - TITLE_H - 12 - 16) / ROW_H; }
 
 static void arc_clamp_scroll(const Window *wn)
 {
-    int max = ngames - arc_rows(wn);
+    int max = arc_count() - arc_rows(wn);
     if (max < 0) max = 0;
     if (arc_scroll > max) arc_scroll = max;
     if (arc_scroll < 0) arc_scroll = 0;
@@ -1381,7 +1485,12 @@ static void arc_clamp_scroll(const Window *wn)
 
 static void draw_small_cart_icon(int x, int y, int game, u8 fg, u8 bg)
 {
-    if (game) {          // a game card with a notch
+    if (game == 2) {     // a GBA cartridge: wide, with a ridge on top
+        rect(x, y + 1, 8, 5, fg);
+        rect(x + 1, y + 2, 6, 3, bg);
+        rect(x + 1, y, 6, 1, fg);
+        rect(x + 2, y + 3, 4, 1, fg);
+    } else if (game) {   // a game card with a notch          // a game card with a notch
         rect(x, y, 7, 6, fg);
         rect(x + 1, y + 1, 5, 4, bg);
         rect(x + 5, y, 2, 1, bg);
@@ -1401,36 +1510,52 @@ static void draw_arcade_body(const Window *wn)
     }
     if (!arc_scanned) arcade_scan();
 
+    // tabs: DS AND DSI / GBA, then the count or the latest message
+    for (int t = 0; t < 2; t++) {
+        int tx = x + ARC_TAB_X(t), on = (t == arc_tab);
+        rect(tx, y + TITLE_H + 1, ARC_TAB_W, 9, on ? BLACK : WHITE);
+        frame_rect(tx, y + TITLE_H + 1, ARC_TAB_W, 9, BLACK);
+        const char *lb = t ? "GBA" : "DS + DSI";
+        text(tx + (ARC_TAB_W - text_w(lb)) / 2, y + TITLE_H + 3, lb, on ? WHITE : BLACK);
+    }
     char line[48];
+    int msg_x = x + ARC_TAB_X(2) + 2;
+    int ngot = arc_count();
     if (frame < arc_msg_until)
-        clip_copy(line, sizeof(line), arc_msg, (w - 12) / 4);
+        clip_copy(line, sizeof(line), arc_msg, (x + w - 4 - msg_x) / 4);
     else
-        snprintf(line, sizeof(line), "%d GAMES AND APPS", ngames);
-    text(x + 6, y + TITLE_H + 3, line, BLACK);
+        snprintf(line, sizeof(line), "%d %s", ngot, ngot == 1 ? "FILE" : "FILES");
+    text(x + w - 4 - text_w(line) < msg_x ? msg_x : x + w - 4 - text_w(line), y + TITLE_H + 3, line, BLACK);
     rect(x, y + TITLE_H + 10, w, 1, BLACK);
 
     int ly = arc_list_y(wn);
     int rows = arc_rows(wn);
     int name_chars = (w - 16 - 15 - 18) / 4;
+    Game *list = arc_list();
     for (int i = 0; i < rows; i++) {
         int idx = arc_scroll + i;
-        if (idx >= ngames) break;
+        if (idx >= ngot) break;
         int ry = ly + i * ROW_H;
         int sel = (idx == arc_sel);
         u8 fg = sel ? WHITE : BLACK, bg = sel ? BLACK : WHITE;
         rect(x + 2, ry, w - 16, ROW_H, bg);
         u8 k = arc_kind(idx);
-        draw_small_cart_icon(x + 5, ry + 1, k == ARC_KIND_GAME, fg, bg);
+        draw_small_cart_icon(x + 5, ry + 1, k == ARC_KIND_GBA ? 2 : k == ARC_KIND_GAME, fg, bg);
         char buf[48];
-        clip_copy(buf, sizeof(buf), games[idx].name, name_chars);
+        clip_copy(buf, sizeof(buf), list[idx].name, name_chars);
         text(x + 15, ry + 1, buf, fg);
-        const char *tag = (k == ARC_KIND_GAME) ? "GAME" : (k == ARC_KIND_DSIWARE) ? "DSIW" : "APP";
+        const char *tag = (k == ARC_KIND_GBA) ? "GBA" : (k == ARC_KIND_GAME) ? "GAME" :
+                          (k == ARC_KIND_DSIWARE) ? "DSIW" : "APP";
         text(x + w - 16 - text_w(tag), ry + 1, tag, fg);
     }
-    if (ngames == 0) {
+    if (ngot == 0 && arc_tab == ARC_TAB_GBA) {
+        text(x + 8, ly + 2, "NO .GBA FILES FOUND", BLACK);
+        text(x + 8, ly + 10, "PUT THEM IN ROMS/GBA", BLACK);
+        text(x + 8, ly + 18, "THEN PRESS REFRESH", BLACK);
+    } else if (ngot == 0) {
         text(x + 8, ly + 2, "NO .NDS FILES FOUND", BLACK);
-        text(x + 8, ly + 10, "LOOKED IN ROMS/NDS,", BLACK);
-        text(x + 8, ly + 18, "NDS, GAMES AND ROOT", BLACK);
+        text(x + 8, ly + 10, "LOOKED IN ROMS/DSI, ROMS/NDS,", BLACK);
+        text(x + 8, ly + 18, "NDS, GAMES AND THE TOP", BLACK);
     }
     draw_arrow_box(x + w - 12, ly, 1);
     draw_arrow_box(x + w - 12, ly + rows * ROW_H - 10, 0);
@@ -1448,6 +1573,18 @@ static void click_arcade(Window *wn, int cx, int cy)
     int rows = arc_rows(wn);
     int by = wn->y + wn->h - NB_Y_FROM_BOTTOM;
 
+    for (int t = 0; t < 2; t++)
+        if (in_rect(cx, cy, wn->x + ARC_TAB_X(t), wn->y + TITLE_H + 1, ARC_TAB_W, 9)) {
+            if (arc_tab != t) {
+                arc_tab = t;
+                arc_scroll = 0;
+                arc_sel = -1;
+                arc_last_row = -1;
+                arc_msg_until = 0;
+                sound_tick();
+            }
+            return;
+        }
     if (in_rect(cx, cy, wn->x + 6, by, AB_PLAY_W, NB_H)) {
         if (arc_sel >= 0) arcade_play(arc_sel);
         else set_arc_msg("PICK ONE FIRST");
@@ -1462,7 +1599,7 @@ static void click_arcade(Window *wn, int cx, int cy)
         arc_clamp_scroll(wn);
     } else if (in_rect(cx, cy, wn->x + 2, ly, wn->w - 16, rows * ROW_H)) {
         int idx = arc_scroll + (cy - ly) / ROW_H;
-        if (idx >= ngames) return;
+        if (idx >= arc_count()) return;
         if (idx == arc_last_row && frame - arc_last_frame < 25) {
             arc_last_row = -1;
             arcade_play(idx);
@@ -2663,11 +2800,9 @@ static void paint_pad_touch(int tx, int ty, int first)
 
 static int set_bright = 4;     // 1..5
 static int set_volume = 3;     // 0 (off)..4 (max)
+static int clock24 = 0;        // 0: 12-hour clock with AM/PM, 1: 24-hour
 static int ed_year, ed_mon, ed_day, ed_hour, ed_min;
 static int ed_touched = 0;     // the user changed a clock field (declared above)
-static u32 battery = 0;
-static int battery_frame = -1000;
-
 static void apply_volume(void)
 {
     soundSetMasterVolume((u32)(set_volume * 127 / 4));
@@ -2695,6 +2830,7 @@ static void settings_load(void)
             int v;
             if (sscanf(line, "VOLUME=%d", &v) == 1 && v >= 0 && v <= 4) set_volume = v;
             if (sscanf(line, "BRIGHTNESS=%d", &v) == 1 && v >= 1 && v <= 5) set_bright = v;
+            if (sscanf(line, "CLOCK24=%d", &v) == 1) clock24 = v ? 1 : 0;
             if (sscanf(line, "TZ=%d", &v) == 1 && v >= -12 * 60 && v <= 14 * 60) { tz_min = v; tz_known = 1; }
             int a, h, m, on;
             if (sscanf(line, "ALARM%d=%d:%d,%d", &a, &h, &m, &on) == 4 && a >= 1 && a <= NALARMS &&
@@ -2716,7 +2852,7 @@ static void settings_save(void)
     settings_path(p, sizeof(p));
     FILE *f = fopen(p, "wb");
     if (!f) return;
-    fprintf(f, "VOLUME=%d\nBRIGHTNESS=%d\n", set_volume, set_bright);
+    fprintf(f, "VOLUME=%d\nBRIGHTNESS=%d\nCLOCK24=%d\n", set_volume, set_bright, clock24);
     if (tz_known) fprintf(f, "TZ=%d\n", tz_min);
     for (int i = 0; i < NALARMS; i++)
         fprintf(f, "ALARM%d=%02d:%02d,%d\n", i + 1, alarms[i].h, alarms[i].m, alarms[i].on);
@@ -2729,6 +2865,20 @@ static void now_tm(struct tm *out)
     struct tm *g = gmtime(&t);   // the RTC holds local time, so no zone maths
     if (g) *out = *g;
     else memset(out, 0, sizeof(*out));
+}
+
+// "9:05 PM" (or "21:05" with the 24-hour clock)
+static void fmt_hm(char *out, size_t n, int h, int m)
+{
+    if (clock24) snprintf(out, n, "%02d:%02d", h, m);
+    else snprintf(out, n, "%d:%02d %s", (h % 12) ? h % 12 : 12, m, h < 12 ? "AM" : "PM");
+}
+
+// just the hour, for small fields: "9A", "12P" (or "21")
+static void fmt_hour(char *out, size_t n, int h)
+{
+    if (clock24) snprintf(out, n, "%02d", h);
+    else snprintf(out, n, "%d%c", (h % 12) ? h % 12 : 12, h < 12 ? 'A' : 'P');
 }
 
 static int days_in(int year, int mon)
@@ -2782,7 +2932,9 @@ static void clock_apply(void)
 #define ST_BAR_X     70
 
 // clock fields: x offset and width in characters
-static const u8 st_field_x[5] = { 8, 46, 72, 108, 134 };
+static const u8 st_field_x[5] = { 8, 46, 72, 106, 134 };
+
+static int st_field_w(int i) { return i == 0 ? 20 : i == 3 ? 14 : 12; }
 
 static int *st_field(int i)
 {
@@ -2825,9 +2977,10 @@ static void draw_settings_body(const Window *wn)
     struct tm t;
     now_tm(&t);
     char buf[64];
-    snprintf(buf, sizeof(buf), "NOW  %04d-%02d-%02d  %02d:%02d:%02d",
-             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
-             t.tm_hour, t.tm_min, t.tm_sec);
+    char hm[12];
+    fmt_hm(hm, sizeof(hm), t.tm_hour, t.tm_min);
+    snprintf(buf, sizeof(buf), "NOW  %04d-%02d-%02d  %s", t.tm_year + 1900, t.tm_mon + 1,
+             t.tm_mday, hm);
     text(x + 8, y + ST_CLOCK_Y, buf, BLACK);
 
     if (!ed_touched) clock_fields_from_now();
@@ -2835,9 +2988,10 @@ static void draw_settings_body(const Window *wn)
         int fx = x + st_field_x[i];
         int fy = y + ST_FIELDS_Y;
         int v = *st_field(i);
-        snprintf(buf, sizeof(buf), i == 0 ? "%04d" : "%02d", v);
+        if (i == 3) fmt_hour(buf, sizeof(buf), v);
+        else snprintf(buf, sizeof(buf), i == 0 ? "%04d" : "%02d", v);
         int tw = text_w(buf);
-        int bw = (i == 0) ? 20 : 12;
+        int bw = st_field_w(i);
         draw_arrow_box(fx + (bw - 10) / 2, fy, 1);
         rect(fx, fy + 12, bw, 9, BLACK);
         rect(fx + 1, fy + 13, bw - 2, 7, WHITE);
@@ -2847,22 +3001,20 @@ static void draw_settings_body(const Window *wn)
         if (i == 3) text(fx + bw + 4, fy + 14, ":", BLACK);
     }
     draw_button(x + ST_SET_X, y + ST_FIELDS_Y + 12, ST_SET_W, ed_touched ? "SET!" : "SET");
+    draw_button(x + ST_SET_X, y + ST_FIELDS_Y + 24, ST_SET_W, clock24 ? "24 HR" : "12 HR");
 
     rect(x, y + ST_BRIGHT_Y - 4, wn->w, 1, BLACK);
     draw_level_bar(x + ST_BAR_X, y + ST_BRIGHT_Y, 5, set_bright, "BRIGHTNESS");
     draw_level_bar(x + ST_BAR_X, y + ST_VOLUME_Y, 4, set_volume, "SOUNDS");
     if (set_volume == 0) text(x + ST_BAR_X + 4 * 12 + 14, y + ST_VOLUME_Y + 2, "OFF", BLACK);
 
-    if (frame - battery_frame > 120) {          // ask the ARM7 every 2 s
-        battery = getBatteryLevel();
-        battery_frame = frame;
-    }
-    unsigned lvl = battery & BATTERY_LEVEL_MASK;
+    unsigned lvl = (unsigned)battery_level();
     const char *word = lvl >= 12 ? "FULL" : lvl >= 7 ? "GOOD" : lvl >= 3 ? "LOW" : "EMPTY";
     snprintf(buf, sizeof(buf), "BATTERY  %s%s", isDSiMode() ? word : (lvl >= 12 ? "OK" : "LOW"),
-             (battery & BATTERY_CHARGER_CONNECTED) ? "  CHARGING" : "");
+             battery_charging() ? "  CHARGING" : "");
     rect(x, y + ST_BATT_Y - 4, wn->w, 1, BLACK);
-    text(x + 8, y + ST_BATT_Y, buf, BLACK);
+    draw_battery(x + 8, y + ST_BATT_Y - 1);
+    text(x + 8 + BATT_W + 6, y + ST_BATT_Y, buf, BLACK);
 }
 
 static int level_click(int bx, int by, int n, int *level, int lo, int cx, int cy)
@@ -2890,12 +3042,18 @@ static void click_settings(Window *wn, int cx, int cy)
     for (int i = 0; i < 5; i++) {
         int fx = x + st_field_x[i];
         int fy = y + ST_FIELDS_Y;
-        int bw = (i == 0) ? 20 : 12;
+        int bw = st_field_w(i);
         if (in_rect(cx, cy, fx + (bw - 10) / 2, fy, 10, 10)) { st_field_step(i, +1); return; }
         if (in_rect(cx, cy, fx + (bw - 10) / 2, fy + 23, 10, 10)) { st_field_step(i, -1); return; }
     }
     if (in_rect(cx, cy, x + ST_SET_X, y + ST_FIELDS_Y + 12, ST_SET_W, NB_H)) {
         clock_apply();
+        return;
+    }
+    if (in_rect(cx, cy, x + ST_SET_X, y + ST_FIELDS_Y + 24, ST_SET_W, NB_H)) {
+        clock24 = !clock24;
+        settings_save();
+        sound_tick();
         return;
     }
     if (level_click(x + ST_BAR_X, y + ST_BRIGHT_Y, 5, &set_bright, 1, cx, cy)) {
@@ -2915,16 +3073,23 @@ static void click_settings(Window *wn, int cx, int cy)
 static void draw_about_body(const Window *wn)
 {
     int x = wn->x + 8, y = wn->y + TITLE_H + 6;
+    char buf[40];
+    text_s(x, y, "DSI DESKTOP", BLACK, 2);
+    snprintf(buf, sizeof(buf), "BUILD %s  -  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
+    text(x, y + 16, buf, BLACK);
     static const char *const lines[] = {
-        "DSI DESKTOP", "", "A CLASSIC-STYLE DESKTOP", "FOR THE NINTENDO DSI.", "",
-        "MADE WITH BLOCKSDS.", "LIBNDS: ZLIB LICENSE.", "MAXMOD: ISC LICENSE,",
-        " (C) M. JOHNSON, A. NINO", " DIAZ, LORENZOOONE.",
+        "A CLASSIC-STYLE DESKTOP FOR THE DSI.", "",
+        "A OR L  CLICK, HOLD TO DRAG",
+        "Y / B   SCROLL UP / DOWN",
+        "Y       SPACES (NOTHING TO SCROLL)",
+        "SELECT  KEYS/PAD, HOLD FOR POPPOL",
+        "START   BACK TO TWILIGHT", "",
+        "MADE WITH BLOCKSDS. LIBNDS: ZLIB.",
+        "MAXMOD: ISC, (C) M. JOHNSON,",
+        "A. NINO DIAZ, LORENZOOONE.",
     };
-    char buf[32];
     for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
-        text(x, y + (int)i * 8, lines[i], BLACK);
-    snprintf(buf, sizeof(buf), "BUILD %s  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
-    text(x, y + 10 * 8 + 2, buf, BLACK);
+        text(x, y + 28 + (int)i * 8, lines[i], BLACK);
 }
 
 // ---------------------------------------------------------------- Time
@@ -3063,7 +3228,9 @@ static int time_tick(void)
             for (int i = 0; i < NALARMS; i++)
                 if (alarms[i].on && alarms[i].h * 60 + alarms[i].m == now) {
                     char b[32];
-                    snprintf(b, sizeof(b), "ALARM  %02d:%02d", alarms[i].h, alarms[i].m);
+                    char hm[12];
+                    fmt_hm(hm, sizeof(hm), alarms[i].h, alarms[i].m);
+                    snprintf(b, sizeof(b), "ALARM  %s", hm);
                     ring_start(RING_ALARM, b);
                     changed = 1;
                 }
@@ -3210,9 +3377,15 @@ static void draw_time_clock(const Window *wn)
     // digital time and date
     char buf[40];
     int rx = x + 136;
-    snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
-    text_center(rx, y + 12, buf, 3);
-    snprintf(buf, sizeof(buf), ":%02d", t.tm_sec);
+    if (clock24) {
+        snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
+        text_center(rx, y + 12, buf, 3);
+        snprintf(buf, sizeof(buf), ":%02d", t.tm_sec);
+    } else {
+        fmt_hm(buf, sizeof(buf), t.tm_hour, t.tm_min);     // "9:05 PM"
+        text_center(rx, y + 12, buf, 3);
+        snprintf(buf, sizeof(buf), ":%02d", t.tm_sec);
+    }
     text_center(rx, y + 34, buf, 2);
     static const char *const wd[7] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
     static const char *const mn[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -3223,7 +3396,11 @@ static void draw_time_clock(const Window *wn)
 
     int which = 0, in = next_alarm_in(&which);
     if (in >= 0)
-        snprintf(buf, sizeof(buf), "NEXT ALARM %02d:%02d", alarms[which].h, alarms[which].m);
+    {
+        char hm[12];
+        fmt_hm(hm, sizeof(hm), alarms[which].h, alarms[which].m);
+        snprintf(buf, sizeof(buf), "NEXT ALARM %s", hm);
+    }
     else
         snprintf(buf, sizeof(buf), "NO ALARMS ON");
     text_center(rx, y + 62, buf, 1);
@@ -3256,7 +3433,8 @@ static void draw_time_alarms(const Window *wn)
         for (int f = 0; f < 2; f++) {
             int fx = x + (f ? AL_M_X : AL_H_X);
             draw_button(fx, ry, 10, "-");
-            snprintf(buf, sizeof(buf), "%02d", f ? alarms[i].m : alarms[i].h);
+            if (f) snprintf(buf, sizeof(buf), "%02d", alarms[i].m);
+            else fmt_hour(buf, sizeof(buf), alarms[i].h);
             rect(fx + 12, ry, 14, 9, BLACK);
             rect(fx + 13, ry + 1, 12, 7, WHITE);
             text(fx + 13 + (12 - text_w(buf)) / 2, ry + 2, buf, BLACK);
@@ -3274,7 +3452,9 @@ static void draw_time_alarms(const Window *wn)
     }
     int by = y + AL_Y0 + NALARMS * AL_PITCH + 1;
     if (snooze_at >= 0) {
-        snprintf(buf, sizeof(buf), "SNOOZING UNTIL %02d:%02d", snooze_at / 60, snooze_at % 60);
+        char hm[12];
+        fmt_hm(hm, sizeof(hm), snooze_at / 60, snooze_at % 60);
+        snprintf(buf, sizeof(buf), "SNOOZING UNTIL %s", hm);
         text(x + 8, by, buf, BLACK);
     } else {
         text(x + 8, by, "TAP A BOX TO TURN AN ALARM ON. DAILY.", BLACK);
@@ -3588,7 +3768,7 @@ static void web_build_home(const Window *wn)
     char *h = web_scratch;
     size_t n = WEB_SCRATCH, o = 0;
     o += (size_t)snprintf(h + o, n - o,
-        "<h1>DSi Web</h1><p>Sites that work well on a DSi. Point at one and press L. "
+        "<h1>DSi Web</h1><p>Sites that work well on a DSi. Point at one and press A or L. "
         "Or type an address, or a few words to search, then press ENTER. "
         "https:// pages open through FrogFind's reader.</p><ul>");
     for (int i = 0; i < N_DSI_WEB && o < n; i++)
@@ -4177,8 +4357,9 @@ static void insert_date_time(void)
     struct tm t;
     now_tm(&t);
     char buf[48];
-    snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d",
-             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min);
+    char hm[12];
+    fmt_hm(hm, sizeof(hm), t.tm_hour, t.tm_min);
+    snprintf(buf, sizeof(buf), "%04d-%02d-%02d %s", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, hm);
     open_window("NOTEBOOK");
     for (char *p = buf; *p; p++) note_type(*p);
 }
@@ -4295,7 +4476,7 @@ static int pp_var(const char *name, char *out, int n)
     struct tm t;
     now_tm(&t);
     if (strcmp(name, "time") == 0) {
-        snprintf(out, n, "%02d:%02d", t.tm_hour, t.tm_min);
+        fmt_hm(out, (size_t)n, t.tm_hour, t.tm_min);
         return 1;
     }
     if (strcmp(name, "date") == 0) {
@@ -4731,7 +4912,7 @@ static void draw_pp_chats(const Window *wn, int top, int bottom)
         if (is_q[start + i]) rect(x + 4, y - 1, 2, 7, YELLOW);
         text(x + 8, y, lines[start + i], BLACK);
     }
-    if (max_scroll) text(x + wn->w - 30, bottom - 7, "A/B", BLACK);
+    if (max_scroll) text(x + wn->w - 30, bottom - 7, "Y/B", BLACK);
 }
 
 static void draw_poppol_body(const Window *wn)
@@ -4902,9 +5083,9 @@ static void draw_menu_clock(void)
 {
     struct tm t;
     now_tm(&t);
-    char buf[8];
-    snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
-    int x = W - text_w(BUILD_TAG) - text_w(buf) - 12;
+    char buf[12];
+    fmt_hm(buf, sizeof(buf), t.tm_hour, t.tm_min);
+    int x = W - BATT_W - text_w(buf) - 9;
     text(x, 3, buf, BLACK);
     if (any_alarm_on()) {                     // a small bell: an alarm is set
         x -= 9;
@@ -5469,12 +5650,17 @@ static void spaces_open(int slot)
     const Space *s = &spaces[sp_order[slot]];
     if (s->game) {
         if (!arc_scanned) arcade_scan();
-        for (int i = 0; i < ngames; i++)
-            if (strcmp(games[i].path, s->path) == 0) {
-                arcade_play(i);
-                set_sp_msg(arc_msg);
-                return;
-            }
+        for (int t = 0; t < 2; t++) {
+            arc_tab = t;
+            for (int i = 0; i < arc_count(); i++)
+                if (strcmp(arc_list()[i].path, s->path) == 0) {
+                    arc_sel = -1;
+                    arcade_play(i);
+                    set_sp_msg(arc_msg);
+                    return;
+                }
+        }
+        arc_tab = ARC_TAB_NDS;
         set_sp_msg("GAME NOT FOUND ON SD");
         sound_beep();
     } else if (strcmp(s->name, "WEB") == 0) {
@@ -5569,7 +5755,7 @@ int main(int argc, char **argv)
         }
     }
     build_keys();
-    fifoSetValue32Handler(IPC_CH, arm7_reply, NULL);
+    keysSetRepeat(20, 4);
     cursor_init();
     sound_init();
     settings_load();
@@ -5592,6 +5778,18 @@ int main(int argc, char **argv)
     // animates except the Notes text cursor (which blinks every 16 frames)
     // and status messages that time out, so a top-screen refresh every 16
     // frames covers those.
+#ifdef PREVIEW_OPEN       // screenshots only: windows to open at boot, e.g. "ARCADE"
+    {
+        static const char *const pv[] = { PREVIEW_OPEN };
+        for (unsigned i = 0; i < sizeof(pv) / sizeof(pv[0]); i++) open_window(pv[i]);
+    }
+#ifdef PREVIEW_TAB
+    arc_tab = PREVIEW_TAB;
+#endif
+#ifdef PREVIEW_MODE
+    mode = PREVIEW_MODE;
+#endif
+#endif
     int redraw_top = 1, redraw_bot = 1;
     int prev_cx = -1, prev_cy = -1, prev_pressed = -1;
 
@@ -5600,6 +5798,7 @@ int main(int argc, char **argv)
         scanKeys();
         u32 held = keysHeld();
         u32 down = keysDown();
+        int a_used = 0;      // A was used for something else this frame
 
         // Select: a tap switches KEYS / PAD (on release), holding it for
         // half a second calls PopPol.
@@ -5620,7 +5819,6 @@ int main(int argc, char **argv)
             }
         }
         if (down & KEY_START) go_twilight();
-        if (down & KEY_Y) ping_arm7();
         // X stages the inspected .nds; once it is staged, X or R launches it
         // (X as well because some worn R buttons don't always register).
         int want_launch = (down & KEY_R) || ((down & KEY_X) && nds_staged) || arcade_go;
@@ -5648,7 +5846,7 @@ int main(int argc, char **argv)
         // ---- alarms and the timer, whatever window is in front
         if (time_tick()) redraw_top = 1;
         if (ring_kind != RING_NONE) {
-            if (down & KEY_A) ring_stop(0);
+            if (down & KEY_A) { ring_stop(0); a_used = 1; }
             if ((frame & 7) == 0) redraw_top = 1;      // wobble the clock icon
         }
         {
@@ -5657,14 +5855,14 @@ int main(int argc, char **argv)
             if (tw && is_time(tw) && (frame & 3) == 0) redraw_top = 1;
             // hold L on a - or + to keep stepping
             static int l_frames = 0;
-            l_frames = (held & KEY_L) ? l_frames + 1 : 0;
+            l_frames = (held & CLICK_KEYS) ? l_frames + 1 : 0;
             if (tw && is_time(tw) && l_frames > 24 && (l_frames & 3) == 0 &&
                 win_at(cx, cy) == nwins - 1 && time_step_at(tw, cx, cy) >= 0) {
                 time_step(time_step_at(tw, cx, cy));
                 if (time_step_at(tw, cx, cy) < 100) time_dirty = 1;
                 redraw_top = 1;
             }
-            if (time_dirty && !(held & KEY_L)) { settings_save(); time_dirty = 0; }
+            if (time_dirty && !(held & CLICK_KEYS)) { settings_save(); time_dirty = 0; }
         }
 
         // ---- PopPol's answer appears a few letters at a time
@@ -5739,34 +5937,39 @@ int main(int argc, char **argv)
         if (cy < 0) cy = 0;
         if (cy > H - 1) cy = H - 1;
 
-        // ---- B cancels the delete dialog; otherwise A / B scroll the front window
+        // ---- B cancels the delete dialog; otherwise Y / B scroll the front
+        // window up / down. Y with nothing to scroll opens Spaces.
         Window *fw = front_win();
+        u32 rpt = keysDownRepeat();      // hold Y or B to keep scrolling
+        int sdir = (rpt & KEY_B) ? 1 : (rpt & KEY_Y) ? -1 : 0;
         if (confirm_open) {
             if (down & KEY_B) confirm_open = 0;
-        } else if (fw && is_poppol(fw)) {
-            if (pp_pending && (down & KEY_A)) pp_answer(1);
-            else if (pp_pending && (down & KEY_B)) pp_answer(0);
-            else if (pp_view == 1 && (down & KEY_A)) pp_chat_scroll--;   // newer
-            else if (pp_view == 1 && (down & KEY_B)) pp_chat_scroll++;   // older
-        } else if (fw && is_arcade(fw)) {
-            if (down & KEY_A) { arc_scroll++; arc_clamp_scroll(fw); }
-            if (down & KEY_B) { arc_scroll--; arc_clamp_scroll(fw); }
-        } else if (fw && is_web(fw)) {
-            if (down & KEY_A) { web_scroll += web_rows(fw) / 2; web_clamp_scroll(fw); }
-            if (down & KEY_B) { web_scroll -= web_rows(fw) / 2; web_clamp_scroll(fw); }
-        } else if (fw && is_listen(fw)) {
-            if (down & KEY_A) { lis_scroll++; lis_clamp_scroll(fw); }
-            if (down & KEY_B) { lis_scroll--; lis_clamp_scroll(fw); }
-        } else if (fw && is_finder(fw)) {
-            if (down & KEY_A) { fscroll++; finder_clamp_scroll(fw); }
-            if (down & KEY_B) { fscroll--; finder_clamp_scroll(fw); }
-        } else if (fw && is_notes(fw)) {
-            if (down & KEY_A) { note_follow = 0; note_scroll++; }
-            if (down & KEY_B) { note_follow = 0; note_scroll--; }
+        } else if (fw && is_poppol(fw) && pp_pending && (down & (KEY_A | KEY_B))) {
+            pp_answer((down & KEY_A) != 0);
+            a_used = 1;
+        } else if (sdir && fw && is_poppol(fw) && pp_view == 1) {
+            pp_chat_scroll -= sdir;                     // Y = newer, B = older
+        } else if (sdir && fw && is_arcade(fw)) {
+            arc_scroll += sdir; arc_clamp_scroll(fw);
+        } else if (sdir && fw && is_web(fw)) {
+            web_scroll += sdir * web_rows(fw) / 2; web_clamp_scroll(fw);
+        } else if (sdir && fw && is_listen(fw)) {
+            lis_scroll += sdir; lis_clamp_scroll(fw);
+        } else if (sdir && fw && is_finder(fw)) {
+            fscroll += sdir; finder_clamp_scroll(fw);
+        } else if (sdir && fw && is_notes(fw)) {
+            note_follow = 0; note_scroll += sdir;
+        } else if (sdir && !(down & KEY_Y)) {
+            // a held Y over nothing to scroll does nothing more
+        } else if (down & KEY_Y) {
+            mode = (mode == MODE_SPACES) ? MODE_KEYS : MODE_SPACES;
+            sound_tick();
         }
 
-        // ---- click (L)
-        if (down & KEY_L)
+        // ---- click: L or A (A is skipped when it just stopped an alarm or
+        // answered PopPol)
+        u32 click_down = down & (a_used ? KEY_L : CLICK_KEYS);
+        if (click_down)
             click(cx, cy, &sel);
 
         // ---- painting: hold L, or draw with the stylus in PAD mode
@@ -5777,7 +5980,7 @@ int main(int argc, char **argv)
                 painting = 1;                  // the stroke is handled above
             } else if (pw && is_paint(pw) && !dragging && menu_open < 0 && !confirm_open &&
                 win_at(cx, cy) == nwins - 1) {
-                int pen = (held & KEY_L) != 0;
+                int pen = (held & CLICK_KEYS) != 0;
                 paint_track(pw, cx, cy, pen);
                 painting = pen;
             } else if (pw && is_paint(pw)) {
@@ -5788,7 +5991,7 @@ int main(int argc, char **argv)
         // ---- dragging a window
         if (dragging) {
             Window *wn = front_win();
-            if ((held & KEY_L) && wn) {
+            if ((held & CLICK_KEYS) && wn) {
                 wn->x = cx - drag_dx;
                 wn->y = cy - drag_dy;
                 if (wn->y < MENU_H) wn->y = MENU_H;
@@ -5802,7 +6005,7 @@ int main(int argc, char **argv)
 
         // ---- dragging a file to the trash
         if (fdrag_idx >= 0) {
-            if (held & KEY_L) {
+            if (held & CLICK_KEYS) {
                 int dx = cx - fdrag_sx, dy = cy - fdrag_sy;
                 if (dx * dx + dy * dy > 16) fdrag_active = 1;
             } else {

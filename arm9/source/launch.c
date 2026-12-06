@@ -108,6 +108,11 @@ static bool read_at(FILE *f, uint32_t offset, uint32_t dst, uint32_t size)
 
 launch_result_t launch_stage(const char *path)
 {
+    return launch_stage_arg(path, NULL);
+}
+
+launch_result_t launch_stage_arg(const char *path, const char *arg1)
+{
     have_staged = false;
 
     if (!isDSiMode())
@@ -136,11 +141,21 @@ launch_result_t launch_stage(const char *path)
 
     // argv[0] = this file's path, if it fits. Without it, a launched program
     // can't tell where it lives on the SD card.
+    // An extra argument (argv[1], e.g. the game for an emulator) follows it,
+    // each one ending in a zero byte.
     size_t plen = strlen(path) + 1;
+    size_t alen = arg1 ? strlen(arg1) + 1 : 0;
+    if (alen && plen + alen > LAUNCH_CMDLINE_MAX)
+    {
+        fclose(f);
+        return LAUNCH_ERR_OPEN;
+    }
     if (plen <= LAUNCH_CMDLINE_MAX)
     {
         memcpy(p.cmdline, path, plen);
-        p.cmdline_len = plen;
+        if (alen)
+            memcpy(p.cmdline + plen, arg1, alen);
+        p.cmdline_len = plen + alen;
     }
 
     uint8_t unit = h[0x12];
