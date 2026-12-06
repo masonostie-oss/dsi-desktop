@@ -217,7 +217,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C5B"
+#define BUILD_TAG "C5C"
 
 static void draw_link_status(void)
 {
@@ -1206,6 +1206,14 @@ static const char *arc_start_retail(const Game *g)
 
     // Per-game settings TWiLight may have left from the last game go back to
     // their automatic values. QUIT_PATH is only set when we know our path.
+    // Where "Quit Game" in nds-bootstrap's in-game menu goes. If the loader
+    // didn't tell us our own path, guess the usual file name in our folder.
+    if (!own_path[0]) {
+        char guess[ARC_PATH_LEN];
+        snprintf(guess, sizeof(guess), "%sdsi-desktop.nds", root_path);
+        if (file_exists(guess)) clip_copy(own_path, sizeof(own_path), guess, (int)sizeof(own_path) - 1);
+    }
+
     const char *keys[] = { "NDS_PATH", "SAV_PATH", "DONOR_SDK_VER",
                            "PATCH_MPU_REGION", "PATCH_MPU_SIZE", "MANUAL_PATH",
                            "HOMEBREW_ARG", "QUIT_PATH" };
