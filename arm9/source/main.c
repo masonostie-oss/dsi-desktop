@@ -210,7 +210,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C16"
+#define BUILD_TAG "C16G"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -1407,6 +1407,76 @@ static const char *arc_find(char *out, size_t n, const char *const *names, int c
     return NULL;
 }
 
+// GBARunner2 only opens bios.bin at the top of the card, in gba/ or in _gba/.
+// A BIOS dump is often named something else (gba_bios.bin, GBA BIOS.bin, or
+// bios.bin.bin when Windows hides extensions), so look for any 16 KB .bin
+// file with "bios" in its name in those folders (and roms/gba) and copy it
+// to sd:/bios.bin.
+#define GBA_BIOS_SIZE 16384
+static long file_size(const char *p)
+{
+    struct stat st;
+    return stat(p, &st) == 0 ? (long)st.st_size : -1;
+}
+
+static int str_icontains(const char *s, const char *w)
+{
+    size_t n = strlen(w);
+    for (; *s; s++)
+        if (str_ieq_n(s, w, n)) return 1;
+    return 0;
+}
+
+static int copy_file(const char *from, const char *to)
+{
+    FILE *in = fopen(from, "rb");
+    if (!in) return 0;
+    FILE *out = fopen(to, "wb");
+    if (!out) { fclose(in); return 0; }
+    char buf[2048];
+    size_t n;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
+        if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
+    fclose(in);
+    if (fclose(out) != 0) ok = 0;
+    return ok;
+}
+
+static const char *arc_find_bios(char *out, size_t n)
+{
+    static const char *const dirs[] = { "", "gba/", "_gba/", "roms/gba/" };
+    int wrong_size = 0;
+    for (int i = 0; i < 3; i++) {     // where GBARunner2 itself looks
+        snprintf(out, n, "%s%sbios.bin", card_root, dirs[i]);
+        long sz = file_size(out);
+        if (sz == GBA_BIOS_SIZE) return NULL;
+        if (sz >= 0) wrong_size = 1;
+    }
+    for (int i = 0; i < 4; i++) {
+        char dir[ARC_PATH_LEN];
+        snprintf(dir, sizeof(dir), "%s%s", card_root, dirs[i]);
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            const char *nm = e->d_name;
+            size_t l = strlen(nm);
+            if (e->d_type == DT_DIR || l < 5 || !str_icontains(nm, "bios")) continue;
+            if (str_icmp(nm + l - 4, ".bin") != 0 && str_icmp(nm + l - 4, ".gba") != 0) continue;
+            char src[ARC_PATH_LEN];
+            if (snprintf(src, sizeof(src), "%s%s", dir, nm) >= (int)sizeof(src)) continue;
+            if (file_size(src) != GBA_BIOS_SIZE) { wrong_size = 1; continue; }
+            closedir(d);
+            snprintf(out, n, "%sbios.bin", card_root);
+            if (file_size(out) >= 0) return "BIOS.BIN IS NOT 16 KB";   // don't overwrite
+            return copy_file(src, out) ? NULL : "COULDN'T COPY THE BIOS";
+        }
+        closedir(d);
+    }
+    return wrong_size ? "BIOS FILE IS NOT 16 KB" : "NEEDS GBA BIOS.BIN";
+}
+
 static const char *arc_start_gba(const Game *g)
 {
     char emu[ARC_PATH_LEN], nbs[ARC_PATH_LEN], ini[ARC_PATH_LEN], bios[ARC_PATH_LEN];
@@ -1421,8 +1491,8 @@ static const char *arc_start_gba(const Game *g)
     static const char *const gbar2[] = { "_nds/GBARunner2_arm7dldi_dsi.nds",
                                          "_nds/GBARunner2_arm7dldi_nodsp_dsi.nds" };
     if (!arc_find(emu, sizeof(emu), gbar2, 2)) return "NO GBARUNNER IN _NDS";
-    static const char *const bioses[] = { "bios.bin", "gba/bios.bin", "_gba/bios.bin" };
-    if (!arc_find(bios, sizeof(bios), bioses, 3)) return "NEEDS GBA BIOS.BIN";
+    const char *berr = arc_find_bios(bios, sizeof(bios));
+    if (berr) return berr;
     static const char *const hb[] = { "_nds/nds-bootstrap-hb-release.nds",
                                       "_nds/nds-bootstrap-hb-nightly.nds" };
     if (!arc_find(nbs, sizeof(nbs), hb, 2)) return "NO NDS-BOOTSTRAP-HB";
