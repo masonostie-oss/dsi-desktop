@@ -16,9 +16,10 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 - Drives (SD card browser): navigate folders, and double-click a .txt file to open it in Notes
 - Trash: drag a file (or an empty folder) from the Drives window onto the Trash icon, then confirm to delete it
 - Arcade: lists the .nds files in roms/nds, nds, games, homebrew, roms (two folders deep) and the root of the card. Double-click one, or select it and press PLAY. Homebrew starts directly. Retail games start through nds-bootstrap (installed with TWiLight Menu++): Arcade writes the game into sd:/_nds/nds-bootstrap.ini, uses the same saves/ folder as TWiLight, creates a 512 KB save if there is none, and sets QUIT_PATH so quitting the game comes back to the desktop. DSiWare isn't supported yet
-- Menu bar: click a title with L to open its menu (OWL menu: About, Settings; File: new/save note, close window; Edit: insert date and time, clear note; View: open Drives, Notebook, Arcade; Special: back to TWiLight, shut down). The time shows on the right
+- Menu bar: click a title with L to open its menu (OWL menu: About, Settings; File: new/save note, close window; Edit: insert date and time, clear note; View: open Drives, Notebook, Arcade, Listen, Calculator, Paint; Special: play/pause music, next song, back to TWiLight, shut down). The time shows on the right
 - Settings: set the clock (written to the DSi's clock chip by the ARM7), screen brightness (1 to 5), sound volume, and battery level. Brightness and volume are kept in sd:/_nds/dsi-desktop.cfg
 - Utilities: a folder with Calculator (exact to 6 decimal places, works with the on-screen keyboard too) and Paint (black, red and blue; hold L on the top screen, or switch to PAD and the canvas moves to the bottom screen to draw on with the stylus; eraser, thin/thick, clear, and SAVE to sd:/DRAWINGS/DRAWn.BMP)
+- Listen: plays WAV songs (8, 16 or 24-bit PCM, mono or stereo, 4 to 48 kHz) from sd:/music (and folders inside it) and the root of the card. Double-click a song, or use the previous, play/pause, next, stop and shuffle buttons; tap the bar to jump. Music keeps playing while you use other windows or close Listen, and goes on to the next song at the end. A note in the menu bar shows that music is on. Double-clicking a .wav in Drives plays it too. Songs are streamed from the card, so any length works
 - Back to TWiLight (START or Special menu) starts sd:/BOOT.NDS, so it also works when the DSi starts straight into the desktop
 - Sounds: a startup chord, keyboard ticks, a crumple when something is deleted and a beep on errors. They are generated at startup, so there are no sound files
 - The pointer is a hardware sprite, and each screen is only redrawn when something on it changes
@@ -62,6 +63,8 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 ## Project layout
 
 - `arm9/source/main.c`: the desktop, input, Notes and file browser
+- `arm9/source/music.c`, `music.h`: Listen's player. Streams a WAV file into ring buffers that the sound hardware loops over, and uses ARM9 timers 1 to 3 to follow how far it has played
+- `arm9/source/sound.c`, `sound.h`: the generated interface sounds
 - `arm9/source/icons.h`: the 11x11 icons as one `u16` per row (bit 10 is the leftmost pixel)
 - `arm7/source/main.c`: the ARM7 core, based on the BlocksDS `rom_combined` template (Zlib license, copyright header kept). It is a separate file so a loader can be added on this side later.
 - `arm9/source/launch.c`, `launch.h`: the launcher. Stages an .nds into RAM and hands both CPUs over to it. While it runs, the white of both screens turns red, yellow, green, cyan, blue, then magenta; the colour it stops on is the step that failed.
@@ -73,7 +76,7 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 - Launch `.nds` files from the browser
 - Working menu bar
 - Moving the text cursor in Notes, word wrap
-- Paint, calculator and control panels
+- Time (alarms and timers), Spaces, MP3 in Listen
 - Shaded icons
 
 ## License

@@ -13,7 +13,8 @@
 #include <time.h>
 #include "icons.h"
 #include "launch.h"        // .nds staging and hand-off (launch.c)
-#include "sound.h"         // generated sounds (sound.c)
+#include "sound.h"
+#include "music.h"         // generated sounds (sound.c)
 
 #define W 256
 #define H 192
@@ -156,7 +157,7 @@ static const Icon icons[] = {
     { icon_gear,   "SETTINGS", W - ICON_W - 12, MENU_H + 64 },
     { icon_camera, "CAMERA",  14, MENU_H + 36 },
     { icon_tools,  "UTILITIES", 14, MENU_H + 64 },
-    { icon_sound,  "SOUND",   14, MENU_H + 92 },
+    { icon_listen, "LISTEN",  14, MENU_H + 92 },
 };
 #define NUM_ICONS ((int)(sizeof(icons) / sizeof(icons[0])))
 
@@ -221,7 +222,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C8"
+#define BUILD_TAG "C9"
 
 static void draw_link_status(void)
 {
@@ -431,6 +432,7 @@ static void load_dir(void)
         rewinddir(d);
         struct dirent *e;
         while ((e = readdir(d)) != NULL) {
+            music_keepalive();
             if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
                 continue;
             int is_dir = (e->d_type == DT_DIR);
@@ -503,6 +505,7 @@ static int find_win(const char *title)
 static int is_finder(const Window *wn) { return strcmp(wn->title, "DRIVES") == 0; }
 static int is_notes(const Window *wn)  { return strcmp(wn->title, "NOTEBOOK") == 0; }
 static int is_arcade(const Window *wn) { return strcmp(wn->title, "ARCADE") == 0; }
+static int is_listen(const Window *wn) { return strcmp(wn->title, "LISTEN") == 0; }
 
 static void bring_to_front(int i)
 {
@@ -720,6 +723,9 @@ static void draw_trash_body(const Window *wn)
 }
 
 static void draw_arcade_body(const Window *wn);
+static void draw_listen_body(const Window *wn);
+static void click_listen(Window *wn, int cx, int cy);
+static void listen_scan(void);
 static void click_arcade(Window *wn, int cx, int cy);
 static void draw_settings_body(const Window *wn);
 static void click_settings(Window *wn, int cx, int cy);
@@ -768,6 +774,8 @@ static void draw_window(const Window *wn, int active)
         draw_finder_body(wn);
     else if (is_arcade(wn))
         draw_arcade_body(wn);
+    else if (is_listen(wn))
+        draw_listen_body(wn);
     else if (is_settings(wn))
         draw_settings_body(wn);
     else if (is_about(wn))
@@ -804,6 +812,10 @@ static Window *open_window(const char *title)
     if (is_arcade(wn)) {
         wn->w = 190;
         wn->h = 140;
+    } else if (is_listen(wn)) {
+        wn->w = 200;
+        wn->h = 140;
+        if (sd_ok) listen_scan();     // pick up songs copied since last time
     } else if (is_settings(wn)) {
         wn->w = 200;
         wn->h = 116;
@@ -939,6 +951,7 @@ static const char *stage_nds(void)
 static const char *launch_staged(void)
 {
     if (!nds_staged) return "STAGE FIRST";
+    music_stop();
     sound_stop_all();                 // the new program starts in silence
     launch_result_t r = launch_go(NULL);
     soundEnable();                    // still here, so the launch failed
@@ -1055,6 +1068,7 @@ static void arc_scan_dir(const char *dir, int depth)
     if (!d) return;
     struct dirent *e;
     while ((e = readdir(d)) != NULL && ngames < ARC_MAX) {
+        music_keepalive();
         const char *nm = e->d_name;
         if (nm[0] == '.') continue;
         if (e->d_type == DT_DIR) {
@@ -1406,6 +1420,374 @@ static void click_arcade(Window *wn, int cx, int cy)
         arc_sel = idx;
         arc_last_row = idx;
         arc_last_frame = frame;
+    }
+}
+
+// ---------------------------------------------------------------- Listen
+// A music player. It finds WAV files in the card's "music" folder (and its
+// subfolders, two levels down) and in the card root, and plays them one
+// after another. The list is read again each time the window opens.
+// music.c streams the file, and listen_tick() in the main
+// loop keeps it going, so songs carry on while other windows are used and
+// after the Listen window is closed.
+
+#define LIS_MAX 300
+typedef struct {
+    char path[ARC_PATH_LEN];
+    char name[ARC_NAME_LEN];
+} Song;
+
+static Song *songs = NULL;
+static int nsongs = 0;
+static int lis_scanned = 0;
+static int lis_scroll = 0;
+static int lis_sel = -1;
+static int lis_cur = -1;            // song in the list that is playing, or -1
+static char lis_now[ARC_NAME_LEN] = "";   // its name (also for files from Drives)
+static int lis_shuffle = 0;
+static int lis_last_row = -1, lis_last_frame = -1000;
+static char lis_msg[32] = "";
+static int lis_msg_until = 0;
+static u32 lis_seed = 12345;
+
+static void set_lis_msg(const char *s)
+{
+    clip_copy(lis_msg, sizeof(lis_msg), s, (int)sizeof(lis_msg) - 1);
+    lis_msg_until = frame + 150;
+}
+
+static int is_wav(const char *name)
+{
+    size_t n = strlen(name);
+    return n > 4 && str_icmp(name + n - 4, ".wav") == 0;
+}
+
+static void lis_add(const char *dir, const char *name)
+{
+    Song *s = &songs[nsongs];
+    size_t dl = strlen(dir);
+    const char *sep = (dl > 0 && dir[dl - 1] == '/') ? "" : "/";
+    int n = snprintf(s->path, sizeof(s->path), "%s%s%s", dir, sep, name);
+    if (n <= 0 || n >= (int)sizeof(s->path)) return;
+    // the name without ".wav"
+    clip_copy(s->name, sizeof(s->name), name, (int)sizeof(s->name) - 1);
+    size_t nl = strlen(s->name);
+    if (nl > 4 && is_wav(s->name)) s->name[nl - 4] = 0;
+    for (char *c = s->name; *c; c++)
+        if (*c >= 'a' && *c <= 'z') *c -= 32;   // the font is upper case
+    nsongs++;
+}
+
+static void lis_scan_dir(const char *dir, int depth)
+{
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL && nsongs < LIS_MAX) {
+        music_keepalive();
+        const char *nm = e->d_name;
+        if (nm[0] == '.') continue;
+        if (e->d_type == DT_DIR) {
+            if (depth <= 0 || nm[0] == '_') continue;
+            char sub[ARC_PATH_LEN];
+            size_t dl = strlen(dir);
+            const char *sep = (dl > 0 && dir[dl - 1] == '/') ? "" : "/";
+            int n = snprintf(sub, sizeof(sub), "%s%s%s", dir, sep, nm);
+            if (n > 0 && n < (int)sizeof(sub))
+                lis_scan_dir(sub, depth - 1);
+        } else if (is_wav(nm)) {
+            lis_add(dir, nm);
+        }
+    }
+    closedir(d);
+}
+
+static void listen_scan(void)
+{
+    if (!songs) songs = calloc(LIS_MAX, sizeof(Song));
+    nsongs = 0;
+    lis_scroll = 0;
+    lis_sel = -1;
+    lis_cur = -1;
+    lis_scanned = 1;
+    if (!songs || !sd_ok) return;
+    find_card_root();
+    char path[ARC_PATH_LEN];
+    snprintf(path, sizeof(path), "%smusic", card_root);
+    lis_scan_dir(path, 2);
+    lis_scan_dir(card_root, 0);
+
+    for (int i = 1; i < nsongs; i++) {        // alphabetical
+        Song t = songs[i];
+        int j = i - 1;
+        while (j >= 0 && str_icmp(songs[j].name, t.name) > 0) {
+            songs[j + 1] = songs[j];
+            j--;
+        }
+        songs[j + 1] = t;
+    }
+    // the song that is playing keeps its place in the new list
+    if (music_state() != MUSIC_STOPPED)
+        for (int i = 0; i < nsongs; i++)
+            if (strcmp(songs[i].name, lis_now) == 0) lis_cur = i;
+}
+
+// Play a file by path. name is shown while it plays.
+static int listen_play_path(const char *path, const char *name)
+{
+    const char *e = music_open(path);
+    if (e) {
+        set_lis_msg(e);
+        sound_beep();
+        lis_now[0] = 0;
+        lis_cur = -1;
+        return 0;
+    }
+    clip_copy(lis_now, sizeof(lis_now), name, (int)sizeof(lis_now) - 1);
+    size_t nl = strlen(lis_now);
+    if (nl > 4 && is_wav(lis_now)) lis_now[nl - 4] = 0;
+    for (char *c = lis_now; *c; c++)
+        if (*c >= 'a' && *c <= 'z') *c -= 32;
+    lis_cur = -1;
+    music_play_from(0);
+    return 1;
+}
+
+static void listen_play(int i)
+{
+    if (i < 0 || i >= nsongs) return;
+    if (listen_play_path(songs[i].path, songs[i].name)) {
+        lis_cur = i;
+        lis_sel = i;
+    }
+}
+
+// Next (dir 1) or previous (dir -1) song. Shuffle picks any other song.
+static void listen_skip(int dir)
+{
+    if (!lis_scanned) listen_scan();
+    if (nsongs == 0) { set_lis_msg("NO SONGS FOUND"); return; }
+    int i;
+    if (lis_shuffle && nsongs > 1) {
+        do {
+            lis_seed = lis_seed * 1103515245u + 12345u + (u32)frame;
+            i = (int)((lis_seed >> 16) % (u32)nsongs);
+        } while (i == lis_cur);
+    } else if (lis_cur < 0) {
+        i = (dir > 0) ? 0 : nsongs - 1;
+    } else {
+        i = (lis_cur + dir + nsongs) % nsongs;
+    }
+    listen_play(i);
+}
+
+// Play, or pause and carry on.
+static void listen_toggle(void)
+{
+    int st = music_state();
+    if (st == MUSIC_PLAYING) music_pause();
+    else if (st == MUSIC_PAUSED) music_resume();
+    else if (lis_sel >= 0) listen_play(lis_sel);
+    else listen_skip(1);
+}
+
+static void listen_stop(void)
+{
+    music_stop();
+    lis_cur = -1;
+    lis_now[0] = 0;
+}
+
+// Called every frame. Returns 1 when a new song started.
+static int listen_tick(void)
+{
+    if (!music_update()) return 0;
+    // the song ended: on to the next one in the list (it goes round). A file
+    // played from Drives isn't in the list, so it just stops.
+    if (nsongs > 0 && lis_cur >= 0) {
+        listen_skip(1);
+        return 1;
+    }
+    lis_now[0] = 0;
+    return 1;
+}
+
+#define LB_Y_FROM_BOTTOM 12
+#define LB_N 5
+enum { LB_PREV, LB_PLAY, LB_NEXT, LB_STOP, LB_SHUF };
+static const u8 lb_w[LB_N] = { 18, 34, 18, 28, 32 };
+
+static int lb_x(int i)
+{
+    int x = 6;
+    for (int k = 0; k < i; k++) x += lb_w[k] + 4;
+    return x;
+}
+
+static int lis_list_y(const Window *wn) { return wn->y + TITLE_H + 12; }
+static int lis_rows(const Window *wn)   { return (wn->h - TITLE_H - 12 - 40) / ROW_H; }
+static int lis_bar_y(const Window *wn)  { return wn->y + wn->h - 23; }
+#define LIS_BAR_X 6
+
+static void lis_clamp_scroll(const Window *wn)
+{
+    int max = nsongs - lis_rows(wn);
+    if (max < 0) max = 0;
+    if (lis_scroll > max) lis_scroll = max;
+    if (lis_scroll < 0) lis_scroll = 0;
+}
+
+static void fmt_time(char *out, size_t n, u32 secs)
+{
+    snprintf(out, n, "%lu:%02lu", (unsigned long)(secs / 60), (unsigned long)(secs % 60));
+}
+
+static void draw_listen_body(const Window *wn)
+{
+    int x = wn->x, y = wn->y, w = wn->w;
+    if (!sd_ok) {
+        text(x + 8, y + TITLE_H + 8, "NO SD CARD", BLACK);
+        return;
+    }
+    if (!lis_scanned) listen_scan();
+
+    char line[48];
+    if (frame < lis_msg_until)
+        clip_copy(line, sizeof(line), lis_msg, (w - 12) / 4);
+    else
+        snprintf(line, sizeof(line), "%d SONG%s", nsongs, nsongs == 1 ? "" : "S");
+    text(x + 6, y + TITLE_H + 3, line, BLACK);
+    rect(x, y + TITLE_H + 10, w, 1, BLACK);
+
+    int ly = lis_list_y(wn);
+    int rows = lis_rows(wn);
+    int name_chars = (w - 16 - 13) / 4;
+    for (int i = 0; i < rows; i++) {
+        int idx = lis_scroll + i;
+        if (idx >= nsongs) break;
+        int ry = ly + i * ROW_H;
+        int sel = (idx == lis_sel);
+        u8 fg = sel ? WHITE : BLACK, bg = sel ? BLACK : WHITE;
+        rect(x + 2, ry, w - 16, ROW_H, bg);
+        if (idx == lis_cur && music_state() != MUSIC_STOPPED) {
+            // a small speaker-ish triangle marks the song that is playing
+            for (int r = 0; r < 5; r++) rect(x + 5, ry + 1 + r, r < 3 ? r + 1 : 5 - r, 1, fg);
+        }
+        char buf[48];
+        clip_copy(buf, sizeof(buf), songs[idx].name, name_chars);
+        text(x + 13, ry + 1, buf, fg);
+    }
+    if (nsongs == 0) {
+        text(x + 8, ly + 2, "NO .WAV FILES FOUND", BLACK);
+        text(x + 8, ly + 10, "PUT SONGS IN A FOLDER", BLACK);
+        text(x + 8, ly + 18, "CALLED MUSIC ON THE", BLACK);
+        text(x + 8, ly + 26, "SD CARD, THEN REFRESH", BLACK);
+    }
+    draw_arrow_box(x + w - 12, ly, 1);
+    draw_arrow_box(x + w - 12, ly + rows * ROW_H - 10, 0);
+
+    // now playing: name and time, then a progress bar you can tap
+    int ny = wn->y + wn->h - 36;
+    rect(x, ny - 3, w, 1, BLACK);
+    int st = music_state();
+    char tbuf[40] = "";
+    if (st != MUSIC_STOPPED) {
+        char a[16], b[16];
+        fmt_time(a, sizeof(a), music_pos() / music_rate());
+        fmt_time(b, sizeof(b), music_len() / music_rate());
+        snprintf(tbuf, sizeof(tbuf), "%s/%s", a, b);
+    }
+    int tw = text_w(tbuf);
+    const char *nm = (st == MUSIC_STOPPED) ? "NOT PLAYING" : lis_now;
+    char nbuf[48];
+    clip_copy(nbuf, sizeof(nbuf), nm, (w - 12 - tw - 6) / 4);
+    text(x + 6, ny, nbuf, BLACK);
+    text(x + w - 6 - tw, ny, tbuf, BLACK);
+
+    int bx = x + LIS_BAR_X, by = lis_bar_y(wn), bw = w - 2 * LIS_BAR_X;
+    frame_rect(bx, by, bw, 6, BLACK);
+    if (st != MUSIC_STOPPED && music_len()) {
+        int fill = (int)((u64)(bw - 2) * music_pos() / music_len());
+        rect(bx + 1, by + 1, fill, 4, BLACK);
+    }
+
+    int bty = wn->y + wn->h - LB_Y_FROM_BOTTOM;
+    for (int i = 0; i < LB_N; i++) {
+        int bxx = x + lb_x(i);
+        const char *lab = "";
+        switch (i) {
+            case LB_PREV: lab = "|<"; break;
+            case LB_PLAY: lab = (st == MUSIC_PLAYING) ? "PAUSE" : "PLAY"; break;
+            case LB_NEXT: lab = ">|"; break;
+            case LB_STOP: lab = "STOP"; break;
+            case LB_SHUF: lab = "SHUF"; break;
+        }
+        draw_button(bxx, bty, lb_w[i], lab);
+        if (i == LB_SHUF && lis_shuffle) {        // on: shown inverted
+            rect(bxx + 1, bty + 1, lb_w[i] - 2, NB_H - 2, BLACK);
+            text(bxx + (lb_w[i] - text_w(lab)) / 2, bty + 2, lab, WHITE);
+        }
+    }
+}
+
+static void click_listen(Window *wn, int cx, int cy)
+{
+    if (!sd_ok) return;
+    int ly = lis_list_y(wn);
+    int rows = lis_rows(wn);
+    int bty = wn->y + wn->h - LB_Y_FROM_BOTTOM;
+    int bx = wn->x + LIS_BAR_X, by = lis_bar_y(wn), bw = wn->w - 2 * LIS_BAR_X;
+
+    for (int i = 0; i < LB_N; i++) {
+        if (!in_rect(cx, cy, wn->x + lb_x(i), bty, lb_w[i], NB_H)) continue;
+        switch (i) {
+            case LB_PREV:
+                // like a CD player: back to the start first, then the song before
+                if (music_state() != MUSIC_STOPPED && music_pos() > 3 * music_rate())
+                    music_play_from(0);
+                else
+                    listen_skip(-1);
+                break;
+            case LB_PLAY: listen_toggle(); break;
+            case LB_NEXT: listen_skip(1); break;
+            case LB_STOP: listen_stop(); break;
+            case LB_SHUF:
+                lis_shuffle = !lis_shuffle;
+                set_lis_msg(lis_shuffle ? "SHUFFLE ON" : "SHUFFLE OFF");
+                break;
+        }
+        return;
+    }
+    if (in_rect(cx, cy, bx, by - 2, bw, 10)) {
+        // jump to that point in the song
+        if (music_state() != MUSIC_STOPPED && music_len()) {
+            int off = cx - bx - 1;
+            if (off < 0) off = 0;
+            u32 f = (u32)((u64)music_len() * (u32)off / (u32)(bw - 2));
+            if (music_state() == MUSIC_PAUSED) {
+                music_play_from(f);
+                music_pause();
+            } else {
+                music_play_from(f);
+            }
+        }
+    } else if (in_rect(cx, cy, wn->x + wn->w - 12, ly, 10, 10)) {
+        lis_scroll--;
+        lis_clamp_scroll(wn);
+    } else if (in_rect(cx, cy, wn->x + wn->w - 12, ly + rows * ROW_H - 10, 10, 10)) {
+        lis_scroll++;
+        lis_clamp_scroll(wn);
+    } else if (in_rect(cx, cy, wn->x + 2, ly, wn->w - 16, rows * ROW_H)) {
+        int idx = lis_scroll + (cy - ly) / ROW_H;
+        if (idx >= nsongs) return;
+        if (idx == lis_last_row && frame - lis_last_frame < 25) {
+            lis_last_row = -1;
+            listen_play(idx);
+            return;
+        }
+        lis_sel = idx;
+        lis_last_row = idx;
+        lis_last_frame = frame;
     }
 }
 
@@ -2466,6 +2848,7 @@ enum {
     MA_ABOUT, MA_SETTINGS, MA_NEW_NOTE, MA_SAVE_NOTE, MA_CLOSE_WIN,
     MA_INSERT_DATE, MA_CLEAR_NOTE, MA_DRIVES, MA_NOTEBOOK, MA_ARCADE,
     MA_REFRESH, MA_TWILIGHT, MA_SHUTDOWN, MA_CALC, MA_PAINT,
+    MA_LISTEN, MA_MUSIC_PAUSE, MA_MUSIC_NEXT,
 };
 
 typedef struct { const char *label; u8 action; } MenuItem;
@@ -2476,17 +2859,19 @@ static const MenuItem mi_file[]  = { { "NEW NOTE", MA_NEW_NOTE }, { "SAVE NOTE",
                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem mi_edit[]  = { { "INSERT DATE AND TIME", MA_INSERT_DATE }, { "CLEAR NOTE", MA_CLEAR_NOTE } };
 static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_NOTEBOOK },
-                                     { "ARCADE", MA_ARCADE }, { "CALCULATOR", MA_CALC },
+                                     { "ARCADE", MA_ARCADE }, { "LISTEN", MA_LISTEN },
+                                     { "CALCULATOR", MA_CALC },
                                      { "PAINT", MA_PAINT }, { "REFRESH ARCADE", MA_REFRESH } };
-static const MenuItem mi_spec[]  = { { "BACK TO TWILIGHT", MA_TWILIGHT }, { "SHUT DOWN", MA_SHUTDOWN } };
+static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
+                                     { "BACK TO TWILIGHT", MA_TWILIGHT }, { "SHUT DOWN", MA_SHUTDOWN } };
 
 #define NMENUS 5
 static const Menu menus[NMENUS] = {
     { NULL,      3,  mi_owl,  2 },     // drawn as the black square
     { "FILE",    18, mi_file, 3 },
     { "EDIT",    40, mi_edit, 2 },
-    { "VIEW",    62, mi_view, 6 },
-    { "SPECIAL", 84, mi_spec, 2 },
+    { "VIEW",    62, mi_view, 7 },
+    { "SPECIAL", 84, mi_spec, 4 },
 };
 #define MENU_ITEM_H 10
 
@@ -2560,6 +2945,7 @@ static void go_twilight(void)
         set_status("TO TWILIGHT");
         return;
     }
+    music_stop();
     exit(0);
 }
 
@@ -2595,7 +2981,10 @@ static void menu_do(int action)
         case MA_PAINT:       open_window("PAINT"); break;
         case MA_REFRESH:     open_window("ARCADE"); arcade_scan(); set_arc_msg("REFRESHED"); break;
         case MA_TWILIGHT:    go_twilight(); break;
-        case MA_SHUTDOWN:    systemShutDown(); break;
+        case MA_SHUTDOWN:    music_stop(); systemShutDown(); break;
+        case MA_LISTEN:      open_window("LISTEN"); break;
+        case MA_MUSIC_PAUSE: listen_toggle(); break;
+        case MA_MUSIC_NEXT:  listen_skip(1); break;
     }
 }
 
@@ -2629,7 +3018,15 @@ static void draw_menu_clock(void)
     now_tm(&t);
     char buf[8];
     snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
-    text(W - text_w(BUILD_TAG) - text_w(buf) - 12, 3, buf, BLACK);
+    int x = W - text_w(BUILD_TAG) - text_w(buf) - 12;
+    text(x, 3, buf, BLACK);
+    if (music_state() == MUSIC_PLAYING) {     // a small note: music is on
+        x -= 9;
+        rect(x + 3, 1, 1, 6, BLACK);
+        rect(x + 4, 1, 2, 1, BLACK);
+        rect(x + 5, 2, 1, 1, BLACK);
+        rect(x + 1, 6, 3, 2, BLACK);
+    }
 }
 
 static void render_top(int cx, int cy, int sel)
@@ -2692,6 +3089,12 @@ static void click_finder(Window *wn, int cx, int cy)
                 open_text_file(name);  // may change wins[], so return now
             else if (is_nds(name))
                 show_nds_info(name);
+            else if (is_wav(name)) {
+                char path[PATH_LEN];
+                path_in_cwd(path, sizeof(path), name);
+                listen_play_path(path, name);
+                open_window("LISTEN");
+            }
             return;
         }
         fsel = idx;
@@ -2757,6 +3160,8 @@ static void click(int cx, int cy, int *sel)
             click_finder(wn, cx, cy);
         } else if (is_arcade(wn)) {
             click_arcade(wn, cx, cy);
+        } else if (is_listen(wn)) {
+            click_listen(wn, cx, cy);
         } else if (is_settings(wn)) {
             click_settings(wn, cx, cy);
         } else if (is_utilities(wn)) {
@@ -2873,6 +3278,9 @@ int main(int argc, char **argv)
         }
 
 
+        // ---- Listen keeps playing whatever window is in front
+        if (listen_tick() && nwins && find_win("LISTEN") >= 0) redraw_top = 1;
+
         // ---- stylus
         int pressed_key = -1;
         int pad_painting = 0;      // drawing on the bottom-screen Paint canvas
@@ -2928,6 +3336,9 @@ int main(int argc, char **argv)
         } else if (fw && is_arcade(fw)) {
             if (down & KEY_A) { arc_scroll++; arc_clamp_scroll(fw); }
             if (down & KEY_B) { arc_scroll--; arc_clamp_scroll(fw); }
+        } else if (fw && is_listen(fw)) {
+            if (down & KEY_A) { lis_scroll++; lis_clamp_scroll(fw); }
+            if (down & KEY_B) { lis_scroll--; lis_clamp_scroll(fw); }
         } else if (fw && is_finder(fw)) {
             if (down & KEY_A) { fscroll++; finder_clamp_scroll(fw); }
             if (down & KEY_B) { fscroll--; finder_clamp_scroll(fw); }

@@ -91,6 +91,20 @@ static const uint16_t icon_paint[ICON_H] = { 0x003, 0x007, 0x00E, 0x01C, 0x038, 
 //              
 static const uint16_t icon_sound[ICON_H] = { 0x000, 0x022, 0x065, 0x3D5, 0x255, 0x255, 0x255, 0x3D5, 0x065, 0x022, 0x000 };
 
+// listen (two beamed notes)
+//
+//     ######
+//     ######
+//     #    #
+//     #    #
+//     #    #
+//   ###  ###
+//  #### ####
+//  #### ####
+//   ##   ##
+//
+static const uint16_t icon_listen[ICON_H] = { 0x000, 0x07E, 0x07E, 0x042, 0x042, 0x042, 0x1CE, 0x3DE, 0x3DE, 0x18C, 0x000 };
+
 // arcade (game controller)
 //              
 //    ######### 
