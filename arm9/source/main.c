@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include "icons.h"
 #include "launch.h"        // .nds staging and hand-off (launch.c)
+#include "sound.h"         // generated sounds (sound.c)
 
 #define W 256
 #define H 192
@@ -20,8 +21,8 @@
 #define WHITE 0
 #define BLACK 1
 
-static u8 back_top[W * H];
-static u8 back_bot[W * H];
+static u8 back_top[W * H] ALIGN(32);
+static u8 back_bot[W * H] ALIGN(32);
 static u8 *dst = back_top; // which buffer px() draws into
 
 static inline void px(int x, int y, u8 c)
@@ -214,7 +215,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C3V1"
+#define BUILD_TAG "C4"
 
 static void draw_link_status(void)
 {
@@ -259,8 +260,14 @@ static void set_finder_msg(const char *s)
 // room for any cwd (255) + "/" + file name (255), so paths are never cut short
 #define PATH_LEN 520
 
-#define NOTE_MAX 16384
-static char note[NOTE_MAX + 1];
+// Notes are 16 KB on a DS and 64 KB on a DSi, which has 16 MB of RAM.
+// The buffers come from malloc() in mem_init(), which in DSi mode already
+// hands out the full 16 MB.
+#define NOTE_MAX_DS  16384
+#define NOTE_MAX_DSI 65536
+static int NOTE_MAX = NOTE_MAX_DS;
+static char *note;
+static char *note_load_buf;
 static int note_len = 0;
 static char note_path[PATH_LEN] = "";   // empty = unsaved new note
 static int note_scroll = 0;        // first visible line
@@ -275,6 +282,7 @@ static void note_type(char c)
         note[note_len] = 0;
     } else {
         set_status("NOTE IS FULL");
+        sound_beep();
     }
     note_follow = 1;
 }
@@ -314,7 +322,7 @@ static void note_save(void)
 
 static int note_load(const char *path)
 {
-    static char buf[NOTE_MAX + 1];
+    char *buf = note_load_buf;
 
     FILE *f = fopen(path, "rb");
     if (!f) { set_status("OPEN FAILED"); return 0; }
@@ -342,7 +350,10 @@ static int note_load(const char *path)
 }
 
 // ---------------------------------------------------------------- file browser
-#define MAX_ENTS 128
+// Folder listings hold 128 entries on a DS and 1024 on a DSi.
+#define MAX_ENTS_DS  128
+#define MAX_ENTS_DSI 1024
+static int MAX_ENTS = MAX_ENTS_DS;
 #define NAME_MAX_LEN 256
 
 typedef struct {
@@ -350,7 +361,28 @@ typedef struct {
     u8 dir;
 } Ent;
 
-static Ent ents[MAX_ENTS];
+static Ent *ents;
+
+// Size the big buffers for the console we are running on.
+static void mem_init(void)
+{
+    if (isDSiMode()) {
+        NOTE_MAX = NOTE_MAX_DSI;
+        MAX_ENTS = MAX_ENTS_DSI;
+    }
+    note = calloc(1, NOTE_MAX + 1);
+    note_load_buf = malloc(NOTE_MAX + 1);
+    ents = calloc(MAX_ENTS, sizeof(Ent));
+    if (!note || !note_load_buf || !ents) {
+        // fall back to the DS sizes if memory is somehow short
+        free(note); free(note_load_buf); free(ents);
+        NOTE_MAX = NOTE_MAX_DS;
+        MAX_ENTS = MAX_ENTS_DS;
+        note = calloc(1, NOTE_MAX + 1);
+        note_load_buf = malloc(NOTE_MAX + 1);
+        ents = calloc(MAX_ENTS, sizeof(Ent));
+    }
+}
 static int nents = 0;
 static int fscroll = 0;
 static int fsel = -1;
@@ -848,7 +880,9 @@ static const char *stage_nds(void)
 static const char *launch_staged(void)
 {
     if (!nds_staged) return "STAGE FIRST";
+    sound_stop_all();                 // the new program starts in silence
     launch_result_t r = launch_go(NULL);
+    soundEnable();                    // still here, so the launch failed
     return launch_result_str(r);
 }
 
@@ -881,8 +915,10 @@ static void do_delete(void)
     int ok = confirm_dir ? (rmdir(confirm_name) == 0) : (unlink(confirm_name) == 0);
     if (!ok) {
         set_finder_msg(confirm_dir ? "FOLDER NOT EMPTY" : "DELETE FAILED");
+        sound_beep();
         return;
     }
+    sound_trash();
 
     // the open note no longer has a file behind it
     if (note_path[0] && strcmp(note_path, path) == 0) {
@@ -929,7 +965,56 @@ static const u8 cursor_mask[11] = {
     0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE, 0xF0, 0xD0, 0x88, 0x08
 };
 
-static void draw_cursor(int cx, int cy)
+// The pointer is a hardware sprite on the top screen, so moving it costs
+// nothing and the desktop doesn't have to be redrawn. The sprite image is made
+// from cursor_mask: black arrow, 1-pixel white outline, transparent elsewhere.
+#define CUR_SPR_W 16
+static u16 *cursor_gfx;
+
+static void cursor_init(void)
+{
+    vramSetBankB(VRAM_B_MAIN_SPRITE);
+    oamInit(&oamMain, SpriteMapping_1D_32, false);
+    cursor_gfx = oamAllocateGfx(&oamMain, SpriteSize_16x16, SpriteColorFormat_256Color);
+    SPRITE_PALETTE[1] = RGB15(31, 31, 31);
+    SPRITE_PALETTE[2] = RGB15(0, 0, 0);
+
+    // pixel (x, y) of the 16x16 image is cursor pixel (x - 1, y - 1)
+    u8 img[16][16];
+    memset(img, 0, sizeof(img));
+    for (int j = 0; j < 11; j++)
+        for (int i = 0; i < 8; i++)
+            if ((cursor_mask[j] >> (7 - i)) & 1)
+                for (int oy = 0; oy <= 2; oy++)
+                    for (int ox = 0; ox <= 2; ox++)
+                        img[j + oy][i + ox] = 1;
+    for (int j = 0; j < 11; j++)
+        for (int i = 0; i < 8; i++)
+            if ((cursor_mask[j] >> (7 - i)) & 1)
+                img[j + 1][i + 1] = 2;
+
+    // 256-colour sprites are stored as 8x8 tiles, 64 bytes each, row-major
+    // tiles; VRAM needs 16-bit writes, so pack two pixels per write.
+    for (int ty = 0; ty < 2; ty++)
+        for (int tx = 0; tx < 2; tx++)
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x += 2) {
+                    int t = ty * 2 + tx;
+                    u8 a = img[ty * 8 + y][tx * 8 + x];
+                    u8 b = img[ty * 8 + y][tx * 8 + x + 1];
+                    cursor_gfx[t * 32 + y * 4 + x / 2] = a | (b << 8);
+                }
+}
+
+static void cursor_place(int cx, int cy, int show)
+{
+    oamSet(&oamMain, 0, cx - 1, cy - 1, 0, 0, SpriteSize_16x16,
+           SpriteColorFormat_256Color, cursor_gfx, -1, false, !show,
+           false, false, false);
+}
+
+// Old software cursor, kept for reference; the sprite replaces it.
+static __attribute__((unused)) void draw_cursor(int cx, int cy)
 {
     for (int oy = -1; oy <= 1; oy++)
         for (int ox = -1; ox <= 1; ox++)
@@ -1038,6 +1123,7 @@ static void press_key(const Key *k)
         shift_tap_frame = frame;
         return;
     }
+    sound_tick();
     note_type(shift_state ? k->sc : k->c);
     if (shift_state == 1) shift_state = 0;
 }
@@ -1146,8 +1232,6 @@ static void render_top(int cx, int cy, int sel)
 
     if (confirm_open)
         draw_confirm();
-
-    draw_cursor(cx, cy);
 }
 
 // ---------------------------------------------------------------- input
@@ -1259,6 +1343,8 @@ static void click(int cx, int cy, int *sel)
 // ---------------------------------------------------------------- main
 int main(void)
 {
+    mem_init();
+
     // top screen
     videoSetMode(MODE_5_2D);
     vramSetBankA(VRAM_A_MAIN_BG);
@@ -1285,6 +1371,9 @@ int main(void)
     }
     build_keys();
     fifoSetValue32Handler(IPC_CH, arm7_reply, NULL);
+    cursor_init();
+    sound_init();
+    sound_startup();
 
     int mode = MODE_KEYS;
     int cx = W / 2, cy = H / 2;
@@ -1292,6 +1381,13 @@ int main(void)
     int touch_started_in_tabs = 0;
     int held_key = -1, held_frames = 0;
     int launch_wait = 0;   // frames to wait after R so "LAUNCHING" is seen
+
+    // Redraw a screen only when something on it may have changed. Nothing
+    // animates except the Notes text cursor (which blinks every 16 frames)
+    // and status messages that time out, so a top-screen refresh every 16
+    // frames covers those.
+    int redraw_top = 1, redraw_bot = 1;
+    int prev_cx = -1, prev_cy = -1, prev_pressed = -1;
 
     while (1) {
         frame++;
@@ -1309,10 +1405,12 @@ int main(void)
         if ((down & KEY_X) && !want_launch) {
             const char *e = stage_nds();
             set_status(e ? e : "READY: X OR R");
+            if (e) sound_beep();
         }
         if (want_launch && launch_wait == 0) {
             if (!nds_staged) {
                 set_status("STAGE FIRST");
+                sound_beep();
             } else {
                 set_status("LAUNCHING");
                 launch_wait = 3;
@@ -1320,7 +1418,7 @@ int main(void)
         }
         if (launch_wait > 0 && --launch_wait == 0) {
             const char *e = launch_staged();   // does not return on success
-            if (e) set_status(e);
+            if (e) { set_status(e); sound_beep(); }
         }
 
 
@@ -1412,12 +1510,36 @@ int main(void)
             }
         }
 
-        render_top(cx, cy, sel);
-        render_bottom(mode, cx, cy, pressed_key);
+        // ---- work out what needs redrawing
+        u32 up = keysUp();
+        int moved = (cx != prev_cx || cy != prev_cy);
+        if (down || up) redraw_top = redraw_bot = 1;
+        if (moved && (dragging || fdrag_idx >= 0)) redraw_top = 1;
+        if (moved && mode == MODE_PAD) redraw_bot = 1;
+        if (pressed_key != prev_pressed) redraw_bot = 1;
+        if (held_frames > 30) redraw_top = 1;          // DEL repeat edits the note
+        if ((frame & 15) == 0 || launch_wait) redraw_top = 1;
+        prev_cx = cx;
+        prev_cy = cy;
+        prev_pressed = pressed_key;
+
+        if (redraw_top) {
+            render_top(cx, cy, sel);
+            // The DMA copy below reads main RAM directly and can't see what
+            // is still sitting in the ARM9's data cache, so write it out first.
+            DC_FlushRange(back_top, W * H);
+        }
+        if (redraw_bot) {
+            render_bottom(mode, cx, cy, pressed_key);
+            DC_FlushRange(back_bot, W * H);
+        }
+        cursor_place(cx, cy, 1);
 
         swiWaitForVBlank();
-        dmaCopy(back_top, fb_top, W * H);
-        dmaCopy(back_bot, fb_bot, W * H);
+        oamUpdate(&oamMain);
+        if (redraw_top) dmaCopy(back_top, fb_top, W * H);
+        if (redraw_bot) dmaCopy(back_bot, fb_bot, W * H);
+        redraw_top = redraw_bot = 0;
     }
 
     return 0;

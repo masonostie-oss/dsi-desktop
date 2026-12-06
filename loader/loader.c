@@ -13,6 +13,9 @@
 #include "../common/launch_params.h"
 
 #define REG_IPC_SYNC    (*(volatile uint16_t *)0x04000180)
+#define REG32(a)        (*(volatile uint32_t *)(a))
+#define REG16(a)        (*(volatile uint16_t *)(a))
+#define REG8(a)         (*(volatile uint8_t *)(a))
 
 #define ARM9_START_ADDR (*(volatile uint32_t *)0x02FFFE24)
 
@@ -21,6 +24,32 @@ extern launch_params_t launch_params;
 static void sync_out(uint32_t value)
 {
     REG_IPC_SYNC = (value & 0xF) << 8;
+}
+
+// Leave the ARM7 hardware the way a fresh boot would: no interrupts pending,
+// no DMA or timers running, every sound channel and sound capture stopped.
+// Without this, the desktop's last sound or a running timer can carry over
+// into the launched program.
+static void quiet_hardware(void)
+{
+    REG32(0x04000208) = 0;              // IME
+    REG32(0x04000210) = 0;              // IE
+    REG32(0x04000214) = 0xFFFFFFFF;     // IF: acknowledge everything
+    REG32(0x04000218) = 0;              // DSi AUX IE
+    REG32(0x0400021C) = 0xFFFFFFFF;     // DSi AUX IF
+
+    for (int i = 0; i < 4; i++)
+    {
+        REG32(0x040000B8 + i * 12) = 0;   // DMA control
+        REG16(0x04000102 + i * 4) = 0;    // timer control
+        REG32(0x0400411C + i * 0x1C) = 0; // DSi NDMA control
+    }
+
+    for (int i = 0; i < 16; i++)
+        REG32(0x04000400 + i * 16) = 0;   // sound channel control
+
+    REG8(0x04000508) = 0;               // sound capture 0
+    REG8(0x04000509) = 0;               // sound capture 1
 }
 
 static void copy_words(uint32_t dst, uint32_t src, uint32_t size)
@@ -43,6 +72,8 @@ void loader_main(void)
         ;
 
     sync_out(LAUNCH_SYNC_LOADER_ALIVE);
+
+    quiet_hardware();
 
     if (p->magic != LAUNCH_PARAMS_MAGIC)
     {
@@ -77,10 +108,30 @@ void loader_main(void)
         }
     }
 
-    // No command line: clear the argv block (0x02FFFE70) that the header copy
-    // just filled with header bytes. argvMagic and endARGV.
-    *(volatile uint32_t *)0x02FFFE70 = 0;
-    *(volatile uint32_t *)0x02FFFE84 = 0;
+    // argv block at 0x02FFFE70 (the devkitARM/libnds layout, which other
+    // toolchains read too). The header copy just filled it with header bytes,
+    // so always rewrite it. With a command line, argv[0] is the launched
+    // file's own path, which lets the program find its files (and NitroFS).
+    {
+        volatile uint32_t *a = (volatile uint32_t *)0x02FFFE70;
+        uint32_t len = p->cmdline_len;
+        if (len > LAUNCH_CMDLINE_MAX)
+            len = 0;
+        if (len != 0)
+        {
+            volatile uint8_t *d = (volatile uint8_t *)0x02FFFE8C;
+            for (uint32_t i = 0; i < len; i++)
+                d[i] = (uint8_t)p->cmdline[i];
+            d[len - 1] = 0;
+        }
+        a[0] = len ? 0x5F617267u : 0;   // argvMagic ('_arg') or invalid
+        a[1] = len ? 0x02FFFE8Cu : 0;   // commandLine
+        a[2] = len;                     // length
+        a[3] = 0;                       // argc   (filled by the program)
+        a[4] = 0;                       // argv   (filled by the program)
+        a[5] = 0;                       // endARGV
+        a[6] = 0;                       // host
+    }
 
     sync_out(LAUNCH_SYNC_RELEASING);
 

@@ -15,6 +15,13 @@
 
 // The parameter block sits right after the first instruction of the loader.
 #define LAUNCH_PARAMS_OFFSET    4u
+// Room reserved for it in loader/loader_start.s (.space). Keep them equal.
+#define LAUNCH_PARAMS_SPACE     512u
+
+// Longest command line (the launched file's path, with its NUL) we pass on.
+// The loader writes it right after the argv struct at 0x02FFFE70, where
+// libnds puts its own (see crt0_device_list.c), so it must stay small.
+#define LAUNCH_CMDLINE_MAX      256u
 
 // Section order in launch_params_t.sec[]
 enum {
@@ -38,6 +45,8 @@ typedef struct {
     uint32_t hdr_src;     // staged copy of the 0x1000-byte cartridge header
     uint32_t hdr_is_dsi;  // also copy the full header to 0x02FFE000
     launch_section_t sec[LAUNCH_SEC_COUNT];
+    uint32_t cmdline_len; // bytes including the NUL, 0 = no argv
+    char cmdline[LAUNCH_CMDLINE_MAX];
 } launch_params_t;
 
 // Progress values the ARM7 loader puts in its IPC_SYNC output nibble. The

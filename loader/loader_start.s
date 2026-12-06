@@ -18,7 +18,7 @@ _start:
 
     // Filled in by the ARM9 before the reset. Must stay at offset 4.
 launch_params:
-    .space  128
+    .space  512     // LAUNCH_PARAMS_SPACE in common/launch_params.h
 
 real_start:
     // System mode, IRQ and FIQ masked

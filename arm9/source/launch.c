@@ -34,6 +34,11 @@
 #define IWRAM7_START    0x037F8000u
 #define IWRAM7_END      0x03810000u
 
+_Static_assert(sizeof(launch_params_t) <= LAUNCH_PARAMS_SPACE,
+               "launch_params_t no longer fits the space in loader_start.s");
+_Static_assert(0x02FFFE8C + LAUNCH_CMDLINE_MAX <= 0x02FFFFA0,
+               "command line would run into other system data");
+
 static launch_params_t staged;
 static launch_info_t staged_info;
 static bool have_staged = false;
@@ -128,6 +133,15 @@ launch_result_t launch_stage(const char *path)
     memset(&p, 0, sizeof(p));
     p.magic = LAUNCH_PARAMS_MAGIC;
     p.hdr_src = STAGE_BASE;
+
+    // argv[0] = this file's path, if it fits. Without it, a launched program
+    // can't tell where it lives on the SD card.
+    size_t plen = strlen(path) + 1;
+    if (plen <= LAUNCH_CMDLINE_MAX)
+    {
+        memcpy(p.cmdline, path, plen);
+        p.cmdline_len = plen;
+    }
 
     uint8_t unit = h[0x12];
     bool dsi_bins = (unit & 0x02) && got >= HEADER_SIZE;
@@ -293,6 +307,18 @@ static void launch_tail(volatile uint16_t *m1, volatile uint16_t *m2,
             *m2 = c_;                   \
     } while (0)
 
+    // Quiet the ARM9 side, as a fresh boot would leave it: no interrupt
+    // enabled or pending, no DMA, NDMA (DSi) or timer running. Plain register
+    // writes only, nothing that lives in main RAM.
+    *(volatile uint32_t *)0x04000210 = 0;            // IE
+    *(volatile uint32_t *)0x04000214 = 0xFFFFFFFF;   // IF
+    for (int i = 0; i < 4; i++)
+    {
+        *(volatile uint32_t *)(0x040000B8 + i * 12) = 0;   // DMA control
+        *(volatile uint16_t *)(0x04000102 + i * 4) = 0;    // timer control
+        *(volatile uint32_t *)(0x0400411C + i * 0x1C) = 0; // NDMA control
+    }
+
     // Caches, MPU off. Leave the TCMs on: we are running from ITCM and the
     // stack is in DTCM. The new program's startup code sets CP15 up again.
     uint32_t cr;
@@ -313,6 +339,17 @@ static void launch_tail(volatile uint16_t *m1, volatile uint16_t *m2,
 
     // Step 3: the ARM7 has jumped to the loader. Park here.
     TAIL_COLOUR(COL_GREEN);
+
+    // The old ARM7 program may have left messages (touch, keys) in the FIFO.
+    // Clear our send side and read out anything waiting, so the new program
+    // starts with an empty FIFO. IPC_FIFO_CR: enable, clear send, ack error.
+    {
+        volatile uint32_t *fifo_cr = (volatile uint32_t *)0x04000184;
+        volatile uint32_t *fifo_rx = (volatile uint32_t *)0x04100000;
+        *fifo_cr = (1u << 15) | (1u << 14) | (1u << 3);
+        for (int n = 0; n < 32 && !(*fifo_cr & (1u << 8)); n++)
+            (void)*fifo_rx;
+    }
 
     uint32_t last = 0xFFFF;
     uint32_t entry;
@@ -374,6 +411,13 @@ launch_result_t launch_go(launch_step_fn step)
     }
 
     vramSetBankD(VRAM_D_ARM7_0x06000000);
+
+    // Switch every background and sprite off on both screens. The screens
+    // then show only the backdrop colour, which is what the progress colours
+    // change, so the whole screen turns red, yellow, ... and no leftover
+    // desktop picture or pointer shows while the new program starts.
+    REG_DISPCNT = MODE_0_2D;
+    REG_DISPCNT_SUB = MODE_0_2D;
     show_colour(COL_RED);
 
     // Step 2 onwards: no interrupts. The interrupt handlers live in main RAM,
