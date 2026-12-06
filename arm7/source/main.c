@@ -24,6 +24,26 @@ volatile bool exit_loop = false;
 // The FIFO handler only records the command; the main loop acts on it.
 static volatile u32 pending_cmd = 0; // 0 = nothing pending
 
+// Settings asks for a new clock time with a data message on this channel:
+// one rtcTimeAndDate struct (24-hour hours). The handler only copies it.
+#define TIME_CH      FIFO_USER_02
+static volatile bool time_pending = false;
+static rtcTimeAndDate time_new;
+
+static void time_handler(int bytes, void *userdata)
+{
+    (void)userdata;
+    rtcTimeAndDate t;
+    if (bytes == (int)sizeof(t)) {
+        fifoGetDatamsg(TIME_CH, sizeof(t), (u8 *)&t);
+        time_new = t;
+        time_pending = true;
+    } else {
+        u8 junk[32];
+        fifoGetDatamsg(TIME_CH, bytes < 32 ? bytes : 32, junk);
+    }
+}
+
 static void ipc_handler(u32 value, void *userdata)
 {
     (void)userdata;
@@ -62,6 +82,7 @@ int main(int argc, char *argv[])
     installSoundFIFO();
     installSystemFIFO(); // Sleep mode, storage, firmware...
     fifoSetValue32Handler(IPC_CH, ipc_handler, NULL);
+    fifoSetDatamsgHandler(TIME_CH, time_handler, NULL);
     if (isDSiMode())
         installCameraFIFO();
 
@@ -89,6 +110,14 @@ int main(int argc, char *argv[])
 
         if ((keys_pressed & key_mask) == key_mask)
             exit_loop = true;
+
+        if (time_pending) {
+            rtcTimeAndDate t = time_new;
+            time_pending = false;
+            // write the RTC chip, then reload libnds' running clock from it
+            if (rtcTimeAndDateSet(&t) == 0)
+                resyncClock();
+        }
 
         u32 cmd = pending_cmd;
         if (cmd != 0)

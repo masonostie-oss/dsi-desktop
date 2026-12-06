@@ -16,6 +16,8 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 - Drives (SD card browser): navigate folders, and double-click a .txt file to open it in Notes
 - Trash: drag a file (or an empty folder) from the Drives window onto the Trash icon, then confirm to delete it
 - Arcade: lists the .nds files in roms/nds, nds, games, homebrew, roms (two folders deep) and the root of the card. Double-click one, or select it and press PLAY. Homebrew starts directly. Retail games start through nds-bootstrap (installed with TWiLight Menu++): Arcade writes the game into sd:/_nds/nds-bootstrap.ini, uses the same saves/ folder as TWiLight, creates a 512 KB save if there is none, and sets QUIT_PATH so quitting the game comes back to the desktop. DSiWare isn't supported yet
+- Menu bar: click a title with L to open its menu (OWL menu: About, Settings; File: new/save note, close window; Edit: insert date and time, clear note; View: open Drives, Notebook, Arcade; Special: back to TWiLight, shut down). The time shows on the right
+- Settings: set the clock (written to the DSi's clock chip by the ARM7), screen brightness (1 to 5), sound volume, and battery level. Brightness and volume are kept in sd:/_nds/dsi-desktop.cfg
 - Sounds: a startup chord, keyboard ticks, a crumple when something is deleted and a beep on errors. They are generated at startup, so there are no sound files
 - The pointer is a hardware sprite, and each screen is only redrawn when something on it changes
 - On a DSi, folders list up to 1024 items (128 on a DS)

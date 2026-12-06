@@ -10,6 +10,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <time.h>
 #include "icons.h"
 #include "launch.h"        // .nds staging and hand-off (launch.c)
 #include "sound.h"         // generated sounds (sound.c)
@@ -150,6 +151,7 @@ static const Icon icons[] = {
     { icon_trash,  "TRASH",   W - ICON_W - 12, H - ICON_H - 14 },
     { icon_notes,  "NOTEBOOK", 14, MENU_H + 8 },
     { icon_arcade, "ARCADE",  W - ICON_W - 12, MENU_H + 36 },
+    { icon_gear,   "SETTINGS", W - ICON_W - 12, MENU_H + 64 },
     { icon_camera, "CAMERA",  14, MENU_H + 36 },
     { icon_paint,  "PAINT",   14, MENU_H + 64 },
     { icon_sound,  "SOUND",   14, MENU_H + 92 },
@@ -217,7 +219,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C5C"
+#define BUILD_TAG "C6"
 
 static void draw_link_status(void)
 {
@@ -245,7 +247,7 @@ static void draw_link_status(void)
     else
         snprintf(buf, sizeof(buf), "PING");
 
-    text(W - text_w(buf) - text_w(BUILD_TAG) - 10, 3, buf, BLACK);
+    text(W - text_w(buf) - text_w(BUILD_TAG) - 36, 3, buf, BLACK);
 }
 
 // small status message shown in the SD card window
@@ -717,6 +719,12 @@ static void draw_trash_body(const Window *wn)
 
 static void draw_arcade_body(const Window *wn);
 static void click_arcade(Window *wn, int cx, int cy);
+static void draw_settings_body(const Window *wn);
+static void click_settings(Window *wn, int cx, int cy);
+static void draw_about_body(const Window *wn);
+static int ed_touched, battery_frame;
+static int is_settings(const Window *wn) { return strcmp(wn->title, "SETTINGS") == 0; }
+static int is_about(const Window *wn)    { return strcmp(wn->title, "ABOUT") == 0; }
 
 static void draw_window(const Window *wn, int active)
 {
@@ -747,6 +755,10 @@ static void draw_window(const Window *wn, int active)
         draw_finder_body(wn);
     else if (is_arcade(wn))
         draw_arcade_body(wn);
+    else if (is_settings(wn))
+        draw_settings_body(wn);
+    else if (is_about(wn))
+        draw_about_body(wn);
     else if (strcmp(wn->title, "TRASH") == 0)
         draw_trash_body(wn);
     else
@@ -773,6 +785,14 @@ static Window *open_window(const char *title)
     if (is_arcade(wn)) {
         wn->w = 190;
         wn->h = 140;
+    } else if (is_settings(wn)) {
+        wn->w = 200;
+        wn->h = 116;
+        ed_touched = 0;
+        battery_frame = -1000;
+    } else if (is_about(wn)) {
+        wn->w = 122;
+        wn->h = 112;
     } else if (is_finder(wn)) {
         wn->w = 170;
         wn->h = 120;
@@ -1678,6 +1698,414 @@ static int over_trash(int x, int y)
     return icon_hit(ICON_TRASH, x, y) && win_at(x, y) < 0;
 }
 
+// ---------------------------------------------------------------- settings
+// Settings: clock, screen brightness, sound volume and battery. Brightness
+// and volume are kept in <card>/_nds/dsi-desktop.cfg so they survive a
+// restart (the DSi also remembers brightness by itself).
+
+#define TIME_CH FIFO_USER_02   // same as arm7/source/main.c
+
+static int set_bright = 4;     // 1..5
+static int set_volume = 3;     // 0 (off)..4 (max)
+static int ed_year, ed_mon, ed_day, ed_hour, ed_min;
+static int ed_touched = 0;     // the user changed a clock field (declared above)
+static u32 battery = 0;
+static int battery_frame = -1000;
+
+static void apply_volume(void)
+{
+    soundSetMasterVolume((u32)(set_volume * 127 / 4));
+}
+
+static void settings_path(char *out, size_t n)
+{
+    find_card_root();
+    snprintf(out, n, "%s_nds/dsi-desktop.cfg", card_root);
+}
+
+static void settings_load(void)
+{
+    char p[64];
+    settings_path(p, sizeof(p));
+    FILE *f = fopen(p, "rb");
+    if (f) {
+        char line[40];
+        while (fgets(line, sizeof(line), f)) {
+            int v;
+            if (sscanf(line, "VOLUME=%d", &v) == 1 && v >= 0 && v <= 4) set_volume = v;
+            if (sscanf(line, "BRIGHTNESS=%d", &v) == 1 && v >= 1 && v <= 5) set_bright = v;
+        }
+        fclose(f);
+    }
+    apply_volume();
+}
+
+static void settings_save(void)
+{
+    if (!sd_ok) return;
+    char p[64];
+    settings_path(p, sizeof(p));
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    fprintf(f, "VOLUME=%d\nBRIGHTNESS=%d\n", set_volume, set_bright);
+    fclose(f);
+}
+
+static void now_tm(struct tm *out)
+{
+    time_t t = time(NULL);
+    struct tm *g = gmtime(&t);   // the RTC holds local time, so no zone maths
+    if (g) *out = *g;
+    else memset(out, 0, sizeof(*out));
+}
+
+static int days_in(int year, int mon)
+{
+    static const u8 d[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int leap = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
+    return d[mon - 1] + (mon == 2 && leap);
+}
+
+// 0 = Sunday (Sakamoto's method)
+static int weekday_of(int y, int m, int d)
+{
+    static const u8 t[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+    if (m < 3) y--;
+    return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+}
+
+static void clock_fields_from_now(void)
+{
+    struct tm t;
+    now_tm(&t);
+    ed_year = t.tm_year + 1900;
+    ed_mon = t.tm_mon + 1;
+    ed_day = t.tm_mday;
+    ed_hour = t.tm_hour;
+    ed_min = t.tm_min;
+}
+
+static void clock_apply(void)
+{
+    if (ed_year < 2000) ed_year = 2000;
+    if (ed_year > 2099) ed_year = 2099;
+    rtcTimeAndDate r = {
+        .year = (u8)(ed_year - 2000), .month = (u8)ed_mon, .day = (u8)ed_day,
+        .weekday = (u8)weekday_of(ed_year, ed_mon, ed_day),
+        .hours = (u8)ed_hour, .minutes = (u8)ed_min, .seconds = 0,
+    };
+    fifoSendDatamsg(TIME_CH, sizeof(r), (u8 *)&r);
+    ed_touched = 0;
+    set_status("CLOCK SET");
+}
+
+// Settings window layout (relative to the window)
+#define ST_CLOCK_Y   (TITLE_H + 4)
+#define ST_FIELDS_Y  (TITLE_H + 16)
+#define ST_BRIGHT_Y  (TITLE_H + 56)
+#define ST_VOLUME_Y  (TITLE_H + 72)
+#define ST_BATT_Y    (TITLE_H + 90)
+#define ST_SET_X     160
+#define ST_SET_W     30
+#define ST_BAR_X     70
+
+// clock fields: x offset and width in characters
+static const u8 st_field_x[5] = { 8, 46, 72, 108, 134 };
+
+static int *st_field(int i)
+{
+    switch (i) {
+        case 0: return &ed_year;
+        case 1: return &ed_mon;
+        case 2: return &ed_day;
+        case 3: return &ed_hour;
+        default: return &ed_min;
+    }
+}
+
+static void st_field_step(int i, int dir)
+{
+    int *v = st_field(i);
+    static const short lo[5] = { 2000, 1, 1, 0, 0 };
+    short hi[5] = { 2099, 12, (short)days_in(ed_year, ed_mon), 23, 59 };
+    *v += dir;
+    if (*v > hi[i]) *v = lo[i];
+    if (*v < lo[i]) *v = hi[i];
+    int dmax = days_in(ed_year, ed_mon);
+    if (ed_day > dmax) ed_day = dmax;
+    ed_touched = 1;
+}
+
+static void draw_level_bar(int x, int y, int n, int level, const char *label)
+{
+    text(x - ST_BAR_X + 8, y + 2, label, BLACK);
+    draw_button(x - 12, y, 10, "-");
+    for (int i = 0; i < n; i++) {
+        rect(x + i * 12, y, 10, 9, BLACK);
+        if (i >= level) rect(x + i * 12 + 1, y + 1, 8, 7, WHITE);
+    }
+    draw_button(x + n * 12, y, 10, "+");
+}
+
+static void draw_settings_body(const Window *wn)
+{
+    int x = wn->x, y = wn->y;
+    struct tm t;
+    now_tm(&t);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "NOW  %04d-%02d-%02d  %02d:%02d:%02d",
+             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday,
+             t.tm_hour, t.tm_min, t.tm_sec);
+    text(x + 8, y + ST_CLOCK_Y, buf, BLACK);
+
+    if (!ed_touched) clock_fields_from_now();
+    for (int i = 0; i < 5; i++) {
+        int fx = x + st_field_x[i];
+        int fy = y + ST_FIELDS_Y;
+        int v = *st_field(i);
+        snprintf(buf, sizeof(buf), i == 0 ? "%04d" : "%02d", v);
+        int tw = text_w(buf);
+        int bw = (i == 0) ? 20 : 12;
+        draw_arrow_box(fx + (bw - 10) / 2, fy, 1);
+        rect(fx, fy + 12, bw, 9, BLACK);
+        rect(fx + 1, fy + 13, bw - 2, 7, WHITE);
+        text(fx + (bw - tw) / 2, fy + 14, buf, BLACK);
+        draw_arrow_box(fx + (bw - 10) / 2, fy + 23, 0);
+        if (i == 0 || i == 1) text(fx + bw + 2, fy + 14, "-", BLACK);
+        if (i == 3) text(fx + bw + 4, fy + 14, ":", BLACK);
+    }
+    draw_button(x + ST_SET_X, y + ST_FIELDS_Y + 12, ST_SET_W, ed_touched ? "SET!" : "SET");
+
+    rect(x, y + ST_BRIGHT_Y - 4, wn->w, 1, BLACK);
+    draw_level_bar(x + ST_BAR_X, y + ST_BRIGHT_Y, 5, set_bright, "BRIGHTNESS");
+    draw_level_bar(x + ST_BAR_X, y + ST_VOLUME_Y, 4, set_volume, "SOUNDS");
+    if (set_volume == 0) text(x + ST_BAR_X + 4 * 12 + 14, y + ST_VOLUME_Y + 2, "OFF", BLACK);
+
+    if (frame - battery_frame > 120) {          // ask the ARM7 every 2 s
+        battery = getBatteryLevel();
+        battery_frame = frame;
+    }
+    unsigned lvl = battery & BATTERY_LEVEL_MASK;
+    const char *word = lvl >= 12 ? "FULL" : lvl >= 7 ? "GOOD" : lvl >= 3 ? "LOW" : "EMPTY";
+    snprintf(buf, sizeof(buf), "BATTERY  %s%s", isDSiMode() ? word : (lvl >= 12 ? "OK" : "LOW"),
+             (battery & BATTERY_CHARGER_CONNECTED) ? "  CHARGING" : "");
+    rect(x, y + ST_BATT_Y - 4, wn->w, 1, BLACK);
+    text(x + 8, y + ST_BATT_Y, buf, BLACK);
+}
+
+static int level_click(int bx, int by, int n, int *level, int lo, int cx, int cy)
+{
+    if (in_rect(cx, cy, bx - 12, by, 10, NB_H)) {
+        if (*level > lo) (*level)--;
+        return 1;
+    }
+    if (in_rect(cx, cy, bx + n * 12, by, 10, NB_H)) {
+        if (*level < n) (*level)++;
+        return 1;
+    }
+    for (int i = 0; i < n; i++)
+        if (in_rect(cx, cy, bx + i * 12, by, 10, 9)) {
+            *level = (i + 1 == *level && lo == 0) ? i : i + 1;   // tap the top box again to lower
+            if (*level < lo) *level = lo;
+            return 1;
+        }
+    return 0;
+}
+
+static void click_settings(Window *wn, int cx, int cy)
+{
+    int x = wn->x, y = wn->y;
+    for (int i = 0; i < 5; i++) {
+        int fx = x + st_field_x[i];
+        int fy = y + ST_FIELDS_Y;
+        int bw = (i == 0) ? 20 : 12;
+        if (in_rect(cx, cy, fx + (bw - 10) / 2, fy, 10, 10)) { st_field_step(i, +1); return; }
+        if (in_rect(cx, cy, fx + (bw - 10) / 2, fy + 23, 10, 10)) { st_field_step(i, -1); return; }
+    }
+    if (in_rect(cx, cy, x + ST_SET_X, y + ST_FIELDS_Y + 12, ST_SET_W, NB_H)) {
+        clock_apply();
+        return;
+    }
+    if (level_click(x + ST_BAR_X, y + ST_BRIGHT_Y, 5, &set_bright, 1, cx, cy)) {
+        systemSetBacklightLevel((u32)set_bright);
+        settings_save();
+        return;
+    }
+    if (level_click(x + ST_BAR_X, y + ST_VOLUME_Y, 4, &set_volume, 0, cx, cy)) {
+        apply_volume();
+        sound_tick();
+        settings_save();
+        return;
+    }
+}
+
+// ---------------------------------------------------------------- about
+static void draw_about_body(const Window *wn)
+{
+    int x = wn->x + 8, y = wn->y + TITLE_H + 6;
+    static const char *const lines[] = {
+        "DSI DESKTOP", "", "A CLASSIC-STYLE DESKTOP", "FOR THE NINTENDO DSI.", "",
+        "MADE WITH BLOCKSDS.", "LIBNDS: ZLIB LICENSE.", "MAXMOD: ISC LICENSE,",
+        " (C) M. JOHNSON, A. NINO", " DIAZ, LORENZOOONE.",
+    };
+    char buf[32];
+    for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
+        text(x, y + (int)i * 8, lines[i], BLACK);
+    snprintf(buf, sizeof(buf), "BUILD %s  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
+    text(x, y + 10 * 8 + 2, buf, BLACK);
+}
+
+// ---------------------------------------------------------------- menus
+// Drop-down menus in the menu bar. Click a title with L to open it, then
+// click an item; clicking anywhere else closes it.
+
+enum {
+    MA_ABOUT, MA_SETTINGS, MA_NEW_NOTE, MA_SAVE_NOTE, MA_CLOSE_WIN,
+    MA_INSERT_DATE, MA_CLEAR_NOTE, MA_DRIVES, MA_NOTEBOOK, MA_ARCADE,
+    MA_REFRESH, MA_TWILIGHT, MA_SHUTDOWN,
+};
+
+typedef struct { const char *label; u8 action; } MenuItem;
+typedef struct { const char *title; int x; const MenuItem *items; int n; } Menu;
+
+static const MenuItem mi_owl[]   = { { "ABOUT DSI DESKTOP", MA_ABOUT }, { "SETTINGS", MA_SETTINGS } };
+static const MenuItem mi_file[]  = { { "NEW NOTE", MA_NEW_NOTE }, { "SAVE NOTE", MA_SAVE_NOTE },
+                                     { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mi_edit[]  = { { "INSERT DATE AND TIME", MA_INSERT_DATE }, { "CLEAR NOTE", MA_CLEAR_NOTE } };
+static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_NOTEBOOK },
+                                     { "ARCADE", MA_ARCADE }, { "REFRESH ARCADE", MA_REFRESH } };
+static const MenuItem mi_spec[]  = { { "BACK TO TWILIGHT", MA_TWILIGHT }, { "SHUT DOWN", MA_SHUTDOWN } };
+
+#define NMENUS 5
+static const Menu menus[NMENUS] = {
+    { NULL,      3,  mi_owl,  2 },     // drawn as the black square
+    { "FILE",    18, mi_file, 3 },
+    { "EDIT",    40, mi_edit, 2 },
+    { "VIEW",    62, mi_view, 4 },
+    { "SPECIAL", 84, mi_spec, 2 },
+};
+#define MENU_ITEM_H 10
+
+static int menu_open = -1;
+
+static int menu_title_w(int m) { return menus[m].title ? text_w(menus[m].title) + 4 : 11; }
+
+static int menu_width(int m)
+{
+    int w = 0;
+    for (int i = 0; i < menus[m].n; i++) {
+        int tw = text_w(menus[m].items[i].label);
+        if (tw > w) w = tw;
+    }
+    return w + 16;
+}
+
+static int menu_item_at(int m, int cx, int cy)
+{
+    int x = menus[m].x, y = MENU_H - 1, w = menu_width(m);   // as draw_open_menu
+    if (cx < x || cx >= x + w || cy < y + 2) return -1;
+    int i = (cy - y - 2) / MENU_ITEM_H;
+    return (i < menus[m].n) ? i : -1;
+}
+
+static void draw_menu_titles(void)
+{
+    for (int m = 0; m < NMENUS; m++) {
+        int x = menus[m].x, w = menu_title_w(m);
+        int on = (m == menu_open);
+        if (on) rect(x, 0, w, MENU_H - 1, BLACK);
+        if (menus[m].title)
+            text(x + 2, 3, menus[m].title, on ? WHITE : BLACK);
+        else {
+            rect(x + 3, 3, 5, 5, on ? WHITE : BLACK);
+        }
+    }
+}
+
+static void draw_open_menu(int cx, int cy)
+{
+    if (menu_open < 0) return;
+    int m = menu_open;
+    int x = menus[m].x, y = MENU_H - 1, w = menu_width(m);
+    int h = menus[m].n * MENU_ITEM_H + 4;
+    rect(x + 2, y + 2, w, h, BLACK);           // shadow
+    rect(x, y, w, h, WHITE);
+    frame_rect(x, y, w, h, BLACK);
+    int hot = menu_item_at(m, cx, cy);
+    for (int i = 0; i < menus[m].n; i++) {
+        int iy = y + 2 + i * MENU_ITEM_H;
+        if (i == hot) rect(x + 1, iy, w - 2, MENU_ITEM_H, BLACK);
+        text(x + 8, iy + 2, menus[m].items[i].label, i == hot ? WHITE : BLACK);
+    }
+}
+
+static void insert_date_time(void)
+{
+    struct tm t;
+    now_tm(&t);
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d",
+             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min);
+    open_window("NOTEBOOK");
+    for (char *p = buf; *p; p++) note_type(*p);
+}
+
+static void menu_do(int action)
+{
+    switch (action) {
+        case MA_ABOUT:       open_window("ABOUT"); break;
+        case MA_SETTINGS:    open_window("SETTINGS"); break;
+        case MA_NEW_NOTE:    open_window("NOTEBOOK"); note_new(); break;
+        case MA_SAVE_NOTE:   note_save(); break;
+        case MA_CLOSE_WIN:   if (nwins) close_win(nwins - 1); break;
+        case MA_INSERT_DATE: insert_date_time(); break;
+        case MA_CLEAR_NOTE:
+            note_len = 0; note[0] = 0; note_scroll = 0; note_follow = 1;
+            open_window("NOTEBOOK");
+            set_status("NOTE CLEARED");
+            break;
+        case MA_DRIVES:      open_window("DRIVES"); break;
+        case MA_NOTEBOOK:    open_window("NOTEBOOK"); break;
+        case MA_ARCADE:      open_window("ARCADE"); break;
+        case MA_REFRESH:     open_window("ARCADE"); arcade_scan(); set_arc_msg("REFRESHED"); break;
+        case MA_TWILIGHT:    exit(0); break;
+        case MA_SHUTDOWN:    systemShutDown(); break;
+    }
+}
+
+// Returns 1 when the click was used by the menus.
+static int menu_click(int cx, int cy)
+{
+    if (menu_open >= 0) {
+        int m = menu_open;
+        int i = menu_item_at(m, cx, cy);
+        menu_open = -1;
+        if (i >= 0) {
+            menu_do(menus[m].items[i].action);
+            return 1;
+        }
+        if (cy >= MENU_H) return 1;      // a click outside just closes the menu
+    }
+    if (cy < MENU_H) {
+        for (int m = 0; m < NMENUS; m++)
+            if (cx >= menus[m].x && cx < menus[m].x + menu_title_w(m)) {
+                menu_open = m;
+                return 1;
+            }
+        return 1;
+    }
+    return 0;
+}
+
+static void draw_menu_clock(void)
+{
+    struct tm t;
+    now_tm(&t);
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
+    text(W - text_w(BUILD_TAG) - text_w(buf) - 12, 3, buf, BLACK);
+}
+
 static void render_top(int cx, int cy, int sel)
 {
     dst = back_top;
@@ -1688,11 +2116,8 @@ static void render_top(int cx, int cy, int sel)
 
     rect(0, 0, W, MENU_H - 1, WHITE);
     rect(0, MENU_H - 1, W, 1, BLACK);
-    rect(6, 3, 5, 5, BLACK);
-    text(20, 3, "FILE", BLACK);
-    text(42, 3, "EDIT", BLACK);
-    text(64, 3, "VIEW", BLACK);
-    text(86, 3, "SPECIAL", BLACK);
+    draw_menu_titles();
+    draw_menu_clock();
     draw_link_status();
 
     int trash_hot = fdrag_active && over_trash(cx, cy);
@@ -1707,6 +2132,8 @@ static void render_top(int cx, int cy, int sel)
 
     if (confirm_open)
         draw_confirm();
+
+    draw_open_menu(cx, cy);
 }
 
 // ---------------------------------------------------------------- input
@@ -1784,6 +2211,8 @@ static void click(int cx, int cy, int *sel)
         return;
     }
 
+    if (menu_click(cx, cy)) return;
+
     int wi = win_at(cx, cy);
     if (wi >= 0) {
         int was_front = (wi == nwins - 1);
@@ -1802,6 +2231,8 @@ static void click(int cx, int cy, int *sel)
             click_finder(wn, cx, cy);
         } else if (is_arcade(wn)) {
             click_arcade(wn, cx, cy);
+        } else if (is_settings(wn)) {
+            click_settings(wn, cx, cy);
         }
         return;
     }
@@ -1855,6 +2286,7 @@ int main(int argc, char **argv)
     fifoSetValue32Handler(IPC_CH, arm7_reply, NULL);
     cursor_init();
     sound_init();
+    settings_load();
     sound_startup();
 
     int mode = MODE_KEYS;
@@ -2000,7 +2432,7 @@ int main(int argc, char **argv)
         u32 up = keysUp();
         int moved = (cx != prev_cx || cy != prev_cy);
         if (down || up) redraw_top = redraw_bot = 1;
-        if (moved && (dragging || fdrag_idx >= 0)) redraw_top = 1;
+        if (moved && (dragging || fdrag_idx >= 0 || menu_open >= 0)) redraw_top = 1;
         if (moved && mode == MODE_PAD) redraw_bot = 1;
         if (pressed_key != prev_pressed) redraw_bot = 1;
         if (held_frames > 30) redraw_top = 1;          // DEL repeat edits the note
