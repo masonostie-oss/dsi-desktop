@@ -22,6 +22,8 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 - Listen: plays WAV songs (8, 16 or 24-bit PCM, mono or stereo, 4 to 48 kHz) from sd:/music (and folders inside it) and the root of the card. Double-click a song, or use the previous, play/pause, next, stop and shuffle buttons; tap the bar to jump. Music keeps playing while you use other windows or close Listen, and goes on to the next song at the end. A note in the menu bar shows that music is on. Double-clicking a .wav in Drives plays it too. Songs are streamed from the card, so any length works
 - Time: a clock face with the date; four daily alarms (kept in the settings file, with a bell in the menu bar when one is on); a countdown timer; and a stopwatch with laps. Alarms and the timer ring with a SNOOZE/STOP box from any window (A stops), pausing any music, but only while the desktop is running. Hold L on a - or + to step quickly
 - PopPol (stage 1, rules only, no AI model yet): a helper you call by holding SELECT, from the little yellow head in the menu bar, from View > PopPol, or from the POPPOL tab on the bottom screen. Type a question on KEYS and press ENTER, or tap one of the three ideas. It opens apps ("open notebook"), starts Arcade games by name ("play tetris"), plays or skips music, and answers how-to questions. Spelling mistakes are fixed against its word list. Anything it does, it asks first (YES / NO, or A / B). Answers come from sd:/_nds/poppol/facts.txt, written the first time it runs. Edit it in Notebook to change or add answers
+- Web: a simple text browser. Pages load over Wi-Fi using the connections saved in the console's own settings (on a DSi, WPA2 ones too). Plain http:// pages load directly; https:// pages open through FrogFind's reader, and words typed in the address bar search with FrogFind. The home page has a "DSi Web" list of sites that work well (FrogFind, 68k.news, Wiby, wttr.in weather, NPR text, CNN Lite, Wikipedia) and your own bookmarks (ADD saves the page to sd:/_nds/dsi-desktop-bookmarks.txt). Point at a link and press L to follow it; A/B scroll; BACK and HOME. Pages load in the background, so music keeps playing
+- Time > Clock > SYNC sets the clock from the internet (pool.ntp.org). The first time, the time zone is worked out from the clock as it was; - and + change it by an hour (for summer time). Saved as TZ= in the settings file
 - Back to TWiLight (START or Special menu) starts sd:/BOOT.NDS, so it also works when the DSi starts straight into the desktop
 - Sounds: a startup chord, keyboard ticks, a crumple when something is deleted and a beep on errors. They are generated at startup, so there are no sound files
 - The pointer is a hardware sprite, and each screen is only redrawn when something on it changes
@@ -66,11 +68,13 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 ## Project layout
 
 - `arm9/source/main.c`: the desktop, input, Notes and file browser
-- `arm9/source/music.c`, `music.h`: Listen's player. Streams a WAV file into ring buffers that the sound hardware loops over, and uses ARM9 timers 1 to 3 to follow how far it has played
+- `arm9/source/music.c`, `music.h`: Listen's player. Streams a WAV file into ring buffers that the sound hardware loops over, and uses ARM9 timers 0 and 1 to follow how far it has played
 - `arm9/source/poppol.c`, `poppol.h`: PopPol's fact file, matching rules and typo fixer (the window and tab are drawn in main.c)
+- `arm9/source/net.c`, `net.h`: Wi-Fi, plain HTTP fetching in a background thread, and SNTP time
+- `arm9/source/web.c`, `web.h`: turns HTML or text into wrapped lines with links
 - `arm9/source/sound.c`, `sound.h`: the generated interface sounds
 - `arm9/source/icons.h`: the 11x11 icons as one `u16` per row (bit 10 is the leftmost pixel)
-- `arm7/source/main.c`: the ARM7 core, based on the BlocksDS `rom_combined` template (Zlib license, copyright header kept). It is a separate file so a loader can be added on this side later.
+- `arm7/source/main.c`: the ARM7 core, based on the BlocksDS `rom_combined` template (Zlib license, copyright header kept). It links DSWiFi for the Web app and handles the clock and launcher messages.
 - `arm9/source/launch.c`, `launch.h`: the launcher. Stages an .nds into RAM and hands both CPUs over to it. While it runs, the white of both screens turns red, yellow, green, cyan, blue, then magenta; the colour it stops on is the step that failed.
 - `loader/` and `common/launch_params.h`: the tiny ARM7 loader that copies the staged program into place (built by `Makefile.loader` and embedded into the ARM9 binary)
 - `Makefile`, `Makefile.arm9`, `Makefile.arm7`: the combined build, also adapted from the BlocksDS template (CC0)

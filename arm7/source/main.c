@@ -6,10 +6,10 @@
 // Copyright (C) 2023 Antonio Niño Díaz
 //
 // Based on the default ARM7 core from the BlocksDS "rom_combined" template.
-// Change for dsi-desktop: the dswifi parts were removed because the desktop
-// doesn't use WiFi. A FIFO ping/ack was added to test the ARM9 -> ARM7
+// Changes for dsi-desktop: A FIFO ping/ack was added to test the ARM9 -> ARM7
 // command path, which is the starting point for the launcher's ARM7 side.
 
+#include <dswifi7.h>
 #include <nds.h>
 #include <maxmod7.h>
 
@@ -81,6 +81,7 @@ int main(int argc, char *argv[])
 
     installSoundFIFO();
     installSystemFIFO(); // Sleep mode, storage, firmware...
+    installWifiFIFO();   // the Web app and internet clock
     fifoSetValue32Handler(IPC_CH, ipc_handler, NULL);
     fifoSetDatamsgHandler(TIME_CH, time_handler, NULL);
     if (isDSiMode())

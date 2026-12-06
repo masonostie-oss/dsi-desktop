@@ -29,9 +29,10 @@ DEFINES		:=
 # Libraries
 # ---------
 
-# The desktop doesn't use WiFi, so dswifi is not linked
-LIBS		:= -lnds7 -lmm7
+# dswifi is for the Web app and setting the clock from the internet
+LIBS		:= -lnds7 -ldswifi7 -lmm7
 LIBDIRS		:= $(BLOCKSDS)/libs/libnds \
+		   $(BLOCKSDS)/libs/dswifi \
 		   $(BLOCKSDS)/libs/maxmod
 
 # Build artifacts
