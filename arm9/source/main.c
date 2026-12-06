@@ -22,6 +22,8 @@
 
 #define WHITE 0
 #define BLACK 1
+#define RED 2      // Paint only: the desktop itself stays black and white
+#define BLUE 3
 
 static u8 back_top[W * H] ALIGN(32);
 static u8 back_bot[W * H] ALIGN(32);
@@ -219,7 +221,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C7"
+#define BUILD_TAG "C8"
 
 static void draw_link_status(void)
 {
@@ -1691,10 +1693,19 @@ static void draw_tabs(int mode)
     text(3 * W / 4 - text_w("PAD") / 2, 3, "PAD", keys_on ? BLACK : WHITE);
 }
 
+static int paint_on_pad(int mode);
+static void render_paint_pad(void);
+
 static void render_bottom(int mode, int cx, int cy, int pressed)
 {
     dst = back_bot;
     rect(0, 0, W, H, WHITE);
+
+    if (paint_on_pad(mode)) {
+        render_paint_pad();
+        draw_tabs(mode);
+        return;
+    }
 
     if (mode == MODE_KEYS) {
         for (int i = 0; i < nkeys; i++)
@@ -1934,6 +1945,7 @@ static void click_calculator(Window *wn, int cx, int cy)
 #define PT_CY (TITLE_H + 2)
 static u8 *paint_buf = NULL;       // PAINT_W * PAINT_H, 1 = black
 static int paint_tool = 0;         // 0 pen, 1 eraser
+static int paint_color = BLACK;    // BLACK, RED or BLUE
 static int paint_size = 1;         // 1 or 3 pixels
 static int paint_down = 0;         // a stroke is in progress
 static int paint_lx, paint_ly;     // last stroke point (canvas coords)
@@ -1953,7 +1965,7 @@ static void paint_dot(int px_, int py_)
         for (int dx = -r; dx <= r; dx++) {
             int x = px_ + dx, y = py_ + dy;
             if (x >= 0 && y >= 0 && x < PAINT_W && y < PAINT_H)
-                paint_buf[y * PAINT_W + x] = (paint_tool == 0);
+                paint_buf[y * PAINT_W + x] = (paint_tool == 0) ? (u8)paint_color : WHITE;
         }
 }
 
@@ -1971,10 +1983,9 @@ static void paint_line(int x0, int y0, int x1, int y1)
 }
 
 // Called every frame while Paint is the front window.
-static void paint_track(const Window *wn, int cx, int cy, int drawing)
+static void paint_track_xy(int px_, int py_, int drawing)
 {
     if (!paint_ensure()) return;
-    int px_ = cx - (wn->x + PT_CX), py_ = cy - (wn->y + PT_CY);
     int inside = px_ >= 0 && py_ >= 0 && px_ < PAINT_W && py_ < PAINT_H;
     if (drawing && inside) {
         if (paint_down) paint_line(paint_lx, paint_ly, px_, py_);
@@ -1985,6 +1996,11 @@ static void paint_track(const Window *wn, int cx, int cy, int drawing)
     } else {
         paint_down = 0;
     }
+}
+
+static void paint_track(const Window *wn, int cx, int cy, int drawing)
+{
+    paint_track_xy(cx - (wn->x + PT_CX), cy - (wn->y + PT_CY), drawing);
 }
 
 static void set_paint_msg(const char *s)
@@ -2010,20 +2026,21 @@ static void paint_save(void)
     }
     FILE *f = fopen(path, "wb");
     if (!f) { set_paint_msg("SAVE FAILED"); return; }
-    u32 row = ((PAINT_W + 31) / 32) * 4;      // bytes per row, padded to 4
-    u32 data = row * PAINT_H, off = 14 + 40 + 8;
+    u32 row = (PAINT_W + 3) & ~3u;            // 8 bits per pixel, rows padded to 4
+    u32 data = row * PAINT_H, off = 14 + 40 + 16;
     fputc('B', f); fputc('M', f);
     put32(f, off + data); put32(f, 0); put32(f, off);
     put32(f, 40); put32(f, PAINT_W); put32(f, PAINT_H);
-    put16(f, 1); put16(f, 1); put32(f, 0); put32(f, data);
-    put32(f, 2835); put32(f, 2835); put32(f, 2); put32(f, 2);
-    put32(f, 0x00FFFFFF);                     // colour 0 = white
-    put32(f, 0x00000000);                     // colour 1 = black
-    u8 line[32];
+    put16(f, 1); put16(f, 8); put32(f, 0); put32(f, data);
+    put32(f, 2835); put32(f, 2835); put32(f, 4); put32(f, 4);
+    put32(f, 0x00FFFFFF);                     // 0 white (each entry is 0x00RRGGBB)
+    put32(f, 0x00000000);                     // 1 black
+    put32(f, 0x00FF0000);                     // 2 red
+    put32(f, 0x000031FF);                     // 3 blue
+    u8 line[(PAINT_W + 3) & ~3];
     for (int y = PAINT_H - 1; y >= 0; y--) {  // BMP rows go bottom to top
         memset(line, 0, sizeof(line));
-        for (int x = 0; x < PAINT_W; x++)
-            if (paint_buf[y * PAINT_W + x]) line[x >> 3] |= 0x80 >> (x & 7);
+        memcpy(line, paint_buf + y * PAINT_W, PAINT_W);
         fwrite(line, 1, row, f);
     }
     int ok = !ferror(f);
@@ -2035,8 +2052,13 @@ static void paint_save(void)
 
 // toolbar under the canvas
 #define PB_Y_FROM_BOTTOM 12
-static const char *const pb_labels[5] = { "PEN", "ERASE", "SIZE", "CLEAR", "SAVE" };
-static const u8 pb_w[5] = { 18, 26, 26, 26, 22 };
+// Toolbar under the canvas: three colour swatches (choosing one also picks
+// the pen), then ERASE, THIN/THICK, CLEAR and SAVE. The same actions are
+// used by the big buttons on the bottom screen.
+#define PB_N 7
+enum { PB_BLACK, PB_RED, PB_BLUE, PB_ERASE, PB_SIZE, PB_CLEAR, PB_SAVE };
+static const u8 pb_w[PB_N] = { 10, 10, 10, 26, 26, 26, 22 };
+static const u8 pb_color[3] = { BLACK, RED, BLUE };
 
 static int pb_x(int i)
 {
@@ -2045,43 +2067,138 @@ static int pb_x(int i)
     return x;
 }
 
+static const char *pb_label(int i)
+{
+    switch (i) {
+        case PB_ERASE: return "ERASE";
+        case PB_SIZE:  return (paint_size == 1) ? "THIN" : "THICK";
+        case PB_CLEAR: return "CLEAR";
+        case PB_SAVE:  return "SAVE";
+    }
+    return "";
+}
+
+static int pb_selected(int i)
+{
+    if (i <= PB_BLUE) return paint_tool == 0 && paint_color == pb_color[i];
+    return i == PB_ERASE && paint_tool == 1;
+}
+
+static void paint_action(int i)
+{
+    switch (i) {
+        case PB_BLACK: case PB_RED: case PB_BLUE:
+            paint_tool = 0;
+            paint_color = pb_color[i];
+            break;
+        case PB_ERASE: paint_tool = 1; break;
+        case PB_SIZE:  paint_size = (paint_size == 1) ? 3 : 1; break;
+        case PB_CLEAR:
+            if (paint_ensure()) memset(paint_buf, 0, PAINT_W * PAINT_H);
+            sound_trash();
+            break;
+        case PB_SAVE:  paint_save(); break;
+    }
+}
+
+// A button: swatches are a filled colour box, the rest are labelled buttons.
+static void draw_pb(int i, int x, int y, int w, int h)
+{
+    if (i <= PB_BLUE) {
+        rect(x, y, w, h, BLACK);
+        rect(x + 1, y + 1, w - 2, h - 2, pb_color[i]);
+    } else {
+        rect(x, y, w, h, BLACK);
+        rect(x + 1, y + 1, w - 2, h - 2, WHITE);
+        const char *l = pb_label(i);
+        text(x + (w - text_w(l)) / 2, y + (h - 5) / 2, l, BLACK);
+    }
+    if (pb_selected(i)) frame_rect(x - 2, y - 2, w + 4, h + 4, BLACK);
+}
+
+static void draw_canvas(int ox, int oy)
+{
+    frame_rect(ox - 1, oy - 1, PAINT_W + 2, PAINT_H + 2, BLACK);
+    for (int y = 0; y < PAINT_H; y++) {
+        const u8 *row = paint_buf + y * PAINT_W;
+        u8 *out = dst + (oy + y) * W + ox;
+        if (oy + y < 0 || oy + y >= H) continue;
+        memcpy(out, row, PAINT_W);     // canvas pixels are palette indexes
+    }
+}
+
 static void draw_paint_body(const Window *wn)
 {
     if (!paint_ensure()) return;
-    int ox = wn->x + PT_CX, oy = wn->y + PT_CY;
-    frame_rect(ox - 1, oy - 1, PAINT_W + 2, PAINT_H + 2, BLACK);
-    for (int y = 0; y < PAINT_H; y++)
-        for (int x = 0; x < PAINT_W; x++)
-            px(ox + x, oy + y, paint_buf[y * PAINT_W + x] ? BLACK : WHITE);
-
+    draw_canvas(wn->x + PT_CX, wn->y + PT_CY);
     int by = wn->y + wn->h - PB_Y_FROM_BOTTOM;
-    for (int i = 0; i < 5; i++) {
-        int bx = wn->x + pb_x(i);
-        int on = (i == 0 && paint_tool == 0) || (i == 1 && paint_tool == 1);
-        const char *lbl = pb_labels[i];
-        if (i == 2) lbl = (paint_size == 1) ? "THIN" : "THICK";
-        draw_button(bx, by, pb_w[i], lbl);
-        if (on) frame_rect(bx - 2, by - 2, pb_w[i] + 4, NB_H + 4, BLACK);
-    }
+    for (int i = 0; i < PB_N; i++)
+        draw_pb(i, wn->x + pb_x(i), by, pb_w[i], NB_H);
     if (frame < paint_msg_until)
-        text(wn->x + pb_x(5) + 2, by + 2, paint_msg, BLACK);
+        text(wn->x + pb_x(PB_N) + 2, by + 2, paint_msg, BLACK);
 }
 
 static void click_paint(Window *wn, int cx, int cy)
 {
     int by = wn->y + wn->h - PB_Y_FROM_BOTTOM;
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < PB_N; i++)
         if (in_rect(cx, cy, wn->x + pb_x(i), by, pb_w[i], NB_H)) {
-            switch (i) {
-                case 0: paint_tool = 0; break;
-                case 1: paint_tool = 1; break;
-                case 2: paint_size = (paint_size == 1) ? 3 : 1; break;
-                case 3: if (paint_ensure()) memset(paint_buf, 0, PAINT_W * PAINT_H);
-                        sound_trash(); break;
-                case 4: paint_save(); break;
-            }
+            paint_action(i);
             return;
         }
+}
+
+// ---- Paint on the bottom screen
+// In PAD mode, while Paint is the front window, the bottom screen shows the
+// canvas at full size with big buttons, and the stylus draws straight on it.
+#define PP_CX ((W - PAINT_W) / 2)
+#define PP_CY (TAB_H + 5)
+#define PP_BY (PP_CY + PAINT_H + 8)     // first button row
+#define PP_BH 20
+
+static int paint_on_pad(int mode)
+{
+    Window *fw = front_win();
+    return mode == MODE_PAD && fw && is_paint(fw) && !confirm_open;
+}
+
+// big buttons: x, y, w for each action
+static void pp_button_rect(int i, int *x, int *y, int *w)
+{
+    static const u8 bx[PB_N] = { 8, 40, 72, 112, 180, 112, 180 };
+    static const u8 bw[PB_N] = { 26, 26, 26, 60, 68, 60, 68 };
+    *x = bx[i];
+    *w = bw[i];
+    *y = (i == PB_CLEAR || i == PB_SAVE) ? PP_BY + PP_BH + 6 : PP_BY;
+}
+
+static void render_paint_pad(void)
+{
+    if (!paint_ensure()) return;
+    draw_canvas(PP_CX, PP_CY);
+    for (int i = 0; i < PB_N; i++) {
+        int x, y, w;
+        pp_button_rect(i, &x, &y, &w);
+        draw_pb(i, x, y, w, PP_BH);
+    }
+    const char *hint = (frame < paint_msg_until) ? paint_msg : "DRAW WITH THE STYLUS";
+    text(8, PP_BY + PP_BH + 13, hint, BLACK);
+}
+
+// Stylus on the bottom screen while the Paint pad is showing.
+static void paint_pad_touch(int tx, int ty, int first)
+{
+    if (first)
+        for (int i = 0; i < PB_N; i++) {
+            int x, y, w;
+            pp_button_rect(i, &x, &y, &w);
+            if (in_rect(tx, ty, x, y, w, PP_BH)) {
+                paint_action(i);
+                sound_tick();
+                return;
+            }
+        }
+    paint_track_xy(tx - PP_CX, ty - PP_CY, 1);
 }
 
 // ---------------------------------------------------------------- settings
@@ -2680,6 +2797,8 @@ int main(int argc, char **argv)
     u8 *fb_top = (u8 *)bgGetGfxPtr(bg_top);
     BG_PALETTE[WHITE] = RGB15(31, 31, 31);
     BG_PALETTE[BLACK] = RGB15(0, 0, 0);
+    BG_PALETTE[RED] = RGB15(31, 0, 0);
+    BG_PALETTE[BLUE] = RGB15(0, 6, 31);
 
     // bottom screen
     videoSetModeSub(MODE_5_2D);
@@ -2688,6 +2807,8 @@ int main(int argc, char **argv)
     u8 *fb_bot = (u8 *)bgGetGfxPtr(bg_bot);
     BG_PALETTE_SUB[WHITE] = RGB15(31, 31, 31);
     BG_PALETTE_SUB[BLACK] = RGB15(0, 0, 0);
+    BG_PALETTE_SUB[RED] = RGB15(31, 0, 0);
+    BG_PALETTE_SUB[BLUE] = RGB15(0, 6, 31);
 
     sd_ok = fatInitDefault();
     if (sd_ok && getcwd(root_path, sizeof(root_path) - 2)) {
@@ -2754,6 +2875,7 @@ int main(int argc, char **argv)
 
         // ---- stylus
         int pressed_key = -1;
+        int pad_painting = 0;      // drawing on the bottom-screen Paint canvas
         if (held & KEY_TOUCH) {
             touchPosition t;
             touchRead(&t);
@@ -2765,7 +2887,10 @@ int main(int argc, char **argv)
             }
 
             if (!touch_started_in_tabs) {
-                if (mode == MODE_PAD) {
+                if (paint_on_pad(mode)) {
+                    paint_pad_touch(t.px, t.py, (down & KEY_TOUCH) != 0);
+                    pad_painting = 1;
+                } else if (mode == MODE_PAD) {
                     cx = t.px;
                     cy = t.py;
                 } else {
@@ -2819,10 +2944,11 @@ int main(int argc, char **argv)
         int painting = 0;
         {
             Window *pw = front_win();
-            if (pw && is_paint(pw) && !dragging && menu_open < 0 && !confirm_open &&
+            if (pad_painting) {
+                painting = 1;                  // the stroke is handled above
+            } else if (pw && is_paint(pw) && !dragging && menu_open < 0 && !confirm_open &&
                 win_at(cx, cy) == nwins - 1) {
-                int pen = (held & KEY_L) ||
-                          (mode == MODE_PAD && (held & KEY_TOUCH) && !touch_started_in_tabs);
+                int pen = (held & KEY_L) != 0;
                 paint_track(pw, cx, cy, pen);
                 painting = pen;
             } else if (pw && is_paint(pw)) {
@@ -2863,6 +2989,7 @@ int main(int argc, char **argv)
         int moved = (cx != prev_cx || cy != prev_cy);
         if (down || up) redraw_top = redraw_bot = 1;
         if (moved && (dragging || fdrag_idx >= 0 || menu_open >= 0 || painting)) redraw_top = 1;
+        if (pad_painting) redraw_top = redraw_bot = 1;
         if (moved && mode == MODE_PAD) redraw_bot = 1;
         if (pressed_key != prev_pressed) redraw_bot = 1;
         if (held_frames > 30) redraw_top = 1;          // DEL repeat edits the note
