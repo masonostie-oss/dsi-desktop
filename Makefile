@@ -56,14 +56,6 @@ endif
 ARM9DIR		:= arm9
 ARM7DIR		:= arm7
 
-# ARM7 loader (runs from VRAM, embedded into the ARM9 binary)
-# -----------------------------------------------------------
-
-LOADERDIR	:= loader
-LOADERELF	:= build/loader.elf
-LOADERBIN	:= build/loaderbin/loader.bin
-PREFIX		:= $(ARM_NONE_EABI_PATH)arm-none-eabi-
-
 # Build artfacts
 # --------------
 
@@ -80,20 +72,11 @@ clean:
 	@echo "  CLEAN"
 	$(V)$(MAKE) -f Makefile.arm9 clean --no-print-directory
 	$(V)$(MAKE) -f Makefile.arm7 clean --no-print-directory
+	$(V)$(MAKE) -f Makefile.loader clean --no-print-directory
 	$(V)$(RM) $(ROM) build $(SDIMAGE) compile_commands.json
 
-loader: $(LOADERBIN)
-
-$(LOADERELF): $(LOADERDIR)/loader.S $(LOADERDIR)/loader.ld
-	@echo "  AS.L    $<"
-	@mkdir -p $(@D)
-	$(V)$(PREFIX)gcc -marm -mcpu=arm7tdmi -nostdlib -nostartfiles -ffreestanding \
-		-Wl,--build-id=none -T $(LOADERDIR)/loader.ld -o $@ $(LOADERDIR)/loader.S
-
-$(LOADERBIN): $(LOADERELF)
-	@echo "  OBJCOPY $@"
-	@mkdir -p $(@D)
-	$(V)$(PREFIX)objcopy -O binary $< $@
+loader:
+	$(V)+$(MAKE) -f Makefile.loader --no-print-directory
 
 arm9: loader
 	$(V)+$(MAKE) -f Makefile.arm9 COMPDB=$(COMPDB) --no-print-directory
