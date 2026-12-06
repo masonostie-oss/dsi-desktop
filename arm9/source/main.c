@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include "icons.h"
 #include "launch.h"        // .nds staging and hand-off (launch.c)
 #include "sound.h"         // generated sounds (sound.c)
@@ -145,12 +146,13 @@ typedef struct {
 
 #define ICON_TRASH 1
 static const Icon icons[] = {
-    { icon_hdd,    "SD CARD", W - ICON_W - 10, MENU_H + 8 },
-    { icon_trash,  "TRASH",   W - ICON_W - 10, H - ICON_H - 14 },
-    { icon_notes,  "NOTES",   12, MENU_H + 8 },
-    { icon_camera, "CAMERA",  12, MENU_H + 36 },
-    { icon_paint,  "PAINT",   12, MENU_H + 64 },
-    { icon_sound,  "SOUND",   12, MENU_H + 92 },
+    { icon_hdd,    "DRIVES",  W - ICON_W - 12, MENU_H + 8 },
+    { icon_trash,  "TRASH",   W - ICON_W - 12, H - ICON_H - 14 },
+    { icon_notes,  "NOTEBOOK", 14, MENU_H + 8 },
+    { icon_arcade, "ARCADE",  W - ICON_W - 12, MENU_H + 36 },
+    { icon_camera, "CAMERA",  14, MENU_H + 36 },
+    { icon_paint,  "PAINT",   14, MENU_H + 64 },
+    { icon_sound,  "SOUND",   14, MENU_H + 92 },
 };
 #define NUM_ICONS ((int)(sizeof(icons) / sizeof(icons[0])))
 
@@ -215,7 +217,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C4"
+#define BUILD_TAG "C5"
 
 static void draw_link_status(void)
 {
@@ -494,8 +496,9 @@ static int find_win(const char *title)
     return -1;
 }
 
-static int is_finder(const Window *wn) { return strcmp(wn->title, "SD CARD") == 0; }
-static int is_notes(const Window *wn)  { return strcmp(wn->title, "NOTES") == 0; }
+static int is_finder(const Window *wn) { return strcmp(wn->title, "DRIVES") == 0; }
+static int is_notes(const Window *wn)  { return strcmp(wn->title, "NOTEBOOK") == 0; }
+static int is_arcade(const Window *wn) { return strcmp(wn->title, "ARCADE") == 0; }
 
 static void bring_to_front(int i)
 {
@@ -708,9 +711,12 @@ static void draw_notes_body(const Window *wn)
 static void draw_trash_body(const Window *wn)
 {
     text(wn->x + 8, wn->y + TITLE_H + 8, "DRAG A FILE FROM", BLACK);
-    text(wn->x + 8, wn->y + TITLE_H + 16, "SD CARD ONTO THE", BLACK);
+    text(wn->x + 8, wn->y + TITLE_H + 16, "DRIVES ONTO THE", BLACK);
     text(wn->x + 8, wn->y + TITLE_H + 24, "TRASH TO DELETE IT.", BLACK);
 }
+
+static void draw_arcade_body(const Window *wn);
+static void click_arcade(Window *wn, int cx, int cy);
 
 static void draw_window(const Window *wn, int active)
 {
@@ -739,6 +745,8 @@ static void draw_window(const Window *wn, int active)
         draw_notes_body(wn);
     else if (is_finder(wn))
         draw_finder_body(wn);
+    else if (is_arcade(wn))
+        draw_arcade_body(wn);
     else if (strcmp(wn->title, "TRASH") == 0)
         draw_trash_body(wn);
     else
@@ -762,7 +770,10 @@ static Window *open_window(const char *title)
     wn->title = title;
     wn->x = (nwins == 1) ? 40 : 56;
     wn->y = (nwins == 1) ? 30 : 44;
-    if (is_finder(wn)) {
+    if (is_arcade(wn)) {
+        wn->w = 190;
+        wn->h = 140;
+    } else if (is_finder(wn)) {
         wn->w = 170;
         wn->h = 120;
         if (sd_ok) load_dir();
@@ -783,7 +794,7 @@ static void open_text_file(const char *name)
     char path[PATH_LEN];
     path_in_cwd(path, sizeof(path), name);
     if (note_load(path))
-        open_window("NOTES");
+        open_window("NOTEBOOK");
     else
         set_finder_msg(status_msg); // say why it didn't open
 }
@@ -843,7 +854,7 @@ static void show_nds_info(const char *name)
                           rd32(h, 0x30), a7_ent, a7_ram, a7_sz };
     nds_valid = 1;
 
-    open_window("NOTES");
+    open_window("NOTEBOOK");
     note_path[0] = 0;
     int len = snprintf(note, NOTE_MAX + 1,
                        "%.27s\nUNIT %02X %s\nA9 %08lX ENT %08lX\nA9 SIZE %08lX\n"
@@ -884,6 +895,445 @@ static const char *launch_staged(void)
     launch_result_t r = launch_go(NULL);
     soundEnable();                    // still here, so the launch failed
     return launch_result_str(r);
+}
+
+// ---------------------------------------------------------------- arcade
+// Arcade lists the .nds files on the SD card and launches one with a
+// double-click (or the PLAY button). Homebrew goes straight through our own
+// launcher. Retail games are handed to nds-bootstrap, the same way TWiLight
+// Menu++ does it: we write the game's path into sd:/_nds/nds-bootstrap.ini and
+// launch nds-bootstrap itself. QUIT_PATH points back at the desktop, so
+// quitting a game returns here.
+
+#define ARC_MAX       300
+#define ARC_PATH_LEN  260
+#define ARC_NAME_LEN  64
+#define ARC_KIND_APP  0
+#define ARC_KIND_GAME 1
+#define ARC_KIND_DSIWARE 2
+#define ARC_KIND_UNKNOWN 3
+
+typedef struct {
+    char name[ARC_NAME_LEN];   // file name without .nds
+    char path[ARC_PATH_LEN];   // full path, "sd:/..."
+    u8 kind;                   // ARC_KIND_*, worked out when first shown
+} Game;
+
+static Game *games = NULL;
+static int ngames = 0;
+static int arc_scanned = 0;
+static int arc_scroll = 0;
+static int arc_sel = -1;
+static int arc_last_row = -1, arc_last_frame = -1000;
+static char arc_msg[32] = "";
+static int arc_msg_until = 0;
+static int arcade_go = 0;           // main loop: start the hand-off
+static char own_path[ARC_PATH_LEN] = "";   // where the desktop's .nds lives
+
+static void set_arc_msg(const char *s)
+{
+    clip_copy(arc_msg, sizeof(arc_msg), s, (int)sizeof(arc_msg) - 1);
+    arc_msg_until = frame + 180;
+}
+
+static int str_ieq_n(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'a' && ca <= 'z') ca -= 32;
+        if (cb >= 'a' && cb <= 'z') cb -= 32;
+        if (ca != cb) return 0;
+        if (!ca) return 1;
+    }
+    return 1;
+}
+
+static int str_icmp(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        char ca = *a, cb = *b;
+        if (ca >= 'a' && ca <= 'z') ca -= 32;
+        if (cb >= 'a' && cb <= 'z') cb -= 32;
+        if (ca != cb || !ca) return (unsigned char)ca - (unsigned char)cb;
+    }
+}
+
+// Files that are part of the system, not something to play.
+static int arc_skip_file(const char *path, const char *name)
+{
+    if (own_path[0] && str_icmp(path, own_path) == 0) return 1;
+    if (str_ieq_n(name, "nds-bootstrap", 13)) return 1;
+    if (str_ieq_n(name, "boot.nds", 9)) return 1;
+    return 0;
+}
+
+static void arc_add(const char *dir, const char *name)
+{
+    if (ngames >= ARC_MAX) return;
+    Game *g = &games[ngames];
+    size_t dl = strlen(dir);
+    const char *sep = (dl > 0 && dir[dl - 1] == '/') ? "" : "/";
+    int n = snprintf(g->path, sizeof(g->path), "%s%s%s", dir, sep, name);
+    if (n < 0 || n >= (int)sizeof(g->path)) return;   // path too long to launch
+    if (arc_skip_file(g->path, name)) return;
+    for (int i = 0; i < ngames; i++)
+        if (str_icmp(games[i].path, g->path) == 0) return;   // seen already
+    size_t nl = strlen(name) - 4;                     // drop ".nds"
+    if (nl >= sizeof(g->name)) nl = sizeof(g->name) - 1;
+    memcpy(g->name, name, nl);
+    g->name[nl] = 0;
+    g->kind = 0xFF;                                   // not checked yet
+    ngames++;
+}
+
+static void arc_scan_dir(const char *dir, int depth)
+{
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL && ngames < ARC_MAX) {
+        const char *nm = e->d_name;
+        if (nm[0] == '.') continue;
+        if (e->d_type == DT_DIR) {
+            // "_nds" holds TWiLight and nds-bootstrap themselves, "saves" holds saves
+            if (depth <= 0 || nm[0] == '_' || str_icmp(nm, "saves") == 0) continue;
+            char sub[ARC_PATH_LEN];
+            size_t dl = strlen(dir);
+            const char *sep = (dl > 0 && dir[dl - 1] == '/') ? "" : "/";
+            int n = snprintf(sub, sizeof(sub), "%s%s%s", dir, sep, nm);
+            if (n > 0 && n < (int)sizeof(sub))
+                arc_scan_dir(sub, depth - 1);
+        } else if (is_nds(nm)) {
+            arc_add(dir, nm);
+        }
+    }
+    closedir(d);
+}
+
+static void arcade_scan(void)
+{
+    if (!games) games = calloc(ARC_MAX, sizeof(Game));
+    ngames = 0;
+    arc_scroll = 0;
+    arc_sel = -1;
+    arc_scanned = 1;
+    if (!games || !sd_ok) return;
+
+    // TWiLight's usual folders first, then the root of the card (files only)
+    static const char *const dirs[] = { "roms/nds", "nds", "games", "homebrew", "roms" };
+    char path[ARC_PATH_LEN];
+    for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        snprintf(path, sizeof(path), "%s%s", root_path, dirs[i]);
+        arc_scan_dir(path, 2);
+    }
+    arc_scan_dir(root_path, 0);
+
+    // alphabetical, ignoring case (insertion sort: small lists, rare runs)
+    for (int i = 1; i < ngames; i++) {
+        Game t = games[i];
+        int j = i - 1;
+        while (j >= 0 && str_icmp(games[j].name, t.name) > 0) {
+            games[j + 1] = games[j];
+            j--;
+        }
+        games[j + 1] = t;
+    }
+}
+
+// Retail games are built with Nintendo's SDK, whose ARM9 startup code begins
+// by switching interrupts off: "mov r12, #0x04000000" then
+// "str r12, [r12, #0x208]". Homebrew toolchains start differently. DSiWare
+// has a title ID with the high word 0x00030004 (or 0x00030005/0x0003000F for
+// system titles).
+static u8 arc_kind_of(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return ARC_KIND_UNKNOWN;
+    u8 h[0x240];
+    size_t got = fread(h, 1, sizeof(h), f);
+    if (got < 0x40) { fclose(f); return ARC_KIND_UNKNOWN; }
+
+    u32 a9_off = rd32(h, 0x20), a9_ent = rd32(h, 0x24), a9_ram = rd32(h, 0x28);
+    int sdk = 0;
+    if (a9_ent >= a9_ram && a9_ent - a9_ram < 0x100000u) {
+        u32 w[2] = { 0, 0 };
+        if (fseek(f, (long)(a9_off + (a9_ent - a9_ram)), SEEK_SET) == 0 &&
+            fread(w, 4, 2, f) == 2 && w[0] == 0xE3A0C301u && w[1] == 0xE58CC208u)
+            sdk = 1;
+    }
+    // DSi homebrew often carries a DSiWare-style title ID too, so only an
+    // SDK-built file counts as DSiWare.
+    u8 kind = sdk ? ARC_KIND_GAME : ARC_KIND_APP;
+    if (sdk && got >= 0x238 && (h[0x12] & 0x02)) {
+        u32 tid_hi = rd32(h, 0x234);
+        if (tid_hi == 0x00030004u || tid_hi == 0x00030005u || tid_hi == 0x0003000Fu)
+            kind = ARC_KIND_DSIWARE;
+    }
+    fclose(f);
+    return kind;
+}
+
+static u8 arc_kind(int i)
+{
+    if (games[i].kind == 0xFF) games[i].kind = arc_kind_of(games[i].path);
+    return games[i].kind;
+}
+
+// ---- nds-bootstrap hand-off for retail games
+static int file_exists(const char *p)
+{
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+// Set "KEY = value" lines in sd:/_nds/nds-bootstrap.ini, keeping every other
+// line (TWiLight's settings) as it was. Returns 0 on failure.
+#define INI_MAX 16384
+static int ini_set_keys(const char *ini_path, const char *const *keys,
+                        const char *const *vals, int nkeys)
+{
+    char *in = malloc(INI_MAX), *out = malloc(INI_MAX + 4096);
+    if (!in || !out) { free(in); free(out); return 0; }
+    size_t n = 0;
+    FILE *f = fopen(ini_path, "rb");
+    if (f) {
+        n = fread(in, 1, INI_MAX - 1, f);
+        fclose(f);
+    }
+    in[n] = 0;
+    if (n == 0) { strcpy(in, "[NDS-BOOTSTRAP]\n"); n = strlen(in); }
+
+    int done[16] = { 0 };
+    size_t o = 0;
+    const char *p = in;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p + 1) : strlen(p);
+        // which key, if any, does this line set?
+        const char *q = p;
+        while (*q == ' ' || *q == '\t') q++;
+        int hit = -1;
+        for (int k = 0; k < nkeys; k++) {
+            size_t kl = strlen(keys[k]);
+            if (strncmp(q, keys[k], kl) == 0) {
+                const char *r = q + kl;
+                while (*r == ' ' || *r == '\t') r++;
+                if (*r == '=') { hit = k; break; }
+            }
+        }
+        if (hit >= 0 && !done[hit]) {
+            o += snprintf(out + o, INI_MAX + 4096 - o, "%s = %s\n", keys[hit], vals[hit]);
+            done[hit] = 1;
+        } else if (hit < 0) {
+            if (o + len >= INI_MAX + 4096) break;
+            memcpy(out + o, p, len);
+            o += len;
+            if (!eol) out[o++] = '\n';
+        }
+        p += len;
+    }
+    for (int k = 0; k < nkeys; k++)
+        if (!done[k])
+            o += snprintf(out + o, INI_MAX + 4096 - o, "%s = %s\n", keys[k], vals[k]);
+
+    int ok = 0;
+    f = fopen(ini_path, "wb");
+    if (f) {
+        ok = fwrite(out, 1, o, f) == o;
+        fclose(f);
+    }
+    free(in);
+    free(out);
+    return ok;
+}
+
+// <rom folder>/saves/<rom name>.sav, the same place TWiLight keeps saves, so
+// progress carries over between the two. A missing save is created as 512 KB
+// of zeros, which suits most games. An existing save is never touched.
+static int arc_prepare_save(const char *rom, char *sav, size_t savsz)
+{
+    const char *slash = strrchr(rom, '/');
+    if (!slash) return 0;
+    size_t dl = (size_t)(slash - rom);
+    const char *base = slash + 1;
+    size_t bl = strlen(base);
+    if (bl > 4) bl -= 4;   // drop ".nds"
+    char dir[ARC_PATH_LEN];
+    if (snprintf(dir, sizeof(dir), "%.*s/saves", (int)dl, rom) >= (int)sizeof(dir)) return 0;
+    mkdir(dir, 0777);
+    if (snprintf(sav, savsz, "%s/%.*s.sav", dir, (int)bl, base) >= (int)savsz) return 0;
+    if (file_exists(sav)) return 1;
+
+    FILE *f = fopen(sav, "wb");
+    if (!f) return 0;
+    static u8 zeros[4096];
+    int ok = 1;
+    for (int i = 0; i < (512 * 1024) / (int)sizeof(zeros) && ok; i++)
+        ok = fwrite(zeros, 1, sizeof(zeros), f) == sizeof(zeros);
+    fclose(f);
+    return ok;
+}
+
+static const char *arc_start_retail(const Game *g)
+{
+    char nbs[ARC_PATH_LEN], ini[ARC_PATH_LEN], sav[ARC_PATH_LEN];
+    snprintf(nbs, sizeof(nbs), "%s_nds/nds-bootstrap-release.nds", root_path);
+    if (!file_exists(nbs))
+        snprintf(nbs, sizeof(nbs), "%s_nds/nds-bootstrap-nightly.nds", root_path);
+    if (!file_exists(nbs)) return "NO NDS-BOOTSTRAP";
+    snprintf(ini, sizeof(ini), "%s_nds/nds-bootstrap.ini", root_path);
+
+    if (!arc_prepare_save(g->path, sav, sizeof(sav))) return "SAVE FILE FAILED";
+
+    // Per-game settings TWiLight may have left from the last game go back to
+    // their automatic values. QUIT_PATH is only set when we know our path.
+    const char *keys[] = { "NDS_PATH", "SAV_PATH", "DONOR_SDK_VER",
+                           "PATCH_MPU_REGION", "PATCH_MPU_SIZE", "MANUAL_PATH",
+                           "HOMEBREW_ARG", "QUIT_PATH" };
+    const char *vals[] = { g->path, sav, "0", "0", "0", "", "", own_path };
+    int nk = own_path[0] ? 8 : 7;
+    if (!ini_set_keys(ini, keys, vals, nk)) return "INI WRITE FAILED";
+
+    launch_result_t r = launch_stage(nbs);
+    if (r != LAUNCH_OK) return launch_result_str(r);
+    return NULL;
+}
+
+// Stage the selected entry and ask the main loop to hand off to it.
+static void arcade_play(int i)
+{
+    if (i < 0 || i >= ngames) return;
+    Game *g = &games[i];
+    u8 k = arc_kind(i);
+    const char *err = NULL;
+    nds_staged = 0;
+    if (k == ARC_KIND_DSIWARE) {
+        err = "DSIWARE NOT YET";
+    } else if (k == ARC_KIND_GAME) {
+        err = arc_start_retail(g);
+    } else {
+        launch_result_t r = launch_stage(g->path);
+        if (r != LAUNCH_OK) err = launch_result_str(r);
+    }
+    if (err) {
+        set_arc_msg(err);
+        sound_beep();
+        return;
+    }
+    nds_staged = 1;
+    nds_valid = 0;          // X/R no longer refer to an inspected file
+    set_arc_msg("STARTING...");
+    arcade_go = 1;
+}
+
+// ---- Arcade window
+#define AB_PLAY_W 30
+static int arc_list_y(const Window *wn) { return wn->y + TITLE_H + 12; }
+static int arc_rows(const Window *wn)   { return (wn->h - TITLE_H - 12 - 16) / ROW_H; }
+
+static void arc_clamp_scroll(const Window *wn)
+{
+    int max = ngames - arc_rows(wn);
+    if (max < 0) max = 0;
+    if (arc_scroll > max) arc_scroll = max;
+    if (arc_scroll < 0) arc_scroll = 0;
+}
+
+static void draw_small_cart_icon(int x, int y, int game, u8 fg, u8 bg)
+{
+    if (game) {          // a game card with a notch
+        rect(x, y, 7, 6, fg);
+        rect(x + 1, y + 1, 5, 4, bg);
+        rect(x + 5, y, 2, 1, bg);
+        rect(x + 2, y + 2, 3, 1, fg);
+    } else {             // an app: a small window
+        rect(x, y, 7, 6, fg);
+        rect(x + 1, y + 2, 5, 3, bg);
+    }
+}
+
+static void draw_arcade_body(const Window *wn)
+{
+    int x = wn->x, y = wn->y, w = wn->w;
+    if (!sd_ok) {
+        text(x + 8, y + TITLE_H + 8, "NO SD CARD", BLACK);
+        return;
+    }
+    if (!arc_scanned) arcade_scan();
+
+    char line[48];
+    if (frame < arc_msg_until)
+        clip_copy(line, sizeof(line), arc_msg, (w - 12) / 4);
+    else
+        snprintf(line, sizeof(line), "%d GAMES AND APPS", ngames);
+    text(x + 6, y + TITLE_H + 3, line, BLACK);
+    rect(x, y + TITLE_H + 10, w, 1, BLACK);
+
+    int ly = arc_list_y(wn);
+    int rows = arc_rows(wn);
+    int name_chars = (w - 16 - 15 - 18) / 4;
+    for (int i = 0; i < rows; i++) {
+        int idx = arc_scroll + i;
+        if (idx >= ngames) break;
+        int ry = ly + i * ROW_H;
+        int sel = (idx == arc_sel);
+        u8 fg = sel ? WHITE : BLACK, bg = sel ? BLACK : WHITE;
+        rect(x + 2, ry, w - 16, ROW_H, bg);
+        u8 k = arc_kind(idx);
+        draw_small_cart_icon(x + 5, ry + 1, k == ARC_KIND_GAME, fg, bg);
+        char buf[48];
+        clip_copy(buf, sizeof(buf), games[idx].name, name_chars);
+        text(x + 15, ry + 1, buf, fg);
+        const char *tag = (k == ARC_KIND_GAME) ? "GAME" : (k == ARC_KIND_DSIWARE) ? "DSIW" : "APP";
+        text(x + w - 16 - text_w(tag), ry + 1, tag, fg);
+    }
+    if (ngames == 0) {
+        text(x + 8, ly + 2, "NO .NDS FILES FOUND", BLACK);
+        text(x + 8, ly + 10, "LOOKED IN ROMS/NDS,", BLACK);
+        text(x + 8, ly + 18, "NDS, GAMES AND ROOT", BLACK);
+    }
+    draw_arrow_box(x + w - 12, ly, 1);
+    draw_arrow_box(x + w - 12, ly + rows * ROW_H - 10, 0);
+
+    int by = wn->y + wn->h - NB_Y_FROM_BOTTOM;
+    rect(x, by - 3, w, 1, BLACK);
+    draw_button(x + 6, by, AB_PLAY_W, "PLAY");
+    draw_button(x + 6 + AB_PLAY_W + 4, by, 40, "REFRESH");
+}
+
+static void click_arcade(Window *wn, int cx, int cy)
+{
+    if (!sd_ok) return;
+    int ly = arc_list_y(wn);
+    int rows = arc_rows(wn);
+    int by = wn->y + wn->h - NB_Y_FROM_BOTTOM;
+
+    if (in_rect(cx, cy, wn->x + 6, by, AB_PLAY_W, NB_H)) {
+        if (arc_sel >= 0) arcade_play(arc_sel);
+        else set_arc_msg("PICK ONE FIRST");
+    } else if (in_rect(cx, cy, wn->x + 6 + AB_PLAY_W + 4, by, 40, NB_H)) {
+        arcade_scan();
+        set_arc_msg("REFRESHED");
+    } else if (in_rect(cx, cy, wn->x + wn->w - 12, ly, 10, 10)) {
+        arc_scroll--;
+        arc_clamp_scroll(wn);
+    } else if (in_rect(cx, cy, wn->x + wn->w - 12, ly + rows * ROW_H - 10, 10, 10)) {
+        arc_scroll++;
+        arc_clamp_scroll(wn);
+    } else if (in_rect(cx, cy, wn->x + 2, ly, wn->w - 16, rows * ROW_H)) {
+        int idx = arc_scroll + (cy - ly) / ROW_H;
+        if (idx >= ngames) return;
+        if (idx == arc_last_row && frame - arc_last_frame < 25) {
+            arc_last_row = -1;
+            arcade_play(idx);
+            return;
+        }
+        arc_sel = idx;
+        arc_last_row = idx;
+        arc_last_frame = frame;
+    }
 }
 
 // ---------------------------------------------------------------- trash
@@ -929,7 +1379,7 @@ static void do_delete(void)
     int keep = fscroll;
     load_dir();
     fscroll = keep;
-    int f = find_win("SD CARD");
+    int f = find_win("DRIVES");
     if (f >= 0) finder_clamp_scroll(&wins[f]);
     set_finder_msg("DELETED");
 }
@@ -1325,6 +1775,8 @@ static void click(int cx, int cy, int *sel)
             click_notes(wn, cx, cy);
         } else if (is_finder(wn)) {
             click_finder(wn, cx, cy);
+        } else if (is_arcade(wn)) {
+            click_arcade(wn, cx, cy);
         }
         return;
     }
@@ -1341,9 +1793,14 @@ static void click(int cx, int cy, int *sel)
 }
 
 // ---------------------------------------------------------------- main
-int main(void)
+int main(int argc, char **argv)
 {
     mem_init();
+
+    // Our own path, so Arcade can tell nds-bootstrap where to come back to.
+    if (argc > 0 && argv && argv[0] &&
+        (strncmp(argv[0], "sd:/", 4) == 0 || strncmp(argv[0], "fat:/", 5) == 0))
+        clip_copy(own_path, sizeof(own_path), argv[0], (int)sizeof(own_path) - 1);
 
     // top screen
     videoSetMode(MODE_5_2D);
@@ -1401,7 +1858,8 @@ int main(void)
         if (down & KEY_Y) ping_arm7();
         // X stages the inspected .nds; once it is staged, X or R launches it
         // (X as well because some worn R buttons don't always register).
-        int want_launch = (down & KEY_R) || ((down & KEY_X) && nds_staged);
+        int want_launch = (down & KEY_R) || ((down & KEY_X) && nds_staged) || arcade_go;
+        arcade_go = 0;
         if ((down & KEY_X) && !want_launch) {
             const char *e = stage_nds();
             set_status(e ? e : "READY: X OR R");
@@ -1470,6 +1928,9 @@ int main(void)
         Window *fw = front_win();
         if (confirm_open) {
             if (down & KEY_B) confirm_open = 0;
+        } else if (fw && is_arcade(fw)) {
+            if (down & KEY_A) { arc_scroll++; arc_clamp_scroll(fw); }
+            if (down & KEY_B) { arc_scroll--; arc_clamp_scroll(fw); }
         } else if (fw && is_finder(fw)) {
             if (down & KEY_A) { fscroll++; finder_clamp_scroll(fw); }
             if (down & KEY_B) { fscroll--; finder_clamp_scroll(fw); }

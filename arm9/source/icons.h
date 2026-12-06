@@ -90,3 +90,17 @@ static const uint16_t icon_paint[ICON_H] = { 0x003, 0x007, 0x00E, 0x01C, 0x038, 
 //        #   # 
 //              
 static const uint16_t icon_sound[ICON_H] = { 0x000, 0x022, 0x065, 0x3D5, 0x255, 0x255, 0x255, 0x3D5, 0x065, 0x022, 0x000 };
+
+// arcade (game controller)
+//              
+//    ######### 
+//   #         #
+//   #  #   #  #
+//   # ### # # #
+//   #  #   #  #
+//   #         #
+//    ###   ### 
+//    # #   # # 
+//     #     #  
+//              
+static const uint16_t icon_arcade[ICON_H] = { 0x000, 0x3FE, 0x401, 0x489, 0x5D5, 0x489, 0x401, 0x38E, 0x28A, 0x104, 0x000 };

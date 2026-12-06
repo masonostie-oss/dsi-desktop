@@ -12,9 +12,10 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 - Draggable windows with a striped title bar and close box
 - Up to two windows open at once. Click a window to bring it to the front; opening a third closes the one at the back
 - Bottom screen: on-screen keyboard with punctuation and SHIFT (tap once for one capital or symbol, twice quickly for caps lock), and an absolute-position trackpad, with a KEYS/PAD tab to switch
-- Notes window you can type into, with SAVE and NEW buttons (saves noteN.txt to the SD card). Notes hold up to 64 KB on a DSi (16 KB on a DS) and scroll with the arrows or A/B
-- SD card browser: navigate folders, and double-click a .txt file to open it in Notes
-- Trash: drag a file (or an empty folder) from the SD card window onto the Trash icon, then confirm to delete it
+- Notebook window you can type into, with SAVE and NEW buttons (saves noteN.txt to the SD card). Notes hold up to 64 KB on a DSi (16 KB on a DS) and scroll with the arrows or A/B
+- Drives (SD card browser): navigate folders, and double-click a .txt file to open it in Notes
+- Trash: drag a file (or an empty folder) from the Drives window onto the Trash icon, then confirm to delete it
+- Arcade: lists the .nds files in roms/nds, nds, games, homebrew, roms (two folders deep) and the root of the card. Double-click one, or select it and press PLAY. Homebrew starts directly. Retail games start through nds-bootstrap (installed with TWiLight Menu++): Arcade writes the game into sd:/_nds/nds-bootstrap.ini, uses the same saves/ folder as TWiLight, creates a 512 KB save if there is none, and sets QUIT_PATH so quitting the game comes back to the desktop. DSiWare isn't supported yet
 - Sounds: a startup chord, keyboard ticks, a crumple when something is deleted and a beep on errors. They are generated at startup, so there are no sound files
 - The pointer is a hardware sprite, and each screen is only redrawn when something on it changes
 - On a DSi, folders list up to 1024 items (128 on a DS)
