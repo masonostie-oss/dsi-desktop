@@ -14,7 +14,9 @@
 #include "icons.h"
 #include "launch.h"        // .nds staging and hand-off (launch.c)
 #include "sound.h"
-#include "music.h"         // generated sounds (sound.c)
+#include "music.h"
+#include "net.h"
+#include "web.h"         // generated sounds (sound.c)
 #include "poppol.h"        // PopPol helper: fact file and rules (poppol.c)
 
 #define W 256
@@ -161,6 +163,7 @@ static const Icon icons[] = {
     { icon_camera, "CAMERA",  14, MENU_H + 36 },
     { icon_tools,  "UTILITIES", 14, MENU_H + 64 },
     { icon_listen, "LISTEN",  14, MENU_H + 92 },
+    { icon_globe,  "WEB",     14, MENU_H + 120 },
 };
 #define NUM_ICONS ((int)(sizeof(icons) / sizeof(icons[0])))
 
@@ -225,7 +228,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C11"
+#define BUILD_TAG "C12"
 
 static void draw_link_status(void)
 {
@@ -511,6 +514,7 @@ static int is_arcade(const Window *wn) { return strcmp(wn->title, "ARCADE") == 0
 static int is_listen(const Window *wn) { return strcmp(wn->title, "LISTEN") == 0; }
 static int is_time(const Window *wn)   { return strcmp(wn->title, "TIME") == 0; }
 static int is_poppol(const Window *wn) { return strcmp(wn->title, "POPPOL") == 0; }
+static int is_web(const Window *wn)    { return strcmp(wn->title, "WEB") == 0; }
 static void draw_poppol_body(const Window *wn);   // PopPol section, near the menus
 static void click_poppol(Window *wn, int cx, int cy);
 static void pp_type(char c);
@@ -737,6 +741,10 @@ static void draw_arcade_body(const Window *wn);
 static void draw_listen_body(const Window *wn);
 static void draw_time_body(const Window *wn);
 static void click_time(Window *wn, int cx, int cy);
+static void draw_web_body(const Window *wn);
+static void click_web(Window *wn, int cx, int cy);
+static void web_type(char c);
+static void web_open(void);
 static void click_listen(Window *wn, int cx, int cy);
 static void listen_scan(void);
 static void click_arcade(Window *wn, int cx, int cy);
@@ -791,6 +799,8 @@ static void draw_window(const Window *wn, int active)
         draw_listen_body(wn);
     else if (is_time(wn))
         draw_time_body(wn);
+    else if (is_web(wn))
+        draw_web_body(wn);
     else if (is_poppol(wn))
         draw_poppol_body(wn);
     else if (is_settings(wn))
@@ -829,6 +839,9 @@ static Window *open_window(const char *title)
     if (is_arcade(wn)) {
         wn->w = 190;
         wn->h = 140;
+    } else if (is_web(wn)) {
+        wn->w = W;
+        wn->h = H - MENU_H;
     } else if (is_time(wn)) {
         wn->w = 200;
         wn->h = 112;
@@ -977,6 +990,7 @@ static const char *launch_staged(void)
 {
     if (!nds_staged) return "STAGE FIRST";
     music_stop();
+    net_off();
     sound_stop_all();                 // the new program starts in silence
     launch_result_t r = launch_go(NULL);
     soundEnable();                    // still here, so the launch failed
@@ -2056,6 +2070,11 @@ static void press_key(const Key *k)
     sound_tick();
     char ch = shift_state ? k->sc : k->c;
     Window *fw = front_win();
+    if (fw && is_web(fw)) {
+        web_type(ch);
+        if (shift_state == 1) shift_state = 0;
+        return;
+    }
     if (fw && is_poppol(fw)) {
         pp_type(ch);
         if (shift_state == 1) shift_state = 0;
@@ -2641,6 +2660,8 @@ static void apply_volume(void)
 #define NALARMS 4
 static struct { u8 h, m, on; } alarms[NALARMS] = { { 7, 0, 0 }, { 8, 0, 0 }, { 12, 0, 0 }, { 18, 0, 0 } };
 
+static int tz_min, tz_known;
+
 static void settings_path(char *out, size_t n)
 {
     find_card_root();
@@ -2658,6 +2679,7 @@ static void settings_load(void)
             int v;
             if (sscanf(line, "VOLUME=%d", &v) == 1 && v >= 0 && v <= 4) set_volume = v;
             if (sscanf(line, "BRIGHTNESS=%d", &v) == 1 && v >= 1 && v <= 5) set_bright = v;
+            if (sscanf(line, "TZ=%d", &v) == 1 && v >= -12 * 60 && v <= 14 * 60) { tz_min = v; tz_known = 1; }
             int a, h, m, on;
             if (sscanf(line, "ALARM%d=%d:%d,%d", &a, &h, &m, &on) == 4 && a >= 1 && a <= NALARMS &&
                 h >= 0 && h < 24 && m >= 0 && m < 60) {
@@ -2679,6 +2701,7 @@ static void settings_save(void)
     FILE *f = fopen(p, "wb");
     if (!f) return;
     fprintf(f, "VOLUME=%d\nBRIGHTNESS=%d\n", set_volume, set_bright);
+    if (tz_known) fprintf(f, "TZ=%d\n", tz_min);
     for (int i = 0; i < NALARMS; i++)
         fprintf(f, "ALARM%d=%02d:%02d,%d\n", i + 1, alarms[i].h, alarms[i].m, alarms[i].on);
     fclose(f);
@@ -3138,6 +3161,15 @@ static const u8 tm_tab_x[5] = { 1, 40, 87, 129, 199 };    // edges, for a 200-wi
 static const u8 tb_step_x[4] = { 14, 58, 102, 146 };
 static const char *const tb_step_lab[4] = { "-1 MIN", "+1 MIN", "-10 SEC", "+10 SEC" };
 
+#define TC_ROW_Y 72
+#define TC_SYNC_X 80
+#define TC_TZ_X 114
+static int tz_min, tz_known, sync_msg_until;
+static char sync_msg[32];
+static void tz_text(char *out, size_t n);
+static void clock_sync_start(void);
+static void tz_step(int dir);
+
 static void draw_time_clock(const Window *wn)
 {
     int x = wn->x, y = wn->y + TM_BODY_Y;
@@ -3179,6 +3211,19 @@ static void draw_time_clock(const Window *wn)
     else
         snprintf(buf, sizeof(buf), "NO ALARMS ON");
     text_center(rx, y + 62, buf, 1);
+
+    // set it from the internet; the zone shows once it is known
+    draw_button(x + TC_SYNC_X, y + TC_ROW_Y, 28, "SYNC");
+    if (frame < sync_msg_until) {
+        text(x + TC_SYNC_X + 32, y + TC_ROW_Y + 2, sync_msg, BLACK);
+    } else if (tz_known) {
+        draw_button(x + TC_TZ_X, y + TC_ROW_Y, 10, "-");
+        tz_text(buf, sizeof(buf));
+        text_center(x + TC_TZ_X + 33, y + TC_ROW_Y + 2, buf, 1);
+        draw_button(x + TC_TZ_X + 56, y + TC_ROW_Y, 10, "+");
+    } else {
+        text(x + TC_SYNC_X + 32, y + TC_ROW_Y + 2, "SET FROM THE INTERNET", BLACK);
+    }
 }
 
 static void draw_time_alarms(const Window *wn)
@@ -3334,6 +3379,13 @@ static void click_time(Window *wn, int cx, int cy)
         if (s < 100) time_dirty = 1;
         return;
     }
+    if (tm_tab == TM_CLOCK) {
+        int ry = y + TM_BODY_Y + TC_ROW_Y;
+        if (in_rect(cx, cy, x + TC_SYNC_X, ry, 28, NB_H)) clock_sync_start();
+        else if (tz_known && in_rect(cx, cy, x + TC_TZ_X, ry, 10, NB_H)) tz_step(-1);
+        else if (tz_known && in_rect(cx, cy, x + TC_TZ_X + 56, ry, 10, NB_H)) tz_step(1);
+        return;
+    }
     if (tm_tab == TM_ALARMS) {
         for (int i = 0; i < NALARMS; i++)
             if (in_rect(cx, cy, x + AL_BOX_X - 2, y + AL_Y0 + i * AL_PITCH - 2, 13, 13)) {
@@ -3392,6 +3444,607 @@ static int click_ring(int cx, int cy)
     return 1;                               // the dialog takes every click while it shows
 }
 
+// ---------------------------------------------------------------- Web
+// A simple text web browser. It speaks plain HTTP only: addresses that start
+// with https:// open through FrogFind's reader (frogfind.com, made for old
+// computers), which fetches the page and sends it back as simple HTML, and
+// words typed in the address bar search with FrogFind. The home page lists
+// "DSi Web" sites that work well, and your own bookmarks, which are kept in
+// sd:/_nds/dsi-desktop-bookmarks.txt as "address|name" lines.
+//
+// Wi-Fi switches on the first time a page is asked for, using the console's
+// saved connections. Pages load in the background (see net.c).
+
+#define WB_ROW_H 8
+#define WB_HIST 16
+#define WB_BOOK_MAX 32
+
+enum { WS_HOME, WS_WAIT_WIFI, WS_LOADING, WS_PAGE, WS_ERROR };
+static int web_state = WS_HOME;
+static int web_used = 0;                   // Wi-Fi has been switched on
+static char web_addr[NET_URL_MAX] = "";    // what the address bar shows
+static int web_editing = 0;                // the address bar is being typed in
+static char web_cur[NET_URL_MAX] = "about:home";   // the page shown
+static char web_req[NET_URL_MAX] = "";     // what is being fetched
+static char web_hist[WB_HIST][NET_URL_MAX];
+static int web_nhist = 0;
+static int web_scroll = 0;
+static char web_msg[48] = "";
+static int web_msg_until = 0;
+static int web_hover = 0;                  // link under the cursor
+static char web_books[WB_BOOK_MAX][NET_URL_MAX];
+static char web_book_names[WB_BOOK_MAX][WEB_TITLE_MAX];
+static int web_nbooks = 0, web_books_loaded = 0;
+
+static const struct { const char *name, *url, *about; } dsi_web[] = {
+    { "FrogFind", "http://frogfind.com/", "search the whole web, made simple" },
+    { "68k.news", "http://68k.news/", "today's headlines, plain and fast" },
+    { "Wiby", "http://wiby.me/", "a search engine for the small, simple web" },
+    { "Weather (wttr.in)", "http://wttr.in/?0T", "the weather where you are" },
+    { "NPR text news", "https://text.npr.org/", "news in plain text" },
+    { "CNN Lite", "https://lite.cnn.com/", "news headlines, text only" },
+    { "Wikipedia", "https://en.m.wikipedia.org/wiki/Special:Random", "a random article" },
+};
+#define N_DSI_WEB ((int)(sizeof(dsi_web) / sizeof(dsi_web[0])))
+
+static void set_web_msg(const char *s)
+{
+    clip_copy(web_msg, sizeof(web_msg), s, (int)sizeof(web_msg) - 1);
+    web_msg_until = frame + 180;
+}
+
+static int web_cols(const Window *wn) { return (wn->w - 18) / 4; }
+static int web_top(const Window *wn)  { return wn->y + TITLE_H + 14; }
+static int web_rows(const Window *wn) { return (wn->h - TITLE_H - 14 - 10) / WB_ROW_H; }
+
+// toolbar: BACK, HOME, ADD, the address bar, GO
+#define WT_Y (TITLE_H + 2)
+static int wt_addr_x(void) { return 76; }
+static int wt_go_x(const Window *wn) { return wn->w - 24; }
+
+static void books_path(char *out, size_t n)
+{
+    find_card_root();
+    snprintf(out, n, "%s_nds/dsi-desktop-bookmarks.txt", card_root);
+}
+
+static void books_load(void)
+{
+    web_books_loaded = 1;
+    web_nbooks = 0;
+    if (!sd_ok) return;
+    char p[80];
+    books_path(p, sizeof(p));
+    FILE *f = fopen(p, "rb");
+    if (!f) return;
+    char line[NET_URL_MAX + WEB_TITLE_MAX + 4];
+    while (web_nbooks < WB_BOOK_MAX && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *bar = strchr(line, '|');
+        if (bar) *bar = 0;
+        if (!line[0]) continue;
+        snprintf(web_books[web_nbooks], NET_URL_MAX, "%.*s", NET_URL_MAX - 1, line);
+        snprintf(web_book_names[web_nbooks], WEB_TITLE_MAX, "%.*s", WEB_TITLE_MAX - 1, bar ? bar + 1 : line);
+        web_nbooks++;
+    }
+    fclose(f);
+}
+
+static void books_save(void)
+{
+    if (!sd_ok) return;
+    char p[80];
+    books_path(p, sizeof(p));
+    FILE *f = fopen(p, "wb");
+    if (!f) { set_web_msg("COULDN'T SAVE BOOKMARKS"); return; }
+    for (int i = 0; i < web_nbooks; i++)
+        fprintf(f, "%s|%s\n", web_books[i], web_book_names[i]);
+    fclose(f);
+}
+
+// Builds a page from HTML made here (home and error pages).
+static char *web_scratch = NULL;
+#define WEB_SCRATCH 8192
+
+static void web_show_html(const char *html, const Window *wn)
+{
+    web_parse(html, (u32)strlen(html), 1, "about:home", wn ? web_cols(wn) : 59);
+    web_scroll = 0;
+}
+
+static void html_escape(char *out, size_t n, const char *s)
+{
+    size_t o = 0;
+    for (; *s && o + 6 < n; s++) {
+        if (*s == '<') { memcpy(out + o, "&lt;", 4); o += 4; }
+        else if (*s == '&') { memcpy(out + o, "&amp;", 5); o += 5; }
+        else if (*s == '"') { memcpy(out + o, "&quot;", 6); o += 6; }
+        else out[o++] = *s;
+    }
+    out[o] = 0;
+}
+
+static void web_build_home(const Window *wn)
+{
+    if (!web_scratch) web_scratch = malloc(WEB_SCRATCH);
+    if (!web_scratch) return;
+    if (!web_books_loaded) books_load();
+    char *h = web_scratch;
+    size_t n = WEB_SCRATCH, o = 0;
+    o += (size_t)snprintf(h + o, n - o,
+        "<h1>DSi Web</h1><p>Sites that work well on a DSi. Point at one and press L. "
+        "Or type an address, or a few words to search, then press ENTER. "
+        "https:// pages open through FrogFind's reader.</p><ul>");
+    for (int i = 0; i < N_DSI_WEB && o < n; i++)
+        o += (size_t)snprintf(h + o, n - o, "<li><a href=\"%s\">%s</a> - %s</li>",
+                              dsi_web[i].url, dsi_web[i].name, dsi_web[i].about);
+    o += (size_t)snprintf(h + o, n - o, "</ul><h2>My bookmarks</h2><ul>");
+    if (web_nbooks == 0 && o < n)
+        o += (size_t)snprintf(h + o, n - o, "<li>None yet. Open a page and press ADD.</li>");
+    for (int i = 0; i < web_nbooks && o + 600 < n; i++) {
+        char nm[WEB_TITLE_MAX * 2], url[NET_URL_MAX + 64];
+        html_escape(nm, sizeof(nm), web_book_names[i]);
+        html_escape(url, sizeof(url), web_books[i]);
+        o += (size_t)snprintf(h + o, n - o, "<li><a href=\"%s\">%s</a> <a href=\"about:del?%d\">[remove]</a></li>",
+                              url, nm, i);
+    }
+    if (o < n) snprintf(h + o, n - o, "</ul>");
+    web_show_html(h, wn);
+    web_state = WS_HOME;
+    snprintf(web_cur, sizeof(web_cur), "about:home");
+    web_addr[0] = 0;
+}
+
+static void web_build_error(const Window *wn, const char *what)
+{
+    if (!web_scratch) web_scratch = malloc(WEB_SCRATCH);
+    if (!web_scratch) return;
+    char w[64], addr[NET_URL_MAX + 64];
+    html_escape(w, sizeof(w), what);
+    html_escape(addr, sizeof(addr), web_cur);
+    snprintf(web_scratch, WEB_SCRATCH,
+             "<h1>Couldn't open the page</h1><p>%s</p><p>%s</p>"
+             "<p>Some things to try: check the address, try again in a moment, "
+             "or open it through <a href=\"http://frogfind.com/\">FrogFind</a>. "
+             "If Wi-Fi didn't connect, check that a connection is saved in the "
+             "DSi's own Internet settings.</p><p><a href=\"about:home\">Back to DSi Web</a></p>",
+             w, addr);
+    web_show_html(web_scratch, wn);
+    web_state = WS_ERROR;
+}
+
+// What to show in the address bar for a fetched address: the page itself,
+// not FrogFind's reader wrapped around it.
+static void web_addr_from(const char *url)
+{
+    const char *pre = "http://frogfind.com/read.php?a=";
+    size_t pl = strlen(pre);
+    if (strncmp(url, pre, pl) == 0) {
+        // undo the %xx coding
+        const char *s = url + pl;
+        size_t o = 0;
+        while (*s && o + 1 < sizeof(web_addr)) {
+            if (*s == '%' && s[1] && s[2]) {
+                char hx[3] = { s[1], s[2], 0 };
+                web_addr[o++] = (char)strtol(hx, NULL, 16);
+                s += 3;
+            } else {
+                web_addr[o++] = (*s == '+') ? ' ' : *s;
+                s++;
+            }
+        }
+        web_addr[o] = 0;
+    } else {
+        snprintf(web_addr, sizeof(web_addr), "%s", url);
+    }
+}
+
+static Window *web_win(void)
+{
+    int i = find_win("WEB");
+    return i >= 0 ? &wins[i] : NULL;
+}
+
+// Go to an address (or "about:..." page). push = remember the current page
+// for BACK.
+static void web_go(const char *typed, int push)
+{
+    Window *wn = web_win();
+    web_editing = 0;
+    while (*typed == ' ') typed++;
+    if (!*typed) return;
+
+    if (strncmp(typed, "about:del?", 10) == 0) {
+        int i = atoi(typed + 10);
+        if (i >= 0 && i < web_nbooks) {
+            for (int k = i; k < web_nbooks - 1; k++) {
+                memcpy(web_books[k], web_books[k + 1], NET_URL_MAX);
+                memcpy(web_book_names[k], web_book_names[k + 1], WEB_TITLE_MAX);
+            }
+            web_nbooks--;
+            books_save();
+            set_web_msg("BOOKMARK REMOVED");
+        }
+        web_build_home(wn);
+        return;
+    }
+    if (push && strcmp(web_cur, typed) != 0) {
+        if (web_nhist == WB_HIST) {
+            memmove(web_hist[0], web_hist[1], (WB_HIST - 1) * NET_URL_MAX);
+            web_nhist--;
+        }
+        snprintf(web_hist[web_nhist++], NET_URL_MAX, "%s", web_cur);
+    }
+    if (strcmp(typed, "about:home") == 0) {
+        net_fetch_cancel();
+        web_build_home(wn);
+        return;
+    }
+    if (strncmp(typed, "gemini://", 9) == 0) {
+        snprintf(web_cur, sizeof(web_cur), "%s", typed);
+        web_build_error(wn, "Gemini pages need a secure connection, which isn't in this version yet.");
+        return;
+    }
+    net_fetch_cancel();
+    snprintf(web_cur, sizeof(web_cur), "%s", typed);
+    net_route_url(web_req, sizeof(web_req), typed);
+    web_addr_from(web_req);
+    web_scroll = 0;
+    web_used = 1;
+    if (net_poll() == NET_ONLINE) {
+        if (net_fetch(web_req) == 0) web_state = WS_LOADING;
+        else web_build_error(wn, "The browser is busy. Try again.");
+    } else {
+        net_connect();
+        web_state = WS_WAIT_WIFI;
+    }
+}
+
+static void web_back(void)
+{
+    if (web_nhist == 0) { set_web_msg("NOTHING TO GO BACK TO"); return; }
+    char u[NET_URL_MAX];
+    snprintf(u, sizeof(u), "%s", web_hist[--web_nhist]);
+    web_go(u, 0);
+}
+
+static void web_add_bookmark(void)
+{
+    if (web_state != WS_PAGE) { set_web_msg("OPEN A PAGE FIRST"); return; }
+    if (!web_books_loaded) books_load();
+    for (int i = 0; i < web_nbooks; i++)
+        if (strcmp(web_books[i], web_cur) == 0) { set_web_msg("ALREADY A BOOKMARK"); return; }
+    if (web_nbooks == WB_BOOK_MAX) { set_web_msg("BOOKMARKS ARE FULL"); return; }
+    snprintf(web_books[web_nbooks], NET_URL_MAX, "%s", web_cur);
+    const char *t = web_title();
+    snprintf(web_book_names[web_nbooks], WEB_TITLE_MAX, "%.*s", WEB_TITLE_MAX - 1, t[0] ? t : web_cur);
+    for (char *c = web_book_names[web_nbooks]; *c; c++) if (*c == '|') *c = '/';
+    web_nbooks++;
+    books_save();
+    set_web_msg("ADDED TO MY BOOKMARKS");
+}
+
+static void web_open(void)
+{
+    Window *wn = open_window("WEB");
+    wn->x = 0;
+    wn->y = MENU_H;
+    if (web_state == WS_HOME) web_build_home(wn);
+}
+
+// Every frame. Returns 1 when the Web window should be redrawn.
+static int web_tick(void)
+{
+    if (!web_used) return 0;
+    Window *wn = web_win();
+    net_state_t ns = net_poll();
+    if (web_state == WS_WAIT_WIFI) {
+        if (ns == NET_ONLINE) {
+            if (net_fetch(web_req) == 0) web_state = WS_LOADING;
+            return 1;
+        }
+        if (ns == NET_FAILED) {
+            web_build_error(wn, net_state_text());
+            return 1;
+        }
+        return (frame & 15) == 0;
+    }
+    if (web_state == WS_LOADING) {
+        int r = net_fetch_result();
+        if (r == 0) return (frame & 7) == 0;
+        if (r > 0) {
+            u32 len = 0;
+            char *body = net_body(&len);
+            const char *ct = net_content_type();
+            int html = strstr(ct, "html") != NULL || (len > 0 && body[0] == '<');
+            if (strstr(ct, "text/plain")) html = 0;
+            if (!html && strncmp(ct, "text", 4) != 0 && len > 0 &&
+                memchr(body, 0, len < 512 ? len : 512)) {
+                web_build_error(wn, "That's a file, not a page, so it can't be shown.");
+                return 1;
+            }
+            if (!web_parse(body, len, html, net_final_url(), wn ? web_cols(wn) : 59)) {
+                web_build_error(wn, "Not enough memory for that page.");
+                return 1;
+            }
+            web_addr_from(net_final_url());
+            web_scroll = 0;
+            web_state = WS_PAGE;
+            if (r >= 400) {
+                char m[32];
+                snprintf(m, sizeof(m), "THE SITE SAID %d", r);
+                set_web_msg(m);
+            }
+        } else {
+            web_build_error(wn, net_fetch_error());
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static void web_type(char c)
+{
+    if (!web_editing) {
+        web_editing = 1;
+        web_addr[0] = 0;
+    }
+    size_t n = strlen(web_addr);
+    if (c == '\b') {
+        if (n) web_addr[n - 1] = 0;
+    } else if (c == '\n') {
+        char u[NET_URL_MAX];
+        snprintf(u, sizeof(u), "%s", web_addr);
+        web_go(u, 1);
+    } else if (c >= 32 && c < 127 && n + 1 < sizeof(web_addr)) {
+        web_addr[n] = c;
+        web_addr[n + 1] = 0;
+    }
+}
+
+static void web_clamp_scroll(const Window *wn)
+{
+    int max = web_line_count() - web_rows(wn);
+    if (max < 0) max = 0;
+    if (web_scroll > max) web_scroll = max;
+    if (web_scroll < 0) web_scroll = 0;
+}
+
+// The link under (cx, cy), or 0.
+static int web_link_at(const Window *wn, int cx, int cy)
+{
+    int top = web_top(wn), rows = web_rows(wn);
+    if (cx < wn->x + 3 || cx >= wn->x + wn->w - 14 || cy < top || cy >= top + rows * WB_ROW_H) return 0;
+    int li = web_scroll + (cy - top) / WB_ROW_H;
+    int col = (cx - wn->x - 3) / 4;
+    int len;
+    const u16 *a;
+    web_line(li, &len, &a);
+    if (col < 0 || col >= len) return 0;
+    return a[col] & WEB_ATTR_LINKMASK;
+}
+
+static void draw_web_body(const Window *wn)
+{
+    int x = wn->x, y = wn->y, w = wn->w;
+    if (web_state == WS_HOME && web_line_count() == 0) web_build_home(wn);
+
+    // toolbar
+    int ty = y + WT_Y;
+    draw_button(x + 4, ty, 22, "BACK");
+    draw_button(x + 28, ty, 24, "HOME");
+    draw_button(x + 54, ty, 20, "ADD");
+    int ax = x + wt_addr_x(), aw = wt_go_x(wn) - wt_addr_x() - 3;
+    rect(ax, ty, aw, NB_H, BLACK);
+    rect(ax + 1, ty + 1, aw - 2, NB_H - 2, WHITE);
+    {
+        int fit = (aw - 6) / 4;
+        const char *s = web_addr;
+        char shown[NET_URL_MAX + 2];
+        snprintf(shown, sizeof(shown), "%s%s", s, (web_editing && (frame & 16)) ? "_" : "");
+        int sl = (int)strlen(shown);
+        const char *from = sl > fit ? shown + (web_editing ? sl - fit : 0) : shown;
+        char clip[80];
+        clip_copy(clip, sizeof(clip), from, fit);
+        if (!web_addr[0] && !web_editing) {
+            text(ax + 3, ty + 2, "TYPE AN ADDRESS OR WORDS", BLACK);
+        } else {
+            text(ax + 3, ty + 2, clip, BLACK);
+        }
+    }
+    draw_button(x + wt_go_x(wn), ty, 20, "GO");
+    rect(x, y + TITLE_H + 12, w, 1, BLACK);
+
+    // the page
+    int top = web_top(wn), rows = web_rows(wn);
+    for (int r = 0; r < rows; r++) {
+        int len;
+        const u16 *a;
+        const char *t = web_line(web_scroll + r, &len, &a);
+        int ly = top + r * WB_ROW_H;
+        for (int c = 0; c < len; c++) {
+            int cx0 = x + 3 + c * 4;
+            u16 at = a[c];
+            int link = at & WEB_ATTR_LINKMASK;
+            if (at & WEB_ATTR_HEAD) {
+                rect(cx0 - 1, ly - 1, 4, WB_ROW_H - 1, BLACK);
+                char_s(cx0, ly, t[c], WHITE, 1);
+            } else {
+                char_s(cx0, ly, t[c], BLACK, 1);
+            }
+            if (link) {
+                rect(cx0 - 1, ly + 6, 4, 1, link == web_hover ? BLACK : BLACK);
+                if (link == web_hover) rect(cx0 - 1, ly + 7, 4, 1, BLACK);
+            }
+        }
+    }
+    draw_arrow_box(x + w - 12, top, 1);
+    draw_arrow_box(x + w - 12, top + rows * WB_ROW_H - 10, 0);
+    // where we are in the page
+    int total = web_line_count();
+    if (total > rows) {
+        int track = rows * WB_ROW_H - 24;
+        int pos = (int)((long long)track * web_scroll / (total - rows));
+        rect(x + w - 9, top + 12 + pos, 4, 3, BLACK);
+    }
+
+    // status line
+    int sy = y + wn->h - 9;
+    rect(x, sy - 2, w, 1, BLACK);
+    char st[80];
+    if (frame < web_msg_until) {
+        snprintf(st, sizeof(st), "%s", web_msg);
+    } else if (web_state == WS_WAIT_WIFI) {
+        snprintf(st, sizeof(st), "WI-FI: %s", net_state_text());
+    } else if (web_state == WS_LOADING) {
+        snprintf(st, sizeof(st), "LOADING... %lu KB", (unsigned long)(net_fetch_bytes() / 1024));
+    } else if (web_hover && web_link(web_hover)) {
+        snprintf(st, sizeof(st), "%s", web_link(web_hover));
+    } else if (web_state == WS_PAGE && web_title()[0]) {
+        snprintf(st, sizeof(st), "%s", web_title());
+    } else {
+        snprintf(st, sizeof(st), "%s", web_state == WS_HOME ? "DSI WEB" : "");
+    }
+    char clip[80];
+    clip_copy(clip, sizeof(clip), st, (w - 10) / 4);
+    text(x + 4, sy, clip, BLACK);
+}
+
+static void click_web(Window *wn, int cx, int cy)
+{
+    int ty = wn->y + WT_Y;
+    if (in_rect(cx, cy, wn->x + 4, ty, 22, NB_H)) { web_back(); return; }
+    if (in_rect(cx, cy, wn->x + 28, ty, 24, NB_H)) { web_go("about:home", 1); return; }
+    if (in_rect(cx, cy, wn->x + 54, ty, 20, NB_H)) { web_add_bookmark(); return; }
+    if (in_rect(cx, cy, wn->x + wt_addr_x(), ty, wt_go_x(wn) - wt_addr_x() - 3, NB_H)) {
+        web_editing = 1;                     // type a new address
+        web_addr[0] = 0;
+        return;
+    }
+    if (in_rect(cx, cy, wn->x + wt_go_x(wn), ty, 20, NB_H)) {
+        char u[NET_URL_MAX];
+        snprintf(u, sizeof(u), "%s", web_editing ? web_addr : web_cur);
+        web_go(u, web_editing);
+        return;
+    }
+    int top = web_top(wn), rows = web_rows(wn);
+    if (in_rect(cx, cy, wn->x + wn->w - 12, top, 10, 10)) {
+        web_scroll -= rows / 2;
+        web_clamp_scroll(wn);
+        return;
+    }
+    if (in_rect(cx, cy, wn->x + wn->w - 12, top + rows * WB_ROW_H - 10, 10, 10)) {
+        web_scroll += rows / 2;
+        web_clamp_scroll(wn);
+        return;
+    }
+    int link = web_link_at(wn, cx, cy);
+    if (link) {
+        const char *u = web_link(link);
+        if (u) {
+            char copy[NET_URL_MAX];
+            snprintf(copy, sizeof(copy), "%s", u);
+            web_go(copy, 1);
+        }
+    }
+}
+
+// ---- setting the clock from the internet (Time > Clock > SYNC)
+static int tz_min = 0;              // minutes from UTC
+static int tz_known = 0;            // tz_min was set (saved as TZ= in the settings)
+static int sync_state = 0;          // 0 idle, 1 waiting for Wi-Fi, 2 asking
+static char sync_msg[32] = "";
+static int sync_msg_until = 0;
+
+static void set_sync_msg(const char *s)
+{
+    snprintf(sync_msg, sizeof(sync_msg), "%s", s);
+    sync_msg_until = frame + 300;
+}
+
+// Write a local time (as seconds, read with gmtime) to the clock chip.
+static void rtc_write(time_t local)
+{
+    struct tm *g = gmtime(&local);
+    if (!g) return;
+    int y = g->tm_year + 1900;
+    if (y < 2000 || y > 2099) return;
+    rtcTimeAndDate r = {
+        .year = (u8)(y - 2000), .month = (u8)(g->tm_mon + 1), .day = (u8)g->tm_mday,
+        .weekday = (u8)weekday_of(y, g->tm_mon + 1, g->tm_mday),
+        .hours = (u8)g->tm_hour, .minutes = (u8)g->tm_min, .seconds = (u8)g->tm_sec,
+    };
+    fifoSendDatamsg(TIME_CH, sizeof(r), (u8 *)&r);
+}
+
+static void clock_sync_start(void)
+{
+    if (sync_state) return;
+    web_used = 1;
+    if (net_poll() == NET_ONLINE) {
+        net_time_start();
+        sync_state = 2;
+        set_sync_msg("ASKING THE TIME...");
+    } else {
+        net_connect();
+        sync_state = 1;
+        set_sync_msg("CONNECTING...");
+    }
+}
+
+static void clock_sync_tick(void)
+{
+    if (!sync_state) return;
+    net_state_t ns = net_poll();
+    if (sync_state == 1) {
+        if (ns == NET_ONLINE) {
+            net_time_start();
+            sync_state = 2;
+            set_sync_msg("ASKING THE TIME...");
+        } else if (ns == NET_FAILED) {
+            sync_state = 0;
+            set_sync_msg(net_state_text());
+        }
+        return;
+    }
+    time_t utc;
+    int r = net_time_result(&utc);
+    if (r == 0) return;
+    sync_state = 0;
+    if (r < 0) { set_sync_msg("NO ANSWER, TRY AGAIN"); return; }
+    if (!tz_known) {
+        // first time: guess the zone from the clock as it is now, to the
+        // nearest 15 minutes
+        time_t now = time(NULL);
+        long diff = (long)(now - utc);
+        long q = (diff >= 0 ? diff + 450 : diff - 450) / 900;
+        tz_min = (int)(q * 15);
+        if (tz_min < -12 * 60 || tz_min > 14 * 60) tz_min = 0;
+        tz_known = 1;
+        settings_save();
+    }
+    rtc_write(utc + tz_min * 60);
+    set_sync_msg("CLOCK SET FROM THE INTERNET");
+}
+
+// - and + next to the zone move the clock an hour (for summer time too)
+static void tz_step(int dir)
+{
+    tz_min += dir * 60;
+    if (tz_min < -12 * 60) tz_min = -12 * 60;
+    if (tz_min > 14 * 60) tz_min = 14 * 60;
+    if (tz_known) rtc_write(time(NULL) + dir * 3600);
+    tz_known = 1;
+    settings_save();
+}
+
+static void tz_text(char *out, size_t n)
+{
+    int a = tz_min < 0 ? -tz_min : tz_min;
+    if (a % 60) snprintf(out, n, "UTC%c%d:%02d", tz_min < 0 ? '-' : '+', a / 60, a % 60);
+    else snprintf(out, n, "UTC%c%d", tz_min < 0 ? '-' : '+', a / 60);
+}
+
 // ---------------------------------------------------------------- menus
 // Drop-down menus in the menu bar. Click a title with L to open it, then
 // click an item; clicking anywhere else closes it.
@@ -3400,7 +4053,7 @@ enum {
     MA_ABOUT, MA_SETTINGS, MA_NEW_NOTE, MA_SAVE_NOTE, MA_CLOSE_WIN,
     MA_INSERT_DATE, MA_CLEAR_NOTE, MA_DRIVES, MA_NOTEBOOK, MA_ARCADE,
     MA_REFRESH, MA_TWILIGHT, MA_SHUTDOWN, MA_CALC, MA_PAINT,
-    MA_LISTEN, MA_MUSIC_PAUSE, MA_MUSIC_NEXT, MA_TIME, MA_POPPOL,
+    MA_LISTEN, MA_MUSIC_PAUSE, MA_MUSIC_NEXT, MA_TIME, MA_POPPOL, MA_WEB,
 };
 
 typedef struct { const char *label; u8 action; } MenuItem;
@@ -3413,7 +4066,7 @@ static const MenuItem mi_edit[]  = { { "INSERT DATE AND TIME", MA_INSERT_DATE },
 static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_NOTEBOOK },
                                      { "ARCADE", MA_ARCADE }, { "LISTEN", MA_LISTEN }, { "TIME", MA_TIME },
                                      { "CALCULATOR", MA_CALC },
-                                     { "PAINT", MA_PAINT }, { "POPPOL", MA_POPPOL },
+                                     { "PAINT", MA_PAINT }, { "POPPOL", MA_POPPOL }, { "WEB", MA_WEB },
                                      { "REFRESH ARCADE", MA_REFRESH } };
 static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
                                      { "BACK TO TWILIGHT", MA_TWILIGHT }, { "SHUT DOWN", MA_SHUTDOWN } };
@@ -3423,7 +4076,7 @@ static const Menu menus[NMENUS] = {
     { NULL,      3,  mi_owl,  2 },     // drawn as the black square
     { "FILE",    18, mi_file, 3 },
     { "EDIT",    40, mi_edit, 2 },
-    { "VIEW",    62, mi_view, 9 },
+    { "VIEW",    62, mi_view, 10 },
     { "SPECIAL", 84, mi_spec, 4 },
 };
 #define MENU_ITEM_H 10
@@ -3499,6 +4152,7 @@ static void go_twilight(void)
         return;
     }
     music_stop();
+    net_off();
     exit(0);
 }
 
@@ -3534,7 +4188,8 @@ static void menu_do(int action)
         case MA_PAINT:       open_window("PAINT"); break;
         case MA_REFRESH:     open_window("ARCADE"); arcade_scan(); set_arc_msg("REFRESHED"); break;
         case MA_TWILIGHT:    go_twilight(); break;
-        case MA_SHUTDOWN:    music_stop(); systemShutDown(); break;
+        case MA_SHUTDOWN:    music_stop(); net_off(); systemShutDown(); break;
+        case MA_WEB:         web_open(); break;
         case MA_LISTEN:      open_window("LISTEN"); break;
         case MA_TIME:        open_window("TIME"); break;
         case MA_POPPOL:      pp_open(); break;
@@ -4129,6 +4784,8 @@ static void click(int cx, int cy, int *sel)
             click_listen(wn, cx, cy);
         } else if (is_time(wn)) {
             click_time(wn, cx, cy);
+        } else if (is_web(wn)) {
+            click_web(wn, cx, cy);
         } else if (is_poppol(wn)) {
             click_poppol(wn, cx, cy);
         } else if (is_settings(wn)) {
@@ -4293,6 +4950,15 @@ int main(int argc, char **argv)
         // ---- PopPol's answer appears a few letters at a time
         if (pp_tick() && find_win("POPPOL") >= 0) redraw_top = 1;
 
+        // ---- Wi-Fi: pages loading in the background, and the internet clock
+        if (web_tick() && find_win("WEB") >= 0) redraw_top = 1;
+        clock_sync_tick();
+        {
+            Window *ww = front_win();
+            int hv = (ww && is_web(ww) && win_at(cx, cy) == nwins - 1) ? web_link_at(ww, cx, cy) : 0;
+            if (hv != web_hover) { web_hover = hv; redraw_top = 1; }
+        }
+
         // ---- Listen keeps playing whatever window is in front
         if (listen_tick() && nwins && find_win("LISTEN") >= 0) redraw_top = 1;
 
@@ -4359,6 +5025,9 @@ int main(int argc, char **argv)
         } else if (fw && is_arcade(fw)) {
             if (down & KEY_A) { arc_scroll++; arc_clamp_scroll(fw); }
             if (down & KEY_B) { arc_scroll--; arc_clamp_scroll(fw); }
+        } else if (fw && is_web(fw)) {
+            if (down & KEY_A) { web_scroll += web_rows(fw) / 2; web_clamp_scroll(fw); }
+            if (down & KEY_B) { web_scroll -= web_rows(fw) / 2; web_clamp_scroll(fw); }
         } else if (fw && is_listen(fw)) {
             if (down & KEY_A) { lis_scroll++; lis_clamp_scroll(fw); }
             if (down & KEY_B) { lis_scroll--; lis_clamp_scroll(fw); }
@@ -4444,7 +5113,8 @@ int main(int argc, char **argv)
         }
         cursor_place(cx, cy, 1);
 
-        swiWaitForVBlank();
+        // like swiWaitForVBlank(), but lets Wi-Fi's threads run while we wait
+        cothread_yield_irq(IRQ_VBLANK);
         oamUpdate(&oamMain);
         if (redraw_top) dmaCopy(back_top, fb_top, W * H);
         if (redraw_bot) dmaCopy(back_bot, fb_bot, W * H);

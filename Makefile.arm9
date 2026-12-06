@@ -31,8 +31,9 @@ DEFINES		:=
 # Libraries
 # ---------
 
-LIBS		:= -lmm9 -lnds9
-LIBDIRS		:= $(BLOCKSDS)/libs/maxmod \
+LIBS		:= -ldswifi9 -lmm9 -lnds9
+LIBDIRS		:= $(BLOCKSDS)/libs/dswifi \
+		   $(BLOCKSDS)/libs/maxmod \
 		   $(BLOCKSDS)/libs/libnds
 
 # Build artifacts

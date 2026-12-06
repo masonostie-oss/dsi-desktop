@@ -7,9 +7,10 @@
 // ring buffer of 16-bit samples in main RAM. The ARM7 plays the ring on a
 // hardware sound channel in repeat mode, so it goes round and round by itself.
 // The ARM9 needs to know how far the hardware has got, so it runs its own
-// timers from the same bus clock: timer 1 overflows exactly once per sample
-// period (two ARM9 timer ticks per sound timer tick), and timers 2 and 3
-// cascade off it to count samples played. music_update(), called once a
+// timers from the same bus clock: timer 0 overflows exactly once per sample
+// period (two ARM9 timer ticks per sound timer tick), and timer 1 cascades off
+// it to count samples played. Timer 1's overflow interrupt adds the top 16
+// bits. (Timers 2 and 3 are left alone: libnds and DSWiFi use them.) music_update(), called once a
 // frame from the main loop, reads more of the file into the part of the ring
 // that has already been played.
 //
@@ -47,21 +48,27 @@ static int ids[2] = { -1, -1 };
 static u32 le16(const u8 *b) { return b[0] | b[1] << 8; }
 static u32 le32(const u8 *b) { return b[0] | b[1] << 8 | b[2] << 16 | (u32)b[3] << 24; }
 
+static volatile u32 count_hi = 0;      // timer 1 overflows since the start
+
+static void count_overflow(void) { count_hi++; }
+
 static void timers_stop(void)
 {
+    TIMER_CR(0) = 0;
     TIMER_CR(1) = 0;
-    TIMER_CR(2) = 0;
-    TIMER_CR(3) = 0;
+    irqDisable(IRQ_TIMER1);
 }
 
 // Samples played since the stream started, from timers 2 and 3.
 static u32 played(void)
 {
-    u32 hi, lo;
-    do {
-        hi = TIMER_DATA(3);
-        lo = TIMER_DATA(2);
-    } while (hi != TIMER_DATA(3));
+    int ime = REG_IME;
+    REG_IME = 0;
+    u32 hi = count_hi;
+    u32 lo = TIMER_DATA(1);
+    // an overflow that happened just now, before its interrupt could run
+    if ((REG_IF & IRQ_TIMER1) && lo < 0x8000) hi++;
+    REG_IME = ime;
     return hi << 16 | lo;
 }
 
@@ -213,11 +220,12 @@ static void start_at(u32 frame)
     u32 ticks = 2 * snd_period;
 
     timers_stop();
-    TIMER_DATA(1) = (u16)(0x10000u - ticks);
-    TIMER_DATA(2) = 0;
-    TIMER_DATA(3) = 0;
-    TIMER_CR(3) = TIMER_ENABLE | TIMER_CASCADE;
-    TIMER_CR(2) = TIMER_ENABLE | TIMER_CASCADE;
+    TIMER_DATA(0) = (u16)(0x10000u - ticks);
+    TIMER_DATA(1) = 0;
+    count_hi = 0;
+    irqSet(IRQ_TIMER1, count_overflow);
+    irqEnable(IRQ_TIMER1);
+    TIMER_CR(1) = TIMER_ENABLE | TIMER_CASCADE | TIMER_IRQ_REQ;
 
     if (nch == 1) {
         ids[0] = soundPlaySampleChannel(CH_LEFT, ring[0], SoundFormat_16Bit,
@@ -228,7 +236,7 @@ static void start_at(u32 frame)
         ids[1] = soundPlaySampleChannel(CH_RIGHT, ring[1], SoundFormat_16Bit,
                                         RING * 2, (u16)rate, 127, 127, true, 0);
     }
-    TIMER_CR(1) = TIMER_ENABLE | TIMER_DIV_1;
+    TIMER_CR(0) = TIMER_ENABLE | TIMER_DIV_1;
     state = MUSIC_PLAYING;
 }
 

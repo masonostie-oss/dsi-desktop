@@ -119,6 +119,20 @@ static const uint16_t icon_listen[ICON_H] = { 0x000, 0x07E, 0x07E, 0x042, 0x042,
 //    #####
 static const uint16_t icon_clock[ICON_H] = { 0x0F8, 0x104, 0x222, 0x421, 0x421, 0x439, 0x401, 0x401, 0x202, 0x104, 0x0F8 };
 
+// web (a globe)
+//    #####
+//   #  #  #
+//  #  # #  #
+// #  #   #  #
+// ###########
+// #  #   #  #
+// #  #   #  #
+// ###########
+//  #  # #  #
+//   #  #  #
+//    #####
+static const uint16_t icon_globe[ICON_H] = { 0x0F8, 0x124, 0x252, 0x489, 0x7FF, 0x489, 0x489, 0x7FF, 0x252, 0x124, 0x0F8 };
+
 // arcade (game controller)
 //              
 //    ######### 
