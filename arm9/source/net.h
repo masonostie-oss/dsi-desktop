@@ -14,6 +14,7 @@
 typedef enum { NET_OFF, NET_CONNECTING, NET_ONLINE, NET_FAILED } net_state_t;
 
 void net_connect(void);            // switch Wi-Fi on and join a saved network
+net_state_t net_state(void);       // without moving anything along
 net_state_t net_poll(void);        // call every frame while Wi-Fi is in use
 const char *net_state_text(void);
 void net_off(void);                // before launching something else

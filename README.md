@@ -39,6 +39,10 @@ Top and bottom screens (rendered on a PC from the same drawing code, at 2x):
 - Sounds: a startup chord, keyboard ticks, a crumple when something is deleted and a beep on errors. They are generated at startup, so there are no sound files
 - The pointer is a hardware sprite, and each screen is only redrawn when something on it changes
 - On a DSi, folders list up to 1024 items (128 on a DS)
+- Lid: closing it puts the DSi to sleep (Wi-Fi is switched off first). If music is playing or the countdown timer is running, the screens go dark instead and it keeps going, then sleeps when the music stops
+- Battery saver: after a minute with no input the screens dim (the first touch only wakes them), and Wi-Fi switches off when nothing has used it for two minutes. Tell PopPol "saver off" / "saver on"
+- The owner's name, birthday and favourite colour come from the DSi's own settings (read only): About shows them, PopPol knows them ("what's my name", "when is my birthday") and says happy birthday on the day
+- Arcade makes each new DS save the size its game needs (1, 8, 16 or 64 MB for the few games that need more than 512 KB) and makes an existing save longer if it is too small. Saves are never shortened or changed otherwise
 - Launching passes the file's path to the program (argv), and quiets interrupts, DMA, timers and sound on both CPUs first
 
 ## Controls
