@@ -90,3 +90,37 @@ static const uint16_t icon_paint[ICON_H] = { 0x003, 0x007, 0x00E, 0x01C, 0x038, 
 //        #   # 
 //              
 static const uint16_t icon_sound[ICON_H] = { 0x000, 0x022, 0x065, 0x3D5, 0x255, 0x255, 0x255, 0x3D5, 0x065, 0x022, 0x000 };
+
+// arcade (game controller)
+//              
+//    ######### 
+//   #         #
+//   #  #   #  #
+//   # ### # # #
+//   #  #   #  #
+//   #         #
+//    ###   ### 
+//    # #   # # 
+//     #     #  
+//              
+static const uint16_t icon_arcade[ICON_H] = { 0x000, 0x3FE, 0x401, 0x489, 0x5D5, 0x489, 0x401, 0x38E, 0x28A, 0x104, 0x000 };
+
+// settings (gear)
+static const uint16_t icon_gear[ICON_H] = { 0x070, 0x2FA, 0x1FC, 0x38E, 0x707, 0x707, 0x707, 0x38E, 0x1FC, 0x2FA, 0x070 };
+
+// calculator
+//   #########
+//   #       #
+//   # ##### #
+//   #       #
+//   # # # # #
+//   #       #
+//   # # # # #
+//   #       #
+//   # # # # #
+//   #       #
+//   #########
+static const uint16_t icon_calc[ICON_H] = { 0x3FE, 0x202, 0x2FA, 0x202, 0x2AA, 0x202, 0x2AA, 0x202, 0x2AA, 0x202, 0x3FE };
+
+// utilities (wrench and screwdriver crossed)
+static const uint16_t icon_tools[ICON_H] = { 0x603, 0x706, 0x38C, 0x1D8, 0x0F0, 0x060, 0x0F0, 0x1B8, 0x31C, 0x60E, 0x406 };
