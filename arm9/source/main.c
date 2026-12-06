@@ -211,7 +211,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C17"
+#define BUILD_TAG "C17B"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -329,14 +329,21 @@ static void note_new(void)
     set_status("NEW NOTE");
 }
 
+static void find_card_root(void);
+static char card_root[8];
+
 static void note_save(void)
 {
     if (!sd_ok) { set_status("NO SD CARD"); return; }
 
     if (!note_path[0]) {
-        // pick the first free name: note1.txt, note2.txt, ...
-        for (int n = 1; n < 100; n++) {
-            snprintf(note_path, sizeof(note_path), "%snote%d.txt", root_path, n);
+        // new notes go in <card>/Documents: note1.txt, note2.txt, ...
+        char dir[64];
+        find_card_root();
+        snprintf(dir, sizeof(dir), "%sDocuments", card_root);
+        mkdir(dir, 0777);
+        for (int n = 1; n < 1000; n++) {
+            snprintf(note_path, sizeof(note_path), "%s/note%d.txt", dir, n);
             FILE *t = fopen(note_path, "r");
             if (!t) break;
             fclose(t);
@@ -659,6 +666,8 @@ static void draw_finder_body(const Window *wn)
 #define NB_SAVE_W 26
 #define NB_NEW_X 36
 #define NB_NEW_W 22
+#define NB_REN_X 62
+#define NB_REN_W 30
 
 #define NOTE_ROW_H 7
 
@@ -745,13 +754,14 @@ static void draw_notes_body(const Window *wn)
     rect(wn->x, ty - 3, wn->w, 1, BLACK);
     draw_button(wn->x + NB_SAVE_X, ty, NB_SAVE_W, "SAVE");
     draw_button(wn->x + NB_NEW_X, ty, NB_NEW_W, "NEW");
+    draw_button(wn->x + NB_REN_X, ty, NB_REN_W, "RENAME");
 
     // status text: message if recent, otherwise the file name
     const char *msg = (frame < status_until) ? status_msg
                     : (note_path[0] ? file_name_of(note_path) : "UNSAVED");
     char shown[24];
-    clip_copy(shown, sizeof(shown), msg, (wn->w - (NB_NEW_X + NB_NEW_W + 12)) / 4);
-    text(wn->x + NB_NEW_X + NB_NEW_W + 6, ty + 2, shown, BLACK);
+    clip_copy(shown, sizeof(shown), msg, (wn->w - (NB_REN_X + NB_REN_W + 12)) / 4);
+    text(wn->x + NB_REN_X + NB_REN_W + 6, ty + 2, shown, BLACK);
 }
 
 static void draw_trash_body(const Window *wn)
@@ -875,14 +885,14 @@ static Window *open_window(const char *title)
         wn->x = 24;
         wn->y = MENU_H + 6;
         wn->w = 208;
-        wn->h = 140;
+        wn->h = 150;
     } else if (is_listen(wn)) {
         wn->w = 200;
         wn->h = 140;
         if (sd_ok) listen_scan();     // pick up songs copied since last time
     } else if (is_settings(wn)) {
-        wn->w = 200;
-        wn->h = 116;
+        wn->w = 216;
+        wn->h = 112;
         ed_touched = 0;
         battery_frame = -1000;
     } else if (is_about(wn)) {
@@ -2330,6 +2340,11 @@ static int key_at(int tx, int ty)
     return -1;
 }
 
+// dialogs over the top screen (they are drawn with the menus)
+enum { DLGK_NONE, DLGK_LEAVE, DLGK_RENAME };
+static int dlg_kind = DLGK_NONE;
+static void ren_type(char c);
+
 static void press_key(const Key *k)
 {
     if (k->c == KC_SHIFT) {
@@ -2342,6 +2357,11 @@ static void press_key(const Key *k)
     }
     sound_tick();
     char ch = shift_state ? k->sc : k->c;
+    if (dlg_kind == DLGK_RENAME) {
+        ren_type(ch);
+        if (shift_state == 1) shift_state = 0;
+        return;
+    }
     Window *fw = front_win();
     if (fw && is_web(fw)) {
         web_type(ch);
@@ -2652,7 +2672,7 @@ static void click_calculator(Window *wn, int cx, int cy)
 // ---- Paint
 // A 1-bit canvas kept in its own buffer. Draw by holding L, or in PAD mode
 // by drawing on the bottom screen with the stylus. SAVE writes a 1-bit BMP
-// to <card>/DRAWINGS/, which opens on any computer.
+// to <card>/Pictures/, which opens on any computer.
 #define PAINT_W 200
 #define PAINT_H 110
 #define PT_CX 5
@@ -2731,7 +2751,7 @@ static void paint_save(void)
     if (!sd_ok || !paint_ensure()) { set_paint_msg("NO SD CARD"); return; }
     char dir[64], path[96];
     find_card_root();
-    snprintf(dir, sizeof(dir), "%sDRAWINGS", card_root);
+    snprintf(dir, sizeof(dir), "%sPictures", card_root);
     mkdir(dir, 0777);
     int n;
     for (n = 1; n < 1000; n++) {
@@ -2923,6 +2943,10 @@ static void paint_pad_touch(int tx, int ty, int first)
 #define TIME_CH FIFO_USER_02   // same as arm7/source/main.c
 
 static int set_bright = 4;     // 1..5
+static int dim_secs = 60;      // battery saver: dim after this many idle seconds (0 = never)
+static int wifi_idle_off = 1;  // battery saver: Wi-Fi off after two idle minutes
+static int ui_sounds = 1;      // clicks and beeps
+static int startup_chime = 1;
 static int set_volume = 3;     // 0 (off)..4 (max)
 static int clock24 = 0;        // 0: 12-hour clock with AM/PM, 1: 24-hour
 static int ed_year, ed_mon, ed_day, ed_hour, ed_min;
@@ -2955,6 +2979,10 @@ static void settings_load(void)
             if (sscanf(line, "VOLUME=%d", &v) == 1 && v >= 0 && v <= 4) set_volume = v;
             if (sscanf(line, "BRIGHTNESS=%d", &v) == 1 && v >= 1 && v <= 5) set_bright = v;
             if (sscanf(line, "CLOCK24=%d", &v) == 1) clock24 = v ? 1 : 0;
+            if (sscanf(line, "DIM=%d", &v) == 1 && v >= 0 && v <= 3600) dim_secs = v;
+            if (sscanf(line, "WIFIIDLE=%d", &v) == 1) wifi_idle_off = v ? 1 : 0;
+            if (sscanf(line, "UISOUNDS=%d", &v) == 1) ui_sounds = v ? 1 : 0;
+            if (sscanf(line, "CHIME=%d", &v) == 1) startup_chime = v ? 1 : 0;
             if (sscanf(line, "TZ=%d", &v) == 1 && v >= -12 * 60 && v <= 14 * 60) { tz_min = v; tz_known = 1; }
             int a, h, m, on;
             if (sscanf(line, "ALARM%d=%d:%d,%d", &a, &h, &m, &on) == 4 && a >= 1 && a <= NALARMS &&
@@ -2967,6 +2995,7 @@ static void settings_load(void)
         fclose(f);
     }
     apply_volume();
+    sound_set_ui(ui_sounds);
 }
 
 static void settings_save(void)
@@ -2977,6 +3006,8 @@ static void settings_save(void)
     FILE *f = fopen(p, "wb");
     if (!f) return;
     fprintf(f, "VOLUME=%d\nBRIGHTNESS=%d\nCLOCK24=%d\n", set_volume, set_bright, clock24);
+    fprintf(f, "DIM=%d\nWIFIIDLE=%d\nUISOUNDS=%d\nCHIME=%d\n", dim_secs, wifi_idle_off,
+            ui_sounds, startup_chime);
     if (tz_known) fprintf(f, "TZ=%d\n", tz_min);
     for (int i = 0; i < NALARMS; i++)
         fprintf(f, "ALARM%d=%02d:%02d,%d\n", i + 1, alarms[i].h, alarms[i].m, alarms[i].on);
@@ -3045,17 +3076,35 @@ static void clock_apply(void)
     set_status("CLOCK SET");
 }
 
-// Settings window layout (relative to the window)
-#define ST_CLOCK_Y   (TITLE_H + 4)
-#define ST_FIELDS_Y  (TITLE_H + 16)
-#define ST_BRIGHT_Y  (TITLE_H + 56)
-#define ST_VOLUME_Y  (TITLE_H + 72)
-#define ST_BATT_Y    (TITLE_H + 90)
-#define ST_SET_X     160
-#define ST_SET_W     30
-#define ST_BAR_X     70
+// ---- tabs along the top of a window (Settings, PopPol), all the same width
+#define WT_TAB_Y (TITLE_H + 1)
+#define WT_TAB_H 11
+#define WT_BODY_Y (TITLE_H + WT_TAB_H + 2)
 
-// clock fields: x offset and width in characters
+static void draw_win_tabs(const Window *wn, const char *const *names, int n, int sel)
+{
+    int x = wn->x + 1, w = wn->w - 2, y = wn->y + WT_TAB_Y;
+    for (int i = 0; i < n; i++) {
+        int x0 = x + i * w / n, x1 = x + (i + 1) * w / n;
+        int on = (i == sel);
+        rect(x0, y, x1 - x0, WT_TAB_H, on ? BLACK : WHITE);
+        if (i > 0) rect(x0, y, 1, WT_TAB_H, BLACK);
+        text((x0 + x1) / 2 - text_w(names[i]) / 2, y + 3, names[i], on ? WHITE : BLACK);
+    }
+    rect(wn->x, y + WT_TAB_H, wn->w, 1, BLACK);
+}
+
+// Which tab is under (cx, cy), or -1.
+static int win_tab_at(const Window *wn, int n, int cx, int cy)
+{
+    if (cy < wn->y + WT_TAB_Y || cy >= wn->y + WT_TAB_Y + WT_TAB_H) return -1;
+    int x = wn->x + 1, w = wn->w - 2;
+    for (int i = 0; i < n; i++)
+        if (cx >= x + i * w / n && cx < x + (i + 1) * w / n) return i;
+    return -1;
+}
+
+// ---- the date and time fields (Time > Clock > SET)
 static const u8 st_field_x[5] = { 8, 46, 72, 106, 134 };
 
 static int st_field_w(int i) { return i == 0 ? 20 : i == 3 ? 14 : 12; }
@@ -3084,33 +3133,13 @@ static void st_field_step(int i, int dir)
     ed_touched = 1;
 }
 
-static void draw_level_bar(int x, int y, int n, int level, const char *label)
+// Year, month, day, hour, minute with arrows above and below, at (x, fy).
+static void draw_clock_fields(int x, int fy)
 {
-    text(x - ST_BAR_X + 8, y + 2, label, BLACK);
-    draw_button(x - 12, y, 10, "-");
-    for (int i = 0; i < n; i++) {
-        rect(x + i * 12, y, 10, 9, BLACK);
-        if (i >= level) rect(x + i * 12 + 1, y + 1, 8, 7, WHITE);
-    }
-    draw_button(x + n * 12, y, 10, "+");
-}
-
-static void draw_settings_body(const Window *wn)
-{
-    int x = wn->x, y = wn->y;
-    struct tm t;
-    now_tm(&t);
-    char buf[64];
-    char hm[12];
-    fmt_hm(hm, sizeof(hm), t.tm_hour, t.tm_min);
-    snprintf(buf, sizeof(buf), "NOW  %04d-%02d-%02d  %s", t.tm_year + 1900, t.tm_mon + 1,
-             t.tm_mday, hm);
-    text(x + 8, y + ST_CLOCK_Y, buf, BLACK);
-
+    char buf[16];
     if (!ed_touched) clock_fields_from_now();
     for (int i = 0; i < 5; i++) {
         int fx = x + st_field_x[i];
-        int fy = y + ST_FIELDS_Y;
         int v = *st_field(i);
         if (i == 3) fmt_hour(buf, sizeof(buf), v);
         else snprintf(buf, sizeof(buf), i == 0 ? "%04d" : "%02d", v);
@@ -3124,21 +3153,30 @@ static void draw_settings_body(const Window *wn)
         if (i == 0 || i == 1) text(fx + bw + 2, fy + 14, "-", BLACK);
         if (i == 3) text(fx + bw + 4, fy + 14, ":", BLACK);
     }
-    draw_button(x + ST_SET_X, y + ST_FIELDS_Y + 12, ST_SET_W, ed_touched ? "SET!" : "SET");
-    draw_button(x + ST_SET_X, y + ST_FIELDS_Y + 24, ST_SET_W, clock24 ? "24 HR" : "12 HR");
+}
 
-    rect(x, y + ST_BRIGHT_Y - 4, wn->w, 1, BLACK);
-    draw_level_bar(x + ST_BAR_X, y + ST_BRIGHT_Y, 5, set_bright, "BRIGHTNESS");
-    draw_level_bar(x + ST_BAR_X, y + ST_VOLUME_Y, 4, set_volume, "SOUNDS");
-    if (set_volume == 0) text(x + ST_BAR_X + 4 * 12 + 14, y + ST_VOLUME_Y + 2, "OFF", BLACK);
+static int click_clock_fields(int x, int fy, int cx, int cy)
+{
+    for (int i = 0; i < 5; i++) {
+        int fx = x + st_field_x[i];
+        int bw = st_field_w(i);
+        if (in_rect(cx, cy, fx + (bw - 10) / 2, fy, 10, 10)) { st_field_step(i, +1); return 1; }
+        if (in_rect(cx, cy, fx + (bw - 10) / 2, fy + 23, 10, 10)) { st_field_step(i, -1); return 1; }
+    }
+    return 0;
+}
 
-    unsigned lvl = (unsigned)battery_level();
-    const char *word = lvl >= 12 ? "FULL" : lvl >= 7 ? "GOOD" : lvl >= 3 ? "LOW" : "EMPTY";
-    snprintf(buf, sizeof(buf), "BATTERY  %s%s", isDSiMode() ? word : (lvl >= 12 ? "OK" : "LOW"),
-             battery_charging() ? "  CHARGING" : "");
-    rect(x, y + ST_BATT_Y - 4, wn->w, 1, BLACK);
-    draw_battery(x + 8, y + ST_BATT_Y - 1);
-    text(x + 8 + BATT_W + 6, y + ST_BATT_Y, buf, BLACK);
+#define ST_BAR_X 70
+
+static void draw_level_bar(int x, int y, int n, int level, const char *label)
+{
+    text(x - ST_BAR_X + 8, y + 2, label, BLACK);
+    draw_button(x - 12, y, 10, "-");
+    for (int i = 0; i < n; i++) {
+        rect(x + i * 12, y, 10, 9, BLACK);
+        if (i >= level) rect(x + i * 12 + 1, y + 1, 8, 7, WHITE);
+    }
+    draw_button(x + n * 12, y, 10, "+");
 }
 
 static int level_click(int bx, int by, int n, int *level, int lo, int cx, int cy)
@@ -3160,37 +3198,206 @@ static int level_click(int bx, int by, int n, int *level, int lo, int cx, int cy
     return 0;
 }
 
-static void click_settings(Window *wn, int cx, int cy)
+// ---- Settings: six tabs, like the DSi's own System Settings. Whole-DSi
+// options live here; options for one app live in that app. The clock itself
+// is set in Time (Settings links to it).
+enum { SET_DISPLAY, SET_SOUND, SET_CLOCK, SET_WIFI, SET_POPPOL, SET_SYSTEM, SET_NTABS };
+static const char *const set_tab_names[SET_NTABS] = { "DISPLAY", "SOUND", "CLOCK", "WI-FI",
+                                                      "POPPOL", "SYSTEM" };
+static int set_tab = SET_DISPLAY;
+
+#define SR(i) (WT_BODY_Y + 5 + (i) * 15)    // settings row i
+#define ST_OPT_X 92                          // option buttons start here
+#define ST_OPT_W 64
+
+static int profile_name(char *out, int n);
+static int profile_bday_ok(void);
+static int profile_is_birthday(void);
+static u16 profile_colour(void);
+static void profile_line(char *buf, size_t n);
+static void go_twilight(void);
+static void time_open_clock(void);
+static void tz_text(char *out, size_t n);
+static int tz_known;
+static void draw_settings_battery(int x, int y);
+
+static const char *dim_word(void)
+{
+    switch (dim_secs) {
+        case 0:   return "NEVER";
+        case 30:  return "AFTER 30 SEC";
+        case 60:  return "AFTER 1 MIN";
+        default:  return "AFTER 5 MIN";
+    }
+}
+
+static const char *light_word(void)
+{
+    int v = prof_get("light");
+    if (!prof_get("light.set")) v = 1;
+    static const char *const w[4] = { "OFF", "WIRELESS", "CAMERA", "POWER" };
+    return w[v & 3];
+}
+
+// One labelled row with an option button on the right.
+static void st_row(int x, int y, const char *label, const char *value)
+{
+    text(x + 8, y + 2, label, BLACK);
+    draw_button(x + ST_OPT_X, y, ST_OPT_W, value);
+}
+
+static int st_row_hit(const Window *wn, int row, int cx, int cy)
+{
+    return in_rect(cx, cy, wn->x + ST_OPT_X, wn->y + SR(row), ST_OPT_W, NB_H);
+}
+
+static void draw_settings_body(const Window *wn)
 {
     int x = wn->x, y = wn->y;
-    for (int i = 0; i < 5; i++) {
-        int fx = x + st_field_x[i];
-        int fy = y + ST_FIELDS_Y;
-        int bw = st_field_w(i);
-        if (in_rect(cx, cy, fx + (bw - 10) / 2, fy, 10, 10)) { st_field_step(i, +1); return; }
-        if (in_rect(cx, cy, fx + (bw - 10) / 2, fy + 23, 10, 10)) { st_field_step(i, -1); return; }
+    char buf[64];
+    draw_win_tabs(wn, set_tab_names, SET_NTABS, set_tab);
+    switch (set_tab) {
+    case SET_DISPLAY:
+        draw_level_bar(x + ST_BAR_X, y + SR(0), 5, set_bright, "BRIGHTNESS");
+        st_row(x, y + SR(1), "DIM SCREENS", dim_word());
+        st_row(x, y + SR(2), "IDLE WI-FI", wifi_idle_off ? "TURN OFF" : "KEEP ON");
+        text(x + 8, y + SR(3) + 2, "DIMMING AND WI-FI OFF SAVE BATTERY.", BLACK);
+        draw_settings_battery(x, y + SR(4) + 4);
+        break;
+    case SET_SOUND:
+        draw_level_bar(x + ST_BAR_X, y + SR(0), 4, set_volume, "VOLUME");
+        if (set_volume == 0) text(x + ST_BAR_X + 4 * 12 + 14, y + SR(0) + 2, "OFF", BLACK);
+        st_row(x, y + SR(1), "CLICKS + BEEPS", ui_sounds ? "ON" : "OFF");
+        st_row(x, y + SR(2), "STARTUP CHIME", startup_chime ? "ON" : "OFF");
+        text(x + 8, y + SR(3) + 2, "VOLUME SETS MUSIC AND ALARMS TOO.", BLACK);
+        break;
+    case SET_CLOCK: {
+        struct tm t;
+        now_tm(&t);
+        char hm[12];
+        fmt_hm(hm, sizeof(hm), t.tm_hour, t.tm_min);
+        snprintf(buf, sizeof(buf), "NOW  %04d-%02d-%02d  %s", t.tm_year + 1900, t.tm_mon + 1,
+                 t.tm_mday, hm);
+        text(x + 8, y + SR(0) + 2, buf, BLACK);
+        st_row(x, y + SR(1), "CLOCK STYLE", clock24 ? "24 HOUR" : "12 HOUR");
+        if (tz_known) { char z[16]; tz_text(z, sizeof(z)); snprintf(buf, sizeof(buf), "TIME ZONE  %s", z); }
+        else snprintf(buf, sizeof(buf), "TIME ZONE  NOT SET (USE SYNC)");
+        text(x + 8, y + SR(2) + 2, buf, BLACK);
+        st_row(x, y + SR(3), "SET OR SYNC", "OPEN TIME");
+        text(x + 8, y + SR(4) + 2, "THE CLOCK IS SET IN TIME > CLOCK.", BLACK);
+        break;
     }
-    if (in_rect(cx, cy, x + ST_SET_X, y + ST_FIELDS_Y + 12, ST_SET_W, NB_H)) {
-        clock_apply();
-        return;
+    case SET_WIFI:
+        snprintf(buf, sizeof(buf), "STATUS  %s", net_state_text());
+        text(x + 8, y + SR(0) + 2, buf, BLACK);
+        text(x + 8, y + SR(1) + 2, "THE DESKTOP USES THE NETWORKS SAVED", BLACK);
+        text(x + 8, y + SR(1) + 10, "IN THE DSI'S OWN SYSTEM SETTINGS", BLACK);
+        text(x + 8, y + SR(1) + 18, "(WPA2 ONES TOO).", BLACK);
+        text(x + 8, y + SR(3) + 2, "ADDING NETWORKS HERE IS COMING", BLACK);
+        text(x + 8, y + SR(3) + 10, "IN THE NEXT BIG UPDATE.", BLACK);
+        break;
+    case SET_POPPOL:
+        st_row(x, y + SR(0), "TIPS", tips_on() ? "ON" : "OFF");
+        st_row(x, y + SR(1), "VOICE BIPS", voice_on() ? "ON" : "OFF");
+        st_row(x, y + SR(2), "TALK LIGHT", light_word());
+        st_row(x, y + SR(3), "HIS ANSWERS", "EDIT");
+        text(x + 8, y + SR(4) + 2, "YOU CAN ALSO TELL POPPOL \"TIPS OFF\".", BLACK);
+        break;
+    default: {
+        char nm[16];
+        BG_PALETTE[ACCENT] = profile_colour();
+        rect(x + 8, y + SR(0) + 1, 6, 6, BLACK);
+        rect(x + 9, y + SR(0) + 2, 4, 4, ACCENT);
+        profile_line(buf, sizeof(buf));
+        text(x + 17, y + SR(0) + 1, buf, BLACK);
+        snprintf(buf, sizeof(buf), "BUILD %s  -  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
+        text(x + 8, y + SR(1) + 2, buf, BLACK);
+        (void)nm;
+        draw_button(x + 8, y + SR(2), 60, "RESCUE MENU");
+        draw_button(x + 74, y + SR(2), 50, "SHUT DOWN");
+        text(x + 8, y + SR(3) + 2, "RESCUE MENU STARTS TWILIGHT MENU++.", BLACK);
+        text(x + 8, y + SR(4) + 2, "NAME AND BIRTHDAY: DSI SETTINGS.", BLACK);
+        break;
     }
-    if (in_rect(cx, cy, x + ST_SET_X, y + ST_FIELDS_Y + 24, ST_SET_W, NB_H)) {
-        clock24 = !clock24;
-        settings_save();
-        sound_tick();
-        return;
     }
-    if (level_click(x + ST_BAR_X, y + ST_BRIGHT_Y, 5, &set_bright, 1, cx, cy)) {
-        systemSetBacklightLevel((u32)set_bright);
-        settings_save();
-        return;
+}
+
+static void click_settings(Window *wn, int cx, int cy)
+{
+    int t = win_tab_at(wn, SET_NTABS, cx, cy);
+    if (t >= 0) { set_tab = t; return; }
+    int x = wn->x, y = wn->y;
+    switch (set_tab) {
+    case SET_DISPLAY:
+        if (level_click(x + ST_BAR_X, y + SR(0), 5, &set_bright, 1, cx, cy)) {
+            systemSetBacklightLevel((u32)set_bright);
+            settings_save();
+        } else if (st_row_hit(wn, 1, cx, cy)) {
+            dim_secs = dim_secs == 30 ? 60 : dim_secs == 60 ? 300 : dim_secs == 0 ? 30 : 0;
+            settings_save();
+        } else if (st_row_hit(wn, 2, cx, cy)) {
+            wifi_idle_off = !wifi_idle_off;
+            settings_save();
+        }
+        break;
+    case SET_SOUND:
+        if (level_click(x + ST_BAR_X, y + SR(0), 4, &set_volume, 0, cx, cy)) {
+            apply_volume();
+            sound_tick();
+            settings_save();
+        } else if (st_row_hit(wn, 1, cx, cy)) {
+            ui_sounds = !ui_sounds;
+            sound_set_ui(ui_sounds);
+            sound_tick();
+            settings_save();
+        } else if (st_row_hit(wn, 2, cx, cy)) {
+            startup_chime = !startup_chime;
+            settings_save();
+        }
+        break;
+    case SET_CLOCK:
+        if (st_row_hit(wn, 1, cx, cy)) {
+            clock24 = !clock24;
+            settings_save();
+        } else if (st_row_hit(wn, 3, cx, cy)) {
+            time_open_clock();
+        }
+        break;
+    case SET_POPPOL:
+        if (st_row_hit(wn, 0, cx, cy)) prof_set("tips", !tips_on());
+        else if (st_row_hit(wn, 1, cx, cy)) prof_set("voice", !voice_on());
+        else if (st_row_hit(wn, 2, cx, cy)) {
+            int v = prof_get("light");
+            if (!prof_get("light.set")) v = 1;
+            prof_set("light", (v + 1) & 3);
+            prof_set("light.set", 1);
+        } else if (st_row_hit(wn, 3, cx, cy)) {
+            char p[96];
+            find_card_root();
+            snprintf(p, sizeof(p), "%s_nds/poppol/facts.txt", card_root);
+            if (note_load(p)) open_window("NOTEBOOK");
+        }
+        break;
+    case SET_SYSTEM:
+        if (in_rect(cx, cy, x + 8, y + SR(2), 60, NB_H)) go_twilight();
+        else if (in_rect(cx, cy, x + 74, y + SR(2), 50, NB_H)) {
+            music_stop();
+            net_off();
+            systemShutDown();
+        }
+        break;
     }
-    if (level_click(x + ST_BAR_X, y + ST_VOLUME_Y, 4, &set_volume, 0, cx, cy)) {
-        apply_volume();
-        sound_tick();
-        settings_save();
-        return;
-    }
+}
+
+static void draw_settings_battery(int x, int y)
+{
+    char buf[48];
+    unsigned lvl = (unsigned)battery_level();
+    const char *word = lvl >= 12 ? "FULL" : lvl >= 7 ? "GOOD" : lvl >= 3 ? "LOW" : "EMPTY";
+    snprintf(buf, sizeof(buf), "BATTERY  %s%s", isDSiMode() ? word : (lvl >= 12 ? "OK" : "LOW"),
+             battery_charging() ? "  CHARGING" : "");
+    draw_battery(x + 8, y - 1);
+    text(x + 8 + BATT_W + 6, y, buf, BLACK);
 }
 
 // ---------------------------------------------------------------- profile
@@ -3255,6 +3462,23 @@ static u16 profile_colour(void)
     return col[PersonalData->theme & 15];
 }
 
+// "MASON'S DSI - BIRTHDAY MAR 4" (or a birthday greeting)
+static void profile_line(char *buf, size_t n)
+{
+    char nm[16];
+    if (profile_name(nm, sizeof(nm))) {
+        if (profile_is_birthday())
+            snprintf(buf, n, "HAPPY BIRTHDAY, %s!", nm);
+        else if (profile_bday_ok())
+            snprintf(buf, n, "%s'S DSI - BIRTHDAY %s %d", nm,
+                     month_abbr[PersonalData->birthMonth - 1], PersonalData->birthDay);
+        else
+            snprintf(buf, n, "%s'S DSI", nm);
+    } else {
+        snprintf(buf, n, "A CLASSIC-STYLE DESKTOP FOR THE DSI.");
+    }
+}
+
 // ---------------------------------------------------------------- about
 static void draw_about_body(const Window *wn)
 {
@@ -3266,18 +3490,7 @@ static void draw_about_body(const Window *wn)
 
     // whose DSi this is, with a swatch of their favourite colour
     BG_PALETTE[ACCENT] = profile_colour();
-    char nm[16];
-    if (profile_name(nm, sizeof(nm))) {
-        if (profile_is_birthday())
-            snprintf(buf, sizeof(buf), "HAPPY BIRTHDAY, %s!", nm);
-        else if (profile_bday_ok())
-            snprintf(buf, sizeof(buf), "%s'S DSI - BIRTHDAY %s %d", nm,
-                     month_abbr[PersonalData->birthMonth - 1], PersonalData->birthDay);
-        else
-            snprintf(buf, sizeof(buf), "%s'S DSI", nm);
-    } else {
-        snprintf(buf, sizeof(buf), "A CLASSIC-STYLE DESKTOP FOR THE DSI.");
-    }
+    profile_line(buf, sizeof(buf));
     rect(x, y + 28, 6, 6, BLACK);
     rect(x + 1, y + 29, 4, 4, ACCENT);
     text(x + 9, y + 28, buf, BLACK);
@@ -3287,7 +3500,7 @@ static void draw_about_body(const Window *wn)
         "Y / B   SCROLL UP / DOWN",
         "Y       SPACES (NOTHING TO SCROLL)",
         "SELECT  KEYS/PAD, HOLD FOR POPPOL",
-        "START   BACK TO TWILIGHT", "",
+        "START   LEAVE THE DESKTOP", "",
         "MADE WITH BLOCKSDS. LIBNDS: ZLIB.",
         "MAXMOD: ISC, (C) M. JOHNSON,",
         "A. NINO DIAZ, LORENZOOONE.",
@@ -3557,9 +3770,21 @@ static void tz_text(char *out, size_t n);
 static void clock_sync_start(void);
 static void tz_step(int dir);
 
+// SET on the clock tab: the date and time fields, OK and CANCEL.
+static int tc_edit = 0;
+#define TC_ED_BTN_X 162
+
 static void draw_time_clock(const Window *wn)
 {
     int x = wn->x, y = wn->y + TM_BODY_Y;
+    if (tc_edit) {
+        draw_clock_fields(x, y + 6);
+        draw_button(x + TC_ED_BTN_X, y + 18, 30, "OK");
+        draw_button(x + TC_ED_BTN_X, y + 30, 30, "CANCEL");
+        text(x + 8, y + 44, "CHANGE THE DATE AND TIME, THEN OK.", BLACK);
+        draw_button(x + 8, y + TC_ROW_Y, 40, clock24 ? "24 HOUR" : "12 HOUR");
+        return;
+    }
     struct tm t;
     now_tm(&t);
 
@@ -3609,7 +3834,8 @@ static void draw_time_clock(const Window *wn)
         snprintf(buf, sizeof(buf), "NO ALARMS ON");
     text_center(rx, y + 62, buf, 1);
 
-    // set it from the internet; the zone shows once it is known
+    // set it by hand, or from the internet; the zone shows once it is known
+    draw_button(x + 8, y + TC_ROW_Y, 28, "SET");
     draw_button(x + TC_SYNC_X, y + TC_ROW_Y, 28, "SYNC");
     if (frame < sync_msg_until) {
         text(x + TC_SYNC_X + 32, y + TC_ROW_Y + 2, sync_msg, BLACK);
@@ -3673,11 +3899,11 @@ static void draw_time_timer(const Window *wn)
     u32 secs = (vbl_to_cs(left) + 99) / 100;     // round up, like a kitchen timer
     fmt_mmss(buf, sizeof(buf), secs);
     text_center(x + wn->w / 2, y + TM_BODY_Y + 8, buf, 4);
-    const char *st = tmr_state == 1 ? "RUNNING" : tmr_state == 2 ? "PAUSED" : "SET THE TIME, THEN START";
+    const char *st = tmr_state == 1 ? "RUNNING" : tmr_state == 2 ? "STOPPED - START GOES ON" : "SET THE TIME, THEN START";
     text_center(x + wn->w / 2, y + TM_BODY_Y + 30, st, 1);
     for (int i = 0; i < 4; i++)
         draw_button(x + tb_step_x[i], y + TB_Y1, 40, tb_step_lab[i]);
-    draw_button(x + 36, y + TB_Y2, 60, tmr_state == 1 ? "PAUSE" : tmr_state == 2 ? "GO ON" : "START");
+    draw_button(x + 36, y + TB_Y2, 60, tmr_state == 1 ? "STOP" : "START");
     draw_button(x + 104, y + TB_Y2, 60, "RESET");
 }
 
@@ -3718,6 +3944,13 @@ static void draw_time_body(const Window *wn)
         case TM_TIMER:  draw_time_timer(wn); break;
         default:        draw_time_watch(wn); break;
     }
+}
+
+// Settings > Clock > OPEN TIME
+static void time_open_clock(void)
+{
+    open_window("TIME");
+    tm_tab = TM_CLOCK;
 }
 
 // ---- clicks
@@ -3770,7 +4003,7 @@ static void click_time(Window *wn, int cx, int cy)
     int x = wn->x, y = wn->y;
     if (cy < y + TM_TAB_Y + TM_TAB_H) {
         for (int i = 0; i < 4; i++)
-            if (cx >= x + tm_tab_x[i] && cx < x + tm_tab_x[i + 1]) tm_tab = i;
+            if (cx >= x + tm_tab_x[i] && cx < x + tm_tab_x[i + 1]) { tm_tab = i; tc_edit = 0; }
         return;
     }
     int s = time_step_at(wn, cx, cy);
@@ -3781,7 +4014,16 @@ static void click_time(Window *wn, int cx, int cy)
     }
     if (tm_tab == TM_CLOCK) {
         int ry = y + TM_BODY_Y + TC_ROW_Y;
-        if (in_rect(cx, cy, x + TC_SYNC_X, ry, 28, NB_H)) clock_sync_start();
+        if (tc_edit) {
+            int by = y + TM_BODY_Y;
+            if (click_clock_fields(x, by + 6, cx, cy)) return;
+            if (in_rect(cx, cy, x + TC_ED_BTN_X, by + 18, 30, NB_H)) { clock_apply(); tc_edit = 0; }
+            else if (in_rect(cx, cy, x + TC_ED_BTN_X, by + 30, 30, NB_H)) { ed_touched = 0; tc_edit = 0; }
+            else if (in_rect(cx, cy, x + 8, ry, 40, NB_H)) { clock24 = !clock24; settings_save(); }
+            return;
+        }
+        if (in_rect(cx, cy, x + 8, ry, 28, NB_H)) { ed_touched = 0; clock_fields_from_now(); tc_edit = 1; }
+        else if (in_rect(cx, cy, x + TC_SYNC_X, ry, 28, NB_H)) clock_sync_start();
         else if (tz_known && in_rect(cx, cy, x + TC_TZ_X, ry, 10, NB_H)) tz_step(-1);
         else if (tz_known && in_rect(cx, cy, x + TC_TZ_X + 56, ry, 10, NB_H)) tz_step(1);
         return;
@@ -3832,7 +4074,7 @@ static void draw_ring(void)
     text_s(DLG_X + 32, DLG_Y + 10, ring_text, BLACK, 2);
     text(DLG_X + 32, DLG_Y + 28, ring_kind == RING_ALARM ? "SNOOZE GIVES YOU 5 MINUTES" : "THE TIMER HAS FINISHED", BLACK);
     if (ring_kind == RING_ALARM) draw_button(RD_SNOOZE_X, DLG_BTN_Y, DLG_BTN_W, "SNOOZE");
-    draw_button(RD_STOP_X, DLG_BTN_Y, DLG_BTN_W, ring_kind == RING_ALARM ? "STOP" : "OK");
+    draw_button(RD_STOP_X, DLG_BTN_Y, DLG_BTN_W, "OK");
     frame_rect(RD_STOP_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
 }
 
@@ -4454,31 +4696,62 @@ enum {
     MA_INSERT_DATE, MA_CLEAR_NOTE, MA_DRIVES, MA_NOTEBOOK, MA_ARCADE,
     MA_REFRESH, MA_TWILIGHT, MA_SHUTDOWN, MA_CALC, MA_PAINT,
     MA_LISTEN, MA_MUSIC_PAUSE, MA_MUSIC_NEXT, MA_TIME, MA_POPPOL, MA_WEB,
+    MA_RENAME_NOTE, MA_RENAME_FILE, MA_SAVE_DRAWING, MA_CLEAR_DRAWING,
+    MA_ADD_BOOKMARK, MA_WEB_HOME, MA_LEAVE, MA_UTILITIES, MA_NONE,
 };
 
 typedef struct { const char *label; u8 action; } MenuItem;
 typedef struct { const char *title; int x; const MenuItem *items; int n; } Menu;
 
+#define NITEMS(a) ((int)(sizeof(a) / sizeof(a[0])))
+
+// OWL, View and Special are always the same. File and Edit follow the front
+// window, so they always act on what you are looking at.
 static const MenuItem mi_owl[]   = { { "ABOUT DSI DESKTOP", MA_ABOUT }, { "SETTINGS", MA_SETTINGS } };
-static const MenuItem mi_file[]  = { { "NEW NOTE", MA_NEW_NOTE }, { "SAVE NOTE", MA_SAVE_NOTE },
-                                     { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mi_edit[]  = { { "INSERT DATE AND TIME", MA_INSERT_DATE }, { "CLEAR NOTE", MA_CLEAR_NOTE } };
 static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_NOTEBOOK },
                                      { "ARCADE", MA_ARCADE }, { "LISTEN", MA_LISTEN }, { "TIME", MA_TIME },
-                                     { "CALCULATOR", MA_CALC },
-                                     { "PAINT", MA_PAINT }, { "POPPOL", MA_POPPOL }, { "WEB", MA_WEB },
-                                     { "REFRESH ARCADE", MA_REFRESH } };
+                                     { "WEB", MA_WEB }, { "POPPOL", MA_POPPOL },
+                                     { "UTILITIES", MA_UTILITIES }, { "CALCULATOR", MA_CALC },
+                                     { "PAINT", MA_PAINT }, { "SETTINGS", MA_SETTINGS } };
 static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
-                                     { "BACK TO TWILIGHT", MA_TWILIGHT }, { "SHUT DOWN", MA_SHUTDOWN } };
+                                     { "LEAVE DESKTOP...", MA_LEAVE }, { "SHUT DOWN", MA_SHUTDOWN } };
+
+static const MenuItem mf_note[]   = { { "NEW NOTE", MA_NEW_NOTE }, { "SAVE NOTE", MA_SAVE_NOTE },
+                                      { "RENAME NOTE...", MA_RENAME_NOTE }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mf_paint[]  = { { "SAVE DRAWING", MA_SAVE_DRAWING }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mf_drives[] = { { "RENAME FILE...", MA_RENAME_FILE }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mf_web[]    = { { "ADD BOOKMARK", MA_ADD_BOOKMARK }, { "HOME PAGE", MA_WEB_HOME },
+                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mf_arcade[] = { { "REFRESH GAMES", MA_REFRESH }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mf_listen[] = { { "PLAY/PAUSE", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
+                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mf_other[]  = { { "NEW NOTE", MA_NEW_NOTE }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem me_note[]   = { { "INSERT DATE AND TIME", MA_INSERT_DATE }, { "CLEAR NOTE", MA_CLEAR_NOTE } };
+static const MenuItem me_paint[]  = { { "CLEAR DRAWING", MA_CLEAR_DRAWING } };
+static const MenuItem me_none[]   = { { "NOTHING TO EDIT HERE", MA_NONE } };
 
 #define NMENUS 5
-static const Menu menus[NMENUS] = {
-    { NULL,      3,  mi_owl,  2 },     // drawn as the black square
-    { "FILE",    18, mi_file, 3 },
-    { "EDIT",    40, mi_edit, 2 },
-    { "VIEW",    62, mi_view, 10 },
-    { "SPECIAL", 84, mi_spec, 4 },
+static Menu menus[NMENUS] = {
+    { NULL,      3,  mi_owl,  NITEMS(mi_owl) },     // drawn as the black square
+    { "FILE",    18, mf_other, NITEMS(mf_other) },
+    { "EDIT",    40, me_none, NITEMS(me_none) },
+    { "VIEW",    62, mi_view, NITEMS(mi_view) },
+    { "SPECIAL", 84, mi_spec, NITEMS(mi_spec) },
 };
+
+#define SETM(m, arr) do { menus[m].items = arr; menus[m].n = NITEMS(arr); } while (0)
+
+static void menus_refresh(void)
+{
+    Window *fw = front_win();
+    if (fw && is_notes(fw))       { SETM(1, mf_note);   SETM(2, me_note); }
+    else if (fw && is_paint(fw))  { SETM(1, mf_paint);  SETM(2, me_paint); }
+    else if (fw && is_finder(fw)) { SETM(1, mf_drives); SETM(2, me_none); }
+    else if (fw && is_web(fw))    { SETM(1, mf_web);    SETM(2, me_none); }
+    else if (fw && is_arcade(fw)) { SETM(1, mf_arcade); SETM(2, me_none); }
+    else if (fw && is_listen(fw)) { SETM(1, mf_listen); SETM(2, me_none); }
+    else                          { SETM(1, mf_other);  SETM(2, me_none); }
+}
 #define MENU_ITEM_H 10
 
 static int menu_open = -1;
@@ -4505,6 +4778,7 @@ static int menu_item_at(int m, int cx, int cy)
 
 static void draw_menu_titles(void)
 {
+    menus_refresh();
     for (int m = 0; m < NMENUS; m++) {
         int x = menus[m].x, w = menu_title_w(m);
         int on = (m == menu_open);
@@ -4568,6 +4842,147 @@ static void insert_date_time(void)
     for (char *p = buf; *p; p++) note_type(*p);
 }
 
+// ---------------------------------------------------------------- dialogs
+// "Leave the desktop?" (START, or Special > Leave Desktop) and renaming a
+// file (Notebook's RENAME, File > Rename in Notebook or Drives). Both sit in
+// the middle of the top screen; B or CANCEL closes them.
+static char ren_path[PATH_LEN];   // the file being renamed
+static char ren_ext[16];          // its extension, kept as it is (".txt")
+static char ren_name[33];         // the new name being typed, without the extension
+#define DLG3_W 56
+#define DLG3_X(i) (DLG_X + 8 + (i) * (DLG3_W + 8))
+
+static void ask_leave(void) { dlg_kind = DLGK_LEAVE; }
+
+static void ask_rename(const char *path)
+{
+    snprintf(ren_path, sizeof(ren_path), "%s", path);
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    const char *dot = strrchr(base, '.');
+    size_t bl = (dot && dot != base) ? (size_t)(dot - base) : strlen(base);
+    snprintf(ren_ext, sizeof(ren_ext), "%s", (dot && dot != base) ? dot : "");
+    if (bl > sizeof(ren_name) - 1) bl = sizeof(ren_name) - 1;
+    memcpy(ren_name, base, bl);
+    ren_name[bl] = 0;
+    dlg_kind = DLGK_RENAME;
+}
+
+static void rename_note(void)
+{
+    if (!note_path[0]) note_save();            // a new note needs a file first
+    if (note_path[0]) ask_rename(note_path);
+}
+
+static void rename_selected(void)
+{
+    int f = find_win("DRIVES");
+    if (f < 0 || fsel < 0 || fsel >= nents || ents[fsel].dir) {
+        set_finder_msg("PICK A FILE FIRST");
+        sound_beep();
+        return;
+    }
+    char path[PATH_LEN];
+    path_in_cwd(path, sizeof(path), ents[fsel].name);
+    ask_rename(path);
+}
+
+static void do_rename(void)
+{
+    size_t n = strlen(ren_name);
+    while (n && ren_name[n - 1] == ' ') ren_name[--n] = 0;
+    char *nm = ren_name;
+    while (*nm == ' ') nm++;
+    if (!*nm) { sound_beep(); return; }
+    char to[PATH_LEN];
+    const char *slash = strrchr(ren_path, '/');
+    int dl = slash ? (int)(slash - ren_path + 1) : 0;
+    snprintf(to, sizeof(to), "%.*s%s%s", dl, ren_path, nm, ren_ext);
+    dlg_kind = DLGK_NONE;
+    if (strcmp(to, ren_path) == 0) return;
+    if (strcasecmp(to, ren_path) != 0 && file_exists(to)) {
+        set_status("NAME ALREADY USED");
+        set_finder_msg("NAME ALREADY USED");
+        sound_beep();
+        dlg_kind = DLGK_RENAME;              // try another name
+        return;
+    }
+    if (rename(ren_path, to) != 0) {
+        set_status("RENAME FAILED");
+        set_finder_msg("RENAME FAILED");
+        sound_beep();
+        return;
+    }
+    if (note_path[0] && strcmp(note_path, ren_path) == 0)
+        clip_copy(note_path, sizeof(note_path), to, (int)sizeof(note_path) - 1);
+    int f = find_win("DRIVES");
+    if (f >= 0) {
+        int keep = fscroll;
+        load_dir();
+        fscroll = keep;
+        finder_clamp_scroll(&wins[f]);
+    }
+    set_status("RENAMED");
+    set_finder_msg("RENAMED");
+}
+
+// A key typed while the rename box is up.
+static void ren_type(char c)
+{
+    size_t n = strlen(ren_name);
+    if (c == '\b') { if (n) ren_name[n - 1] = 0; return; }
+    if (c == '\n') { do_rename(); return; }
+    if (c < 32 || c > 126 || strchr("\\/:*?\"<>|", c)) return;   // not allowed in file names
+    if (n < sizeof(ren_name) - 1) { ren_name[n] = c; ren_name[n + 1] = 0; }
+}
+
+static void draw_dialog(void)
+{
+    if (dlg_kind == DLGK_NONE) return;
+    rect(DLG_X + 2, DLG_Y + 2, DLG_W, DLG_H, BLACK);
+    rect(DLG_X, DLG_Y, DLG_W, DLG_H, WHITE);
+    frame_rect(DLG_X, DLG_Y, DLG_W, DLG_H, BLACK);
+    frame_rect(DLG_X + 2, DLG_Y + 2, DLG_W - 4, DLG_H - 4, BLACK);
+    if (dlg_kind == DLGK_LEAVE) {
+        text_s(DLG_X + 10, DLG_Y + 8, "LEAVE THE DESKTOP?", BLACK, 2);
+        text(DLG_X + 10, DLG_Y + 26, "RESCUE MENU OPENS TWILIGHT MENU++.", BLACK);
+        draw_button(DLG3_X(0), DLG_BTN_Y, DLG3_W, "CANCEL");
+        draw_button(DLG3_X(1), DLG_BTN_Y, DLG3_W, "SHUT DOWN");
+        draw_button(DLG3_X(2), DLG_BTN_Y, DLG3_W, "RESCUE MENU");
+        frame_rect(DLG3_X(0) - 2, DLG_BTN_Y - 2, DLG3_W + 4, NB_H + 4, BLACK);
+    } else {
+        text_s(DLG_X + 10, DLG_Y + 6, "RENAME", BLACK, 2);
+        text(DLG_X + 70, DLG_Y + 9, "TYPE ON KEYS, ENTER = OK", BLACK);
+        frame_rect(DLG_X + 8, DLG_Y + 22, DLG_W - 16, 11, BLACK);
+        char shown[64];
+        snprintf(shown, sizeof(shown), "%s%s%s", ren_name, (frame & 16) ? "_" : " ", ren_ext);
+        const char *src = shown;
+        while (text_w(src) > DLG_W - 22) src++;
+        text(DLG_X + 11, DLG_Y + 25, src, BLACK);
+        draw_button(DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, "CANCEL");
+        draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "RENAME");
+        frame_rect(DLG_DELETE_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
+    }
+}
+
+static void dialog_click(int cx, int cy)
+{
+    if (dlg_kind == DLGK_LEAVE) {
+        if (in_rect(cx, cy, DLG3_X(0), DLG_BTN_Y, DLG3_W, NB_H)) dlg_kind = DLGK_NONE;
+        else if (in_rect(cx, cy, DLG3_X(1), DLG_BTN_Y, DLG3_W, NB_H)) {
+            music_stop();
+            net_off();
+            systemShutDown();
+        } else if (in_rect(cx, cy, DLG3_X(2), DLG_BTN_Y, DLG3_W, NB_H)) {
+            dlg_kind = DLGK_NONE;
+            go_twilight();
+        }
+    } else if (dlg_kind == DLGK_RENAME) {
+        if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
+        else if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) do_rename();
+    }
+}
+
 static void menu_do(int action)
 {
     switch (action) {
@@ -4589,6 +5004,14 @@ static void menu_do(int action)
         case MA_PAINT:       open_window("PAINT"); break;
         case MA_REFRESH:     open_window("ARCADE"); arcade_scan(); set_arc_msg("REFRESHED"); break;
         case MA_TWILIGHT:    go_twilight(); break;
+        case MA_LEAVE:       ask_leave(); break;
+        case MA_UTILITIES:   open_window("UTILITIES"); break;
+        case MA_RENAME_NOTE: rename_note(); break;
+        case MA_RENAME_FILE: rename_selected(); break;
+        case MA_SAVE_DRAWING: paint_save(); break;
+        case MA_CLEAR_DRAWING: paint_action(PB_CLEAR); break;
+        case MA_ADD_BOOKMARK: web_add_bookmark(); break;
+        case MA_WEB_HOME:    web_go("about:home", 1); break;
         case MA_SHUTDOWN:    music_stop(); net_off(); systemShutDown(); break;
         case MA_WEB:         web_open(); break;
         case MA_LISTEN:      open_window("LISTEN"); break;
@@ -4602,6 +5025,7 @@ static void menu_do(int action)
 // Returns 1 when the click was used by the menus.
 static int menu_click(int cx, int cy)
 {
+    menus_refresh();
     if (menu_open >= 0) {
         int m = menu_open;
         int i = menu_item_at(m, cx, cy);
@@ -4847,14 +5271,22 @@ static int pp_switch(const char *q)
         { "light wifi", "light", "I'll light the wireless light when I talk.", 1 },
         { "light camera", "light", "I'll light the camera light when I talk.", 2 },
         { "light power", "light", "I'll blink the power light when I talk.", 3 },
-        { "saver off", "saver.off", "Okay, the screens stay bright and Wi-Fi stays on.", 1 },
-        { "saver on", "saver.off", "Battery saver is on: dim screens after a minute, Wi-Fi off when unused.", 0 },
     };
     char l[PP_IN_MAX + 1];
     int n = 0;
     for (const char *c = q; *c && n < PP_IN_MAX; c++)
         if (*c != '!' && *c != '.') l[n++] = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
     l[n] = 0;
+    if (strcmp(l, "saver off") == 0 || strcmp(l, "saver on") == 0) {
+        int on = l[7] == 'n';
+        dim_secs = on ? 60 : 0;
+        wifi_idle_off = on;
+        settings_save();
+        pp_say(on ? "Battery saver is on: dim screens after a minute, Wi-Fi off when unused."
+                  : "Okay, the screens stay bright and Wi-Fi stays on.");
+        pp_face = PP_FACE_HAPPY;
+        return 1;
+    }
     // who am I / when is my birthday: from the console's own settings
     if (strstr(l, "my name") || strcmp(l, "who am i") == 0 || strstr(l, "my birthday")) {
         char nm[16], say[120];
@@ -5144,9 +5576,12 @@ static void draw_pp_chats(const Window *wn, int top, int bottom)
     if (max_scroll) text(x + wn->w - 30, bottom - 7, "Y/B", BLACK);
 }
 
+static const char *const pp_tab_names[2] = { "TALK", "CHATS" };
+
 static void draw_poppol_body(const Window *wn)
 {
-    int x = wn->x, y = wn->y + TITLE_H;
+    draw_win_tabs(wn, pp_tab_names, 2, pp_view);
+    int x = wn->x, y = wn->y + TITLE_H + WT_TAB_H + 1;
     int iy = wn->y + wn->h - PPW_IN_FROM_BOTTOM;
     int by = wn->y + wn->h - PPW_BTN_FROM_BOTTOM;
 
@@ -5205,7 +5640,6 @@ static void draw_poppol_body(const Window *wn)
     } else {
         draw_button(x + 5, by, PPW_BTN_W, "ASK");
         draw_button(x + 5 + PPW_BTN_W + 4, by, PPW_BTN_W, "CLEAR");
-        draw_button(x + wn->w - 5 - PPW_BTN_W, by, PPW_BTN_W, pp_view ? "TALK" : "CHATS");
     }
 }
 
@@ -5214,14 +5648,17 @@ static void click_poppol(Window *wn, int cx, int cy)
     int x = wn->x, by = wn->y + wn->h - PPW_BTN_FROM_BOTTOM;
     int b0 = in_rect(cx, cy, x + 5, by, PPW_BTN_W, NB_H);
     int b1 = in_rect(cx, cy, x + 5 + PPW_BTN_W + 4, by, PPW_BTN_W, NB_H);
-    int b2 = in_rect(cx, cy, x + wn->w - 5 - PPW_BTN_W, by, PPW_BTN_W, NB_H);
+    int t = win_tab_at(wn, 2, cx, cy);
+    if (t >= 0) {
+        if (t != pp_view) { pp_view = t; pp_chat_scroll = 0; }
+        return;
+    }
     if (pp_pending) {
         if (b0) pp_answer(1);
         else if (b1) pp_answer(0);
     } else {
         if (b0) pp_submit(pp_in);
         else if (b1) pp_in[0] = 0;
-        else if (b2) { pp_view = !pp_view; pp_chat_scroll = 0; }
     }
 }
 
@@ -5348,7 +5785,7 @@ static int tip_tick(void)
     if (tip_wait[0] && frame >= tip_wait_from) {
         if (frame > tip_wait_until) {
             tip_wait[0] = 0;                     // waited too long: drop it
-        } else if (!confirm_open && ring_kind == RING_NONE && menu_open < 0 &&
+        } else if (!confirm_open && !dlg_kind && ring_kind == RING_NONE && menu_open < 0 &&
                    frame - tip_start > TIP_SHOW + TIP_GAP / (tip_low ? 4 : 1)) {
             memcpy(tip_text, tip_wait, sizeof(tip_text));
             tip_wait[0] = 0;
@@ -5431,6 +5868,7 @@ static void render_top(int cx, int cy, int sel)
 
     if (confirm_open)
         draw_confirm();
+    draw_dialog();
     if (ring_kind != RING_NONE)
         draw_ring();
 
@@ -5488,6 +5926,8 @@ static void click_finder(Window *wn, int cx, int cy)
     }
 }
 
+static void rename_note(void);
+
 static void click_notes(Window *wn, int cx, int cy)
 {
     int ty = wn->y + wn->h - NB_Y_FROM_BOTTOM;
@@ -5498,6 +5938,8 @@ static void click_notes(Window *wn, int cx, int cy)
         note_save();
     else if (in_rect(cx, cy, wn->x + NB_NEW_X, ty, NB_NEW_W, NB_H))
         note_new();
+    else if (in_rect(cx, cy, wn->x + NB_REN_X, ty, NB_REN_W, NB_H))
+        rename_note();
     else if (in_rect(cx, cy, wn->x + wn->w - 12, ay, 10, 10)) {
         note_follow = 0;
         note_scroll--;
@@ -5510,6 +5952,7 @@ static void click_notes(Window *wn, int cx, int cy)
 static void click(int cx, int cy, int *sel)
 {
     if (click_ring(cx, cy)) return;
+    if (dlg_kind != DLGK_NONE) { dialog_click(cx, cy); return; }
     if (confirm_open) {
         if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) {
             confirm_open = 0;
@@ -5951,9 +6394,10 @@ static int spaces_release(void)
 // headphones in; once the music stops it sleeps. Wi-Fi is switched off
 // before sleeping, because a sleeping DSi loses the connection anyway.
 //
-// Battery saver (PopPol: "saver off" / "saver on"): after a minute with no
-// buttons or stylus the screens dim, and the first touch only wakes them.
-// Wi-Fi goes off when nothing has used it for two minutes. Alarms only ring
+// Battery saver (Settings > Display, or PopPol "saver off" / "saver on"):
+// after a while with no buttons or stylus the screens dim, and the first
+// touch only wakes them. Wi-Fi goes off when nothing has used it for two
+// minutes. Alarms only ring
 // while the DSi is awake and open, as before.
 
 static int lid_shut = 0, lid_awake = 0;   // lid_awake: shut, but kept running
@@ -6005,7 +6449,6 @@ static int power_tick(u32 held, u32 down)
     if (lid_shut) return 1;
 
     int woke = 0;
-    int saver = !prof_get("saver.off");
     if ((held & ~KEY_LID) || down) {
         if (dimmed) {
             systemSetBacklightLevel((u32)set_bright);
@@ -6013,7 +6456,7 @@ static int power_tick(u32 held, u32 down)
             woke = 1;
         }
         idle_frames = 0;
-    } else if (++idle_frames == 60 * 60 && saver && set_bright > 1 && ring_kind == RING_NONE) {
+    } else if (++idle_frames == dim_secs * 60 && dim_secs && set_bright > 1 && ring_kind == RING_NONE) {
         systemSetBacklightLevel(1);
         dimmed = 1;
     }
@@ -6023,7 +6466,7 @@ static int power_tick(u32 held, u32 down)
     }
 
     // Wi-Fi with nothing using it
-    if (saver && net_state() != NET_OFF && find_win("WEB") < 0 && !net_fetch_busy() &&
+    if (wifi_idle_off && net_state() != NET_OFF && find_win("WEB") < 0 && !net_fetch_busy() &&
         sync_state == 0) {
         if (++net_idle >= 2 * 60 * 60) {
             net_off();
@@ -6082,6 +6525,12 @@ int main(int argc, char **argv)
     spaces_load();
     pp_setup();
     prof_add("boot.count", 1);
+    if (prof_get("saver.off")) {             // C17 kept "saver off" in PopPol's profile
+        dim_secs = 0;
+        wifi_idle_off = 0;
+        prof_set("saver.off", 0);
+        settings_save();
+    }
     {
         static char bday_tip[48];
         char nm[16];
@@ -6094,7 +6543,7 @@ int main(int argc, char **argv)
     }
     irqSet(IRQ_VBLANK, vbl_handler);
     irqEnable(IRQ_VBLANK);
-    sound_startup();
+    if (startup_chime) sound_startup();
 
     int mode = MODE_KEYS;
     int cx = W / 2, cy = H / 2;
@@ -6148,7 +6597,8 @@ int main(int argc, char **argv)
                 sel_frames = 0;
             }
         }
-        if (down & KEY_START) go_twilight();
+        if (down & KEY_START)                  // ask first: Rescue menu, Shut down or Cancel
+            dlg_kind = (dlg_kind == DLGK_LEAVE) ? DLGK_NONE : DLGK_LEAVE;
         // X stages the inspected .nds; once it is staged, X or R launches it
         // (X as well because some worn R buttons don't always register).
         int want_launch = (down & KEY_R) || ((down & KEY_X) && nds_staged) || arcade_go;
@@ -6272,7 +6722,9 @@ int main(int argc, char **argv)
         Window *fw = front_win();
         u32 rpt = keysDownRepeat();      // hold Y or B to keep scrolling
         int sdir = (rpt & KEY_B) ? 1 : (rpt & KEY_Y) ? -1 : 0;
-        if (confirm_open) {
+        if (dlg_kind != DLGK_NONE) {
+            if (down & KEY_B) dlg_kind = DLGK_NONE;
+        } else if (confirm_open) {
             if (down & KEY_B) confirm_open = 0;
         } else if (fw && is_poppol(fw) && pp_pending && (down & (KEY_A | KEY_B))) {
             pp_answer((down & KEY_A) != 0);
@@ -6308,7 +6760,7 @@ int main(int argc, char **argv)
             Window *pw = front_win();
             if (pad_painting) {
                 painting = 1;                  // the stroke is handled above
-            } else if (pw && is_paint(pw) && !dragging && menu_open < 0 && !confirm_open &&
+            } else if (pw && is_paint(pw) && !dragging && menu_open < 0 && !confirm_open && !dlg_kind &&
                 win_at(cx, cy) == nwins - 1) {
                 int pen = (held & CLICK_KEYS) != 0;
                 paint_track(pw, cx, cy, pen);
