@@ -18,6 +18,7 @@
 #include "net.h"
 #include "web.h"         // generated sounds (sound.c)
 #include "poppol.h"        // PopPol helper: fact file and rules (poppol.c)
+#include "tips.h"          // PopPol tips and usage counters (tips.c)
 
 #define W 256
 #define H 192
@@ -228,7 +229,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C13"
+#define BUILD_TAG "C14"
 
 static void draw_link_status(void)
 {
@@ -523,6 +524,7 @@ static void pp_open(void);
 #define PP_ICON_W   11
 
 static void spaces_note_app(const char *title);                     // Spaces section
+static void tip_note_open(const char *title);                       // PopPol tips
 static void spaces_note_game(const char *name, const char *path);
 
 static void bring_to_front(int i)
@@ -834,6 +836,7 @@ static Window *open_window(const char *title)
 
     if (nwins == MAX_WINS) close_win(0);
     spaces_note_app(title);
+    tip_note_open(title);
 
     // place a new window offset from the one already open
     Window *wn = &wins[nwins++];
@@ -1355,6 +1358,7 @@ static void arcade_play(int i)
     nds_staged = 1;
     nds_valid = 0;          // X/R no longer refer to an inspected file
     spaces_note_game(g->name, g->path);
+    prof_add("play.count", 1);
     set_arc_msg("STARTING...");
     arcade_go = 1;
 }
@@ -4281,6 +4285,49 @@ static int pp_var(const char *name, char *out, int n)
 
 static const pp_host_t pp_host = { pp_game_count, pp_game_name, pp_var };
 
+// ---- PopPol's tips: a speech bubble at the bottom of the top screen that
+// slides in, stays a few seconds and slides away. It never takes clicks.
+#define TIP_SHOW   (60 * 7)       // frames on screen
+#define TIP_SLIDE  10
+#define TIP_GAP    (60 * 20)      // quiet time between two tips
+static char tip_text[TIP_TEXT_MAX] = "";
+static char tip_wait[TIP_TEXT_MAX] = "";
+static int tip_start = -10000, tip_wait_from = 0, tip_wait_until = 0;
+static int tip_word_at = 0;       // next word to bip as it appears
+
+static u32 tip_battery = 15;
+static int tip_low = 0;           // the battery is low right now
+
+static int tips_var(const char *name, int *v)
+{
+    struct tm t;
+    if (strcmp(name, "battery") == 0) { *v = (int)(tip_battery & BATTERY_LEVEL_MASK); return 1; }
+    if (strcmp(name, "charging") == 0) { *v = (tip_battery & BATTERY_CHARGER_CONNECTED) ? 1 : 0; return 1; }
+    if (strcmp(name, "hour") == 0) { now_tm(&t); *v = t.tm_hour; return 1; }
+    if (strcmp(name, "uptime") == 0) { *v = frame / 3600; return 1; }
+    return 0;
+}
+
+// Queue a tip to show after delay frames (if nothing is in the way by then).
+static void tip_offer(const char *text, int delay)
+{
+    if (!text || !text[0]) return;
+    snprintf(tip_wait, sizeof(tip_wait), "%s", text);
+    tip_wait_from = frame + delay;
+    tip_wait_until = frame + delay + 60 * 15;
+}
+
+static void tip_note_open(const char *title)
+{
+    char key[32], ev[32];
+    snprintf(key, sizeof(key), "open.%s", title);
+    snprintf(ev, sizeof(ev), "open %s", title);
+    prof_add(key, 1);
+    tip_offer(tips_event(ev), 30);
+}
+
+static int tip_visible(void) { return tip_text[0] && frame - tip_start < TIP_SHOW; }
+
 static void pp_set_start_suggestions(void)
 {
     for (int i = 0; i < PP_NSUGGEST; i++)
@@ -4296,13 +4343,21 @@ static void pp_setup(void)
         snprintf(dir, sizeof(dir), "%s_nds/poppol/", card_root);
     }
     pp_init(&pp_host, sd_ok ? dir : NULL);
+    tips_init(sd_ok ? dir : NULL, tips_var);
     pp_set_start_suggestions();
     pp_ready = 1;
 }
 
+static void pp_say(const char *s);
 static void pp_open(void)
 {
     if (!pp_ready) pp_setup();
+    // called while a tip shows: start from that tip, so it can be read again
+    if (tip_visible() && !pp_has_reply) {
+        pp_say(tip_text);
+        pp_asked[0] = 0;
+        tip_start = frame - TIP_SHOW + TIP_SLIDE;    // and tuck the bubble away
+    }
     // PopPol knows the games in Arcade, so make sure the list is read
     if (sd_ok && !arc_scanned) {
         arcade_scan();
@@ -4311,10 +4366,45 @@ static void pp_open(void)
     open_window("POPPOL");
 }
 
+static void pp_say(const char *s);
+
+// "tips off", "voice on" and so on: switches kept in PopPol's profile.
+static int pp_switch(const char *q)
+{
+    static const struct { const char *ask, *key, *say; int v; } sw[] = {
+        { "tips off", "tips", "Okay, no more tips. Say tips on to bring them back.", 0 },
+        { "tips on", "tips", "Tips are back on.", 1 },
+        { "voice off", "voice", "Okay, I'll talk quietly.", 0 },
+        { "voice on", "voice", "Bip bop! My voice is back.", 1 },
+    };
+    char l[PP_IN_MAX + 1];
+    int n = 0;
+    for (const char *c = q; *c && n < PP_IN_MAX; c++)
+        if (*c != '!' && *c != '.') l[n++] = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
+    l[n] = 0;
+    for (unsigned i = 0; i < sizeof(sw) / sizeof(sw[0]); i++)
+        if (strcmp(l, sw[i].ask) == 0) {
+            prof_set(sw[i].key, sw[i].v);
+            pp_say(sw[i].say);
+            pp_face = PP_FACE_HAPPY;
+            return 1;
+        }
+    return 0;
+}
+
+static void tip_offer(const char *text, int delay);
+
 static void pp_submit(const char *q)
 {
     if (!q[0]) return;
     snprintf(pp_asked, sizeof(pp_asked), "%s", q);
+    if (pp_switch(q)) {
+        pp_set_start_suggestions();
+        pp_in[0] = 0;
+        return;
+    }
+    prof_add("ask.count", 1);
+    tip_offer(tips_event("ask"), 150);
     pp_ask(q, &pp_rep);
     pp_has_reply = 1;
     pp_shown = 0;
@@ -4404,6 +4494,22 @@ static void pp_type(char c)
     }
 }
 
+// One bip for a word. The note comes from the word's letters, so the same
+// word always sounds the same, and a question goes up at the end.
+static int pp_last_blip = -100;
+static void pp_blip_word(const char *w)
+{
+    if (!voice_on() || frame - pp_last_blip < 3) return;
+    pp_last_blip = frame;
+    unsigned h = 0;
+    int n = 0;
+    while (w[n] && w[n] != ' ') h = h * 31 + (unsigned char)w[n++];
+    int note = 1 + (int)(h % 5);
+    if (n > 0 && w[n - 1] == '?') note = 7;
+    else if (n > 0 && (w[n - 1] == '.' || w[n - 1] == '!')) note = 0;
+    sound_blip(note);
+}
+
 // Advance the word-by-word reveal; returns 1 while it is still going.
 static int pp_tick(void)
 {
@@ -4413,9 +4519,9 @@ static int pp_tick(void)
     int before = pp_shown;
     pp_shown += 2;
     if (pp_shown > len) pp_shown = len;
-    // a soft tick every other word, like PopPol 85's blips
+    // PopPol's voice: a bip for each word, its note picked from the word
     for (int i = before; i < pp_shown; i++)
-        if (pp_rep.text[i] == ' ' && (i & 1)) { sound_tick(); break; }
+        if (i == 0 || pp_rep.text[i - 1] == ' ') { pp_blip_word(pp_rep.text + i); break; }
     return 1;
 }
 
@@ -4654,6 +4760,78 @@ static void draw_menu_clock(void)
     }
 }
 
+// Runs every frame: starts a waiting tip, checks the battery and the clock,
+// bips the words in. Returns 1 when the top screen needs redrawing.
+static int tip_tick(void)
+{
+    if ((frame % 600) == 300) {                  // the battery, every 10 s
+        tip_battery = getBatteryLevel();
+        int lvl = (int)(tip_battery & BATTERY_LEVEL_MASK);
+        int low = lvl <= 3 && !(tip_battery & BATTERY_CHARGER_CONNECTED);
+        if (low && !tip_low) tip_offer(tips_event("battery"), 0);
+        tip_low = low;
+    }
+    if ((frame % 3600) == 1800) tip_offer(tips_event("minute"), 0);
+
+    if (tip_wait[0] && frame >= tip_wait_from) {
+        if (frame > tip_wait_until) {
+            tip_wait[0] = 0;                     // waited too long: drop it
+        } else if (!confirm_open && ring_kind == RING_NONE && menu_open < 0 &&
+                   frame - tip_start > TIP_SHOW + TIP_GAP / (tip_low ? 4 : 1)) {
+            memcpy(tip_text, tip_wait, sizeof(tip_text));
+            tip_wait[0] = 0;
+            tip_start = frame;
+            tip_word_at = 0;
+        }
+    }
+    if (!tip_text[0]) return 0;
+    int age = frame - tip_start;
+    if (age >= TIP_SHOW) {
+        tip_text[0] = 0;
+        return 1;
+    }
+    // bip the first few words as the bubble slides in
+    if (age >= TIP_SLIDE && (age - TIP_SLIDE) % 4 == 0 && tip_word_at < 4) {
+        const char *w = tip_text;
+        for (int i = 0; i < tip_word_at && w; i++) {
+            w = strchr(w, ' ');
+            if (w) w++;
+        }
+        if (w && *w) pp_blip_word(w);
+        tip_word_at++;
+    }
+    return age <= TIP_SLIDE || age >= TIP_SHOW - TIP_SLIDE || age == TIP_SLIDE + 1;
+}
+
+#define TIP_X   46
+#define TIP_W   (W - 2 * TIP_X)
+static void draw_tip(void)
+{
+    if (!tip_visible()) return;
+    int age = frame - tip_start;
+    int in = age < TIP_SLIDE ? TIP_SLIDE - age : 0;
+    int out = age > TIP_SHOW - TIP_SLIDE ? age - (TIP_SHOW - TIP_SLIDE) : 0;
+    int off = (in > out ? in : out) * 6;
+
+    char lines[4][PP_TEXT_MAX];
+    int bx = TIP_X + 28, bw = TIP_W - 28;
+    int n = pp_wrap(tip_text, (int)strlen(tip_text), bw - 10, lines, 4);
+    int bh = n * 8 + 8;
+    int by = H - 6 - bh + off;
+    // PopPol peeking up from the bottom edge, beside his bubble
+    draw_pp_face(TIP_X, H - 30 + off, PP_FACE_HAPPY, 1);
+    rect(bx, by, bw, bh, BLACK);
+    rect(bx + 1, by + 1, bw - 2, bh - 2, WHITE);
+    rect(bx + 1, by + bh - 2, bw - 2, 1, YELLOW);
+    // the tail, pointing at PopPol
+    for (int i = 0; i < 4; i++) {
+        rect(bx - 4 + i, by + bh - 12 + i, 1, 8 - 2 * i, BLACK);
+        if (i > 0) rect(bx - 4 + i, by + bh - 11 + i, 1, 6 - 2 * i > 0 ? 6 - 2 * i : 1, WHITE);
+    }
+    rect(bx, by + bh - 11, 1, 6, WHITE);
+    for (int i = 0; i < n; i++) text(bx + 5, by + 5 + i * 8, lines[i], BLACK);
+}
+
 static void render_top(int cx, int cy, int sel)
 {
     dst = back_top;
@@ -4684,6 +4862,7 @@ static void render_top(int cx, int cy, int sel)
     if (ring_kind != RING_NONE)
         draw_ring();
 
+    draw_tip();
     draw_open_menu(cx, cy);
 }
 
@@ -5234,6 +5413,8 @@ int main(int argc, char **argv)
     settings_load();
     spaces_load();
     pp_setup();
+    prof_add("boot.count", 1);
+    tip_offer(tips_event("boot"), 100);       // after the startup chime
     irqSet(IRQ_VBLANK, vbl_handler);
     irqEnable(IRQ_VBLANK);
     sound_startup();
@@ -5326,6 +5507,7 @@ int main(int argc, char **argv)
 
         // ---- PopPol's answer appears a few letters at a time
         if (pp_tick() && find_win("POPPOL") >= 0) redraw_top = 1;
+        if (tip_tick()) redraw_top = 1;
 
         // ---- Wi-Fi: pages loading in the background, and the internet clock
         if (web_tick() && find_win("WEB") >= 0) redraw_top = 1;

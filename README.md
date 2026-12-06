@@ -22,6 +22,7 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 - Listen: plays WAV songs (8, 16 or 24-bit PCM, mono or stereo, 4 to 48 kHz) from sd:/music (and folders inside it) and the root of the card. Double-click a song, or use the previous, play/pause, next, stop and shuffle buttons; tap the bar to jump. Music keeps playing while you use other windows or close Listen, and goes on to the next song at the end. A note in the menu bar shows that music is on. Double-clicking a .wav in Drives plays it too. Songs are streamed from the card, so any length works
 - Time: a clock face with the date; four daily alarms (kept in the settings file, with a bell in the menu bar when one is on); a countdown timer; and a stopwatch with laps. Alarms and the timer ring with a SNOOZE/STOP box from any window (A stops), pausing any music, but only while the desktop is running. Hold L on a - or + to step quickly
 - PopPol (stage 1, rules only, no AI model yet): a helper you call by holding SELECT, from the little yellow head in the menu bar, from View > PopPol, or from the POPPOL tab on the bottom screen. Type a question on KEYS and press ENTER, or tap one of the three ideas. It opens apps ("open notebook"), starts Arcade games by name ("play tetris"), plays or skips music, and answers how-to questions. Spelling mistakes are fixed against its word list. Anything it does, it asks first (YES / NO, or A / B). Answers come from sd:/_nds/poppol/facts.txt, written the first time it runs. Edit it in Notebook to change or add answers
+- PopPol tips (C14): now and then a short tip slides up at the bottom of the top screen (first time you open an app, low battery, late at night...). It never takes clicks and goes away by itself; hold SELECT while it shows to read it again in PopPol's window. Tips come from sd:/_nds/poppol/tips.txt (editable), and PopPol keeps simple counters such as open.NOTEBOOK=3 in sd:/_nds/poppol/profile.txt. Tell PopPol "tips off" / "tips on", or "voice off" / "voice on" for his word bips
 - Web: a simple text browser. Pages load over Wi-Fi using the connections saved in the console's own settings (on a DSi, WPA2 ones too). Plain http:// pages load directly; https:// pages open through FrogFind's reader, and words typed in the address bar search with FrogFind. The home page has a "DSi Web" list of sites that work well (FrogFind, 68k.news, Wiby, wttr.in weather, NPR text, CNN Lite, Wikipedia) and your own bookmarks (ADD saves the page to sd:/_nds/dsi-desktop-bookmarks.txt). Point at a link and press L to follow it; A/B scroll; BACK and HOME. Pages load in the background, so music keeps playing
 - Time > Clock > SYNC sets the clock from the internet (pool.ntp.org). The first time, the time zone is worked out from the clock as it was; - and + change it by an hour (for summer time). Saved as TZ= in the settings file
 - Back to TWiLight (START or Special menu) starts sd:/BOOT.NDS, so it also works when the DSi starts straight into the desktop
@@ -70,6 +71,7 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 - `arm9/source/main.c`: the desktop, input, Notes and file browser
 - `arm9/source/music.c`, `music.h`: Listen's player. Streams a WAV file into ring buffers that the sound hardware loops over, and uses ARM9 timers 0 and 1 to follow how far it has played
 - `arm9/source/poppol.c`, `poppol.h`: PopPol's fact file, matching rules and typo fixer (the window and tab are drawn in main.c)
+- `arm9/source/tips.c`, `tips.h`: PopPol's tips file and usage counters (the bubble is drawn in main.c)
 - `arm9/source/net.c`, `net.h`: Wi-Fi, plain HTTP fetching in a background thread, and SNTP time
 - `arm9/source/web.c`, `web.h`: turns HTML or text into wrapped lines with links
 - `arm9/source/sound.c`, `sound.h`: the generated interface sounds
@@ -84,7 +86,7 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 - Launch `.nds` files from the browser
 - Working menu bar
 - Moving the text cursor in Notes, word wrap
-- PopPol: tips and blips (stage 2), then a small on-device model (plan: PopPol for DSi doc), Web, Spaces, MP3 in Listen
+- PopPol: a small on-device model (plan: PopPol for DSi doc), Web, Spaces, MP3 in Listen
 - Shaded icons
 
 ## License

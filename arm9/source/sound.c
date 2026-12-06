@@ -18,7 +18,7 @@ typedef struct {
     u32 len;         // bytes, a multiple of 4
 } Sample;
 
-static Sample s_startup, s_tick, s_trash, s_beep, s_alarm;
+static Sample s_startup, s_tick, s_trash, s_beep, s_alarm, s_blip;
 static int ready = 0;
 static int ids[16];
 static int nids = 0;
@@ -136,6 +136,25 @@ static void build_alarm(void)
     free(acc);
 }
 
+// PopPol's voice: one short robot "bip". Played faster or slower for the
+// different notes, so it only needs to be built once.
+static void build_blip(void)
+{
+    s_blip = alloc_sample(55);
+    u32 n = s_blip.len;
+    u32 phase = 0;
+    for (u32 i = 0; i < n; i++) {
+        // 600 Hz sliding down to 480 Hz: a little droop sounds like talking
+        u32 hz = 600 - 120 * i / n;
+        phase += (u32)(((u64)hz << 32) / RATE);
+        int sq = (phase >> 31) ? 60 : -60;            // square: buzzy, robot-ish
+        int tr = tri(phase) / 3;                      // triangle: rounds it off
+        int env = (int)(n - i) * 128 / (int)n;
+        if (i < 48) env = env * (int)i / 48;
+        s_blip.data[i] = clamp8((sq + tr) * env / 128);
+    }
+}
+
 void sound_init(void)
 {
     soundEnable();
@@ -144,6 +163,7 @@ void sound_init(void)
     build_trash();
     build_beep();
     build_alarm();
+    build_blip();
     // the ARM7 plays straight from main RAM, past the ARM9's data cache
     DC_FlushAll();
     ready = 1;
@@ -165,6 +185,21 @@ void sound_tick(void)    { play(&s_tick, 50); }
 void sound_trash(void)   { play(&s_trash, 110); }
 void sound_beep(void)    { play(&s_beep, 90); }
 void sound_alarm(void)   { play(&s_alarm, 127); }
+
+void sound_blip(int note)
+{
+    // a pentatonic scale, so any run of notes sounds friendly
+    static const u16 ratio[8] = { 256, 288, 320, 384, 427, 512, 576, 640 };  // x/256
+    if (!ready || !s_blip.len) return;
+    if (note < 0) note = 0;
+    if (note > 7) note = 7;
+    int id = soundPlaySample(s_blip.data, SoundFormat_8Bit, s_blip.len,
+                             (u16)(RATE * ratio[note] / 256), 70, 64, false, 0);
+    if (id >= 0) {
+        ids[nids % 16] = id;
+        nids++;
+    }
+}
 
 void sound_stop_all(void)
 {
