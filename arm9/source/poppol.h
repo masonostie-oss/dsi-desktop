@@ -13,7 +13,7 @@
 #ifndef POPPOL_H__
 #define POPPOL_H__
 
-#define PP_TEXT_MAX 200
+#define PP_TEXT_MAX 320
 #define PP_LINE_MAX 48
 #define PP_NSUGGEST 3
 
@@ -40,6 +40,8 @@ typedef struct {
     int game;
     int nsuggest;
     char suggest[PP_NSUGGEST][PP_LINE_MAX];
+    char id[24];        // the fact entry that matched best ("" if none)
+    int score;          // how well it matched, 0-1000 (720+ = sure)
 } pp_reply_t;
 
 // What the desktop tells PopPol about itself.
@@ -58,7 +60,8 @@ int pp_init(const pp_host_t *host, const char *dir);
 // Re-reads the game list for typo fixing (after Arcade refreshes).
 void pp_refresh_names(void);
 
-// Answers one typed question.
+// Answers one typed question. An entry with several say: lines answers
+// with one of them at random (stories, jokes).
 void pp_ask(const char *question, pp_reply_t *out);
 
 // Fixes typos in place against PopPol's word list (exported for tests).

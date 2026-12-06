@@ -18,6 +18,7 @@ volatile bool exit_loop = false;
 // Command words shared with arm9/source/main.c: keep the two copies in sync.
 #define IPC_CMD_MASK 0x7F000000u
 #define IPC_CMD_PING 0x01000000u
+#define IPC_CMD_LED  0x02000000u   // bits 8-15: which light, bit 0: on
 #define IPC_ACK_FLAG 0x80000000u
 #define IPC_CH       FIFO_USER_01
 
@@ -44,10 +45,42 @@ static void time_handler(int bytes, void *userdata)
     }
 }
 
+// PopPol's talk light gets its own slot, so a ping never pushes it out.
+static volatile u32 pending_led = 0;
+
 static void ipc_handler(u32 value, void *userdata)
 {
     (void)userdata;
-    pending_cmd = value;
+    if ((value & IPC_CMD_MASK) == IPC_CMD_LED)
+        pending_led = value;
+    else
+        pending_cmd = value;
+}
+
+// DSi lights driven by the power management chip (I2C): 1 = wireless light,
+// 2 = camera light, 3 = power light (blinks). The old value is put back when
+// the light goes off.
+static void set_talk_light(u32 cmd)
+{
+    static int saved_kind = 0;
+    static u8 saved = 0;
+    int kind = (cmd >> 8) & 0xFF, on = cmd & 1;
+    if (!isDSiMode() || kind < 1 || kind > 3) return;
+    if (kind == 3) {
+        ledBlink(on ? LED_BLINK_FAST : LED_ALWAYS_ON);
+        return;
+    }
+    u8 reg = kind == 1 ? I2CREGPM_WIFILED : I2CREGPM_CAMLED;
+    if (on) {
+        if (saved_kind != kind) {
+            saved = i2cReadRegister(I2C_PM, reg);
+            saved_kind = kind;
+        }
+        i2cWriteRegister(I2C_PM, reg, 1);
+    } else if (saved_kind == kind) {
+        i2cWriteRegister(I2C_PM, reg, saved);
+        saved_kind = 0;
+    }
 }
 
 void power_button_callback(void)
@@ -118,6 +151,12 @@ int main(int argc, char *argv[])
             // write the RTC chip, then reload libnds' running clock from it
             if (rtcTimeAndDateSet(&t) == 0)
                 resyncClock();
+        }
+
+        u32 led = pending_led;
+        if (led != 0) {
+            pending_led = 0;
+            set_talk_light(led);
         }
 
         u32 cmd = pending_cmd;
