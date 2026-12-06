@@ -258,10 +258,13 @@ static void set_finder_msg(const char *s)
 }
 
 // ---------------------------------------------------------------- notes text
+// room for any cwd (255) + "/" + file name (255), so paths are never cut short
+#define PATH_LEN 520
+
 #define NOTE_MAX 16384
 static char note[NOTE_MAX + 1];
 static int note_len = 0;
-static char note_path[300] = "";   // empty = unsaved new note
+static char note_path[PATH_LEN] = "";   // empty = unsaved new note
 static int note_scroll = 0;        // first visible line
 static int note_follow = 1;        // keep the cursor line in view
 
@@ -747,7 +750,7 @@ static Window *open_window(const char *title)
 
 static void open_text_file(const char *name)
 {
-    char path[300];
+    char path[PATH_LEN];
     path_in_cwd(path, sizeof(path), name);
     if (note_load(path))
         open_window("NOTES");
@@ -773,7 +776,7 @@ typedef struct {
     u32 a7_src, a7_dst, a7_size, a7_entry;
 } LaunchDesc;
 
-static char nds_path[300] = "";
+static char nds_path[PATH_LEN] = "";
 static NdsInfo nds_info;
 static LaunchDesc launch_desc;
 static int nds_valid = 0;    // a header was read and nds_info/nds_path are set
@@ -789,7 +792,7 @@ static u32 rd32(const u8 *b, int off)
 // Read-only: nothing is loaded or run. This is the first step of the launcher.
 static void show_nds_info(const char *name)
 {
-    char path[300];
+    char path[PATH_LEN];
     path_in_cwd(path, sizeof(path), name);
 
     nds_valid = 0;
@@ -997,7 +1000,7 @@ static void ask_delete(int idx)
 
 static void do_delete(void)
 {
-    char path[300];
+    char path[PATH_LEN];
     path_in_cwd(path, sizeof(path), confirm_name);
 
     int ok = confirm_dir ? (rmdir(confirm_name) == 0) : (unlink(confirm_name) == 0);
