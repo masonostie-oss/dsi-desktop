@@ -8,10 +8,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include <nds/arm9/cache.h>
-#include <nds/arm9/cp15.h>
 #include "icons.h"
-#include "loader_bin.h"   // generated from loader/loader.S (the ARM7 loader blob)
+#include "launch.h"        // .nds staging and hand-off (launch.c)
 
 #define W 256
 #define H 192
@@ -179,7 +177,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C2a"
+#define BUILD_TAG "C3"
 
 static void draw_link_status(void)
 {
@@ -597,28 +595,19 @@ static void open_text_file(const char *name)
 }
 
 // ---------------------------------------------------------------- launcher staging
-// The launcher copies the target's ARM9 and ARM7 binaries into a staging area at
-// the top of the DSi's 16 MB of RAM, clear of every destination address. In this
-// step nothing is run: it only checks that the files can be read and placed.
-#define STAGE_BASE 0x02C00000u
-#define STAGE_END  0x02FF0000u   // stay clear of the bootstub area at 0x02FF4000
+// Double-click an .nds to see its header in Notes. X then stages it (launch.c
+// copies its binaries into a staging area at the top of the DSi's RAM, nothing
+// runs), and R, or X a second time, hands off to it.
 
 typedef struct {
     u32 a9_off, a9_ent, a9_ram, a9_sz;
     u32 a7_off, a7_ent, a7_ram, a7_sz;
 } NdsInfo;
 
-// What a later step will hand to the ARM7 loader.
-typedef struct {
-    u32 a9_src, a9_dst, a9_size, a9_entry;
-    u32 a7_src, a7_dst, a7_size, a7_entry;
-} LaunchDesc;
-
 static char nds_path[200] = "";
 static NdsInfo nds_info;
-static LaunchDesc launch_desc;
 static int nds_valid = 0;    // a header was read and nds_info/nds_path are set
-static int nds_staged = 0;   // launch_desc describes data sitting in staging
+static int nds_staged = 0;   // launch.c holds this program in staging
 
 static u32 rd32(const u8 *b, int off)
 {
@@ -678,141 +667,27 @@ static void show_nds_info(const char *name)
     set_status("NDS INFO");
 }
 
-// Copy the ARM9 and ARM7 binaries of the last inspected .nds into staging.
-// Returns NULL on success, or a short message (it has to fit the Notes status).
+// Stage the last inspected .nds. Returns NULL on success, or a short message.
 static const char *stage_nds(void)
 {
-    if (!nds_valid) return "NO NDS SELECTED";
-    if (!isDSiMode()) return "NEEDS DSI MODE";
-
-    const NdsInfo *n = &nds_info;
-    if (n->a9_sz == 0 || n->a7_sz == 0) return "BAD HEADER";
-
-    // Destinations must be in main RAM, below the staging area, so that
-    // copying them into place later can never overwrite data not yet copied.
-    u32 a9_end = n->a9_ram + n->a9_sz;
-    u32 a7_end = n->a7_ram + n->a7_sz;
-    if (n->a9_ram < 0x02000000u || a9_end < n->a9_ram || a9_end > STAGE_BASE)
-        return "A9 DEST BAD";
-    if (n->a7_ram < 0x02000000u || a7_end < n->a7_ram || a7_end > STAGE_BASE)
-        return "A7 DEST BAD";
-    if (n->a9_ram < a7_end && n->a7_ram < a9_end)
-        return "DEST OVERLAP";
-
-    u32 cap = STAGE_END - STAGE_BASE;
-    if (n->a9_sz > cap || n->a7_sz > cap) return "TOO BIG";
-    u32 a9_stage = STAGE_BASE;
-    u32 a7_stage = (a9_stage + n->a9_sz + 31u) & ~31u;
-    if (a7_stage + n->a7_sz > STAGE_END) return "TOO BIG";
-
-    FILE *f = fopen(nds_path, "rb");
-    if (!f) return "OPEN FAILED";
-
-    const char *err = NULL;
-    if (fseek(f, (long)n->a9_off, SEEK_SET) != 0 ||
-        fread((void *)(uintptr_t)a9_stage, 1, n->a9_sz, f) != n->a9_sz)
-        err = "A9 READ FAILED";
-    else if (fseek(f, (long)n->a7_off, SEEK_SET) != 0 ||
-             fread((void *)(uintptr_t)a7_stage, 1, n->a7_sz, f) != n->a7_sz)
-        err = "A7 READ FAILED";
-    fclose(f);
-
     nds_staged = 0;
-    if (err) return err;
-
-    // Make sure the data is in RAM, not only in the ARM9 data cache.
-    DC_FlushRange((void *)(uintptr_t)a9_stage, a7_stage + n->a7_sz - a9_stage);
-
-    launch_desc = (LaunchDesc){ a9_stage, n->a9_ram, n->a9_sz, n->a9_ent,
-                                a7_stage, n->a7_ram, n->a7_sz, n->a7_ent };
+    if (!nds_valid) return "NO NDS SELECTED";
+    launch_result_t r = launch_stage(nds_path);
+    if (r != LAUNCH_OK) return launch_result_str(r);
     nds_staged = 1;
     return NULL;
 }
 
 // ---------------------------------------------------------------- launcher hand-off
-// Same protocol libnds uses for "exit to loader", written from the BlocksDS
-// documentation of it. The ARM9 puts a tiny ARM7 loader (loader/loader.S) in
-// VRAM C, makes the ARM7 soft-reset into it and parks in ITCM. The loader
-// copies the staged binaries over RAM, writes the ARM9 entry point at
-// 0x02FFFE24 to release the ARM9, and jumps to the new ARM7 entry point.
-
-#define HW_IME          (*(volatile u32 *)0x04000208)
-#define HW_IPC_SYNC     (*(volatile u16 *)0x04000180)
-#define HW_IPC_FIFO_CR  (*(volatile u16 *)0x04000184)
-#define HW_IPC_FIFO_TX  (*(volatile u32 *)0x04000188)
-#define HW_EXMEMCNT     (*(volatile u16 *)0x04000204)
-#define HW_VRAMCNT_C    (*(volatile u8  *)0x04000242)
-#define BIOS_ARM9_BOOT  (*(volatile u32 *)0x02FFFE24)
-#define BIOS_ARM7_BOOT  (*(volatile u32 *)0x02FFFE34)
-
-#define LOADER_VRAM_LCD 0x06840000u   // VRAM C seen by the ARM9 in LCD mode
-#define FIFO_RESET_ARM7 0x0C04000Cu   // "ARM9 requests ARM7 reset" word
-
-// Runs from ITCM, so nothing below depends on main RAM once the ARM7 starts
-// overwriting it. It never returns.
-ITCM_CODE __attribute__((noreturn)) static void launch_tail(void)
-{
-    HW_IME = 0;
-
-    DC_FlushAll();
-    DC_InvalidateAll();
-    IC_InvalidateAll();
-    CP15_MPUDisable();
-
-    // Hand VRAM C to the ARM7 at 0x06000000 and give it the card slots.
-    HW_VRAMCNT_C = 0x80 | 2;
-    HW_EXMEMCNT |= (1 << 11) | (1 << 7);
-
-    // The ARM7 will soft-reset into the loader; the ARM9 waits for the loader
-    // to write its entry point here.
-    BIOS_ARM7_BOOT = 0x06000000;
-    BIOS_ARM9_BOOT = 0;
-
-    while (HW_IPC_FIFO_CR & 2)       // TX FIFO full
-        ;
-    HW_IPC_FIFO_TX = FIFO_RESET_ARM7;
-
-    // Sync with the ARM7 so that both CPUs leave at the same time.
-    while ((HW_IPC_SYNC & 0xF) != 1)
-        ;
-    HW_IPC_SYNC = 0x100;
-    while ((HW_IPC_SYNC & 0xF) != 0)
-        ;
-    HW_IPC_SYNC = 0;
-
-    u32 entry;
-    while ((entry = BIOS_ARM9_BOOT) == 0)
-        ;
-    ((void (*)(void))entry)();
-
-    while (1)
-        ;
-}
-
-// Returns only if something stopped the launch (with a short message).
+// launch_go() does not return on success. While it runs, the white of both
+// screens changes colour to show how far it got (see launch.h):
+// red, yellow, green, cyan, blue, magenta. The colour it stops on is the step
+// that failed.
 static const char *launch_staged(void)
 {
     if (!nds_staged) return "STAGE FIRST";
-    if (!isDSiMode()) return "NEEDS DSI MODE";
-    if (loader_bin_size < 4 || loader_bin_size > 0x1000) return "LOADER SIZE BAD";
-
-    // Put the loader and its descriptor in VRAM C. VRAM only takes 16/32-bit
-    // writes, so copy word by word.
-    HW_VRAMCNT_C = 0x80;                      // LCD mode: 0x06840000
-    volatile u32 *dst = (volatile u32 *)LOADER_VRAM_LCD;
-    u32 words = (loader_bin_size + 3) / 4;
-    for (u32 i = 0; i < words; i++) {
-        u32 w;
-        memcpy(&w, loader_bin + i * 4, 4);
-        dst[i] = w;
-    }
-
-    // The descriptor sits right after the first (branch) instruction.
-    const u32 *desc = (const u32 *)&launch_desc;
-    for (u32 i = 0; i < 8; i++)
-        dst[1 + i] = desc[i];
-
-    launch_tail();
+    launch_result_t r = launch_go(NULL);
+    return launch_result_str(r);
 }
 
 // ---------------------------------------------------------------- cursor
@@ -1035,11 +910,14 @@ int main(void)
             mode = (mode == MODE_KEYS) ? MODE_PAD : MODE_KEYS;
         if (down & KEY_START) exit(0);
         if (down & KEY_Y) ping_arm7();
-        if (down & KEY_X) {
+        // X stages the inspected .nds; once it is staged, X or R launches it
+        // (X as well because some worn R buttons don't always register).
+        int want_launch = (down & KEY_R) || ((down & KEY_X) && nds_staged);
+        if ((down & KEY_X) && !want_launch) {
             const char *e = stage_nds();
-            set_status(e ? e : "STAGED OK");
+            set_status(e ? e : "READY: X OR R");
         }
-        if (down & KEY_R) {
+        if (want_launch && launch_wait == 0) {
             if (!nds_staged) {
                 set_status("STAGE FIRST");
             } else {
