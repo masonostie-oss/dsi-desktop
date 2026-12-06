@@ -93,10 +93,11 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 
 ## Roadmap
 
-- Launch `.nds` files from the browser
-- Working menu bar
-- Moving the text cursor in Notes, word wrap
-- PopPol: a small on-device model (plan: PopPol for DSi doc), Web, Spaces, MP3 in Listen
+- PopPol: the trained model inside the desktop (for questions the facts don't cover), help inside Notebook, push-to-talk with the mic, and a general PopPol that isn't personalised, for other people
+- Capture: a camera app (Camera is still "coming soon")
+- Add-on apps loaded from the SD card
+- MP3 in Listen; Gemini and real https (needs TLS)
+- Moving the text cursor in Notebook, word wrap
 - Shaded icons
 
 ## License
