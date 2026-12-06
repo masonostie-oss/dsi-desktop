@@ -6,6 +6,7 @@ export BLOCKSDS			?= /opt/blocksds/core
 export BLOCKSDSEXT		?= /opt/blocksds/external
 
 export WONDERFUL_TOOLCHAIN	?= /opt/wonderful
+ARM_NONE_EABI_PATH	?= $(WONDERFUL_TOOLCHAIN)/toolchain/gcc-arm-none-eabi/bin/
 
 # User config
 # ===========
@@ -55,6 +56,14 @@ endif
 ARM9DIR		:= arm9
 ARM7DIR		:= arm7
 
+# ARM7 loader (runs from VRAM, embedded into the ARM9 binary)
+# -----------------------------------------------------------
+
+LOADERDIR	:= loader
+LOADERELF	:= build/loader.elf
+LOADERBIN	:= build/loaderbin/loader.bin
+PREFIX		:= $(ARM_NONE_EABI_PATH)arm-none-eabi-
+
 # Build artfacts
 # --------------
 
@@ -63,7 +72,7 @@ ROM		:= $(NAME).nds
 # Targets
 # -------
 
-.PHONY: all clean arm9 arm7 dldipatch sdimage
+.PHONY: all clean arm9 arm7 loader dldipatch sdimage
 
 all: $(ROM)
 
@@ -73,7 +82,20 @@ clean:
 	$(V)$(MAKE) -f Makefile.arm7 clean --no-print-directory
 	$(V)$(RM) $(ROM) build $(SDIMAGE) compile_commands.json
 
-arm9:
+loader: $(LOADERBIN)
+
+$(LOADERELF): $(LOADERDIR)/loader.S $(LOADERDIR)/loader.ld
+	@echo "  AS.L    $<"
+	@mkdir -p $(@D)
+	$(V)$(PREFIX)gcc -marm -mcpu=arm7tdmi -nostdlib -nostartfiles -ffreestanding \
+		-Wl,--build-id=none -T $(LOADERDIR)/loader.ld -o $@ $(LOADERDIR)/loader.S
+
+$(LOADERBIN): $(LOADERELF)
+	@echo "  OBJCOPY $@"
+	@mkdir -p $(@D)
+	$(V)$(PREFIX)objcopy -O binary $< $@
+
+arm9: loader
 	$(V)+$(MAKE) -f Makefile.arm9 COMPDB=$(COMPDB) --no-print-directory
 
 arm7:

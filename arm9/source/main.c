@@ -8,7 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <nds/arm9/cache.h>
+#include <nds/arm9/cp15.h>
 #include "icons.h"
+#include "loader_bin.h"   // generated from loader/loader.S (the ARM7 loader blob)
 
 #define W 256
 #define H 192
@@ -144,6 +147,67 @@ static void set_status(const char *s)
     memcpy(status_msg, s, n);
     status_msg[n] = 0;
     status_until = frame + 120;
+}
+
+// ---------------------------------------------------------------- ARM7 link test
+// Stage B test: Y sends a PING over the FIFO and the ARM7 core answers with an
+// ack carrying the same counter. The command words are duplicated in
+// arm7/source/main.c, so keep the two copies in sync.
+#define IPC_CMD_PING 0x01000000u
+#define IPC_ACK_FLAG 0x80000000u
+#define IPC_CH       FIFO_USER_01
+
+static volatile u32 ping_acked = 0;   // last counter the ARM7 acknowledged
+static u32 ping_sent = 0;             // last counter we sent (0 = none yet)
+static int ping_sent_frame = -1000;
+
+// Runs in interrupt context: only record the answer.
+static void arm7_reply(u32 value, void *userdata)
+{
+    (void)userdata;
+    if (value & IPC_ACK_FLAG)
+        ping_acked = value & 0xFFFFu;
+}
+
+static void ping_arm7(void)
+{
+    ping_sent = (ping_sent + 1) & 0xFFFFu;
+    if (ping_sent == 0) ping_sent = 1;
+    ping_sent_frame = frame;
+    fifoSendValue32(IPC_CH, IPC_CMD_PING | ping_sent);
+}
+
+// Shown in the top-right of the menu bar so it is obvious which build is
+// running. Bump it whenever a step is delivered.
+#define BUILD_TAG "C2a"
+
+static void draw_link_status(void)
+{
+    char buf[24];
+
+    text(W - text_w(BUILD_TAG) - 4, 3, BUILD_TAG, BLACK);
+
+    // The latest status message (SAVED, STAGED OK, errors...) is also shown in
+    // the menu bar, so it is visible whichever window is open.
+    if (frame < status_until) {
+        char shown[16];
+        size_t n = strlen(status_msg);
+        if (n > sizeof(shown) - 1) n = sizeof(shown) - 1;
+        memcpy(shown, status_msg, n);
+        shown[n] = 0;
+        text(120, 3, shown, BLACK);
+    }
+
+    if (ping_sent == 0) return;
+
+    if (ping_acked == ping_sent)
+        snprintf(buf, sizeof(buf), "ARM7 OK %u", (unsigned)ping_acked);
+    else if (frame - ping_sent_frame > 60)
+        snprintf(buf, sizeof(buf), "NO REPLY");
+    else
+        snprintf(buf, sizeof(buf), "PING");
+
+    text(W - text_w(buf) - text_w(BUILD_TAG) - 10, 3, buf, BLACK);
 }
 
 // ---------------------------------------------------------------- notes text
@@ -296,6 +360,17 @@ static int is_txt(const char *name)
            (e[1] == 't' || e[1] == 'T') &&
            (e[2] == 'x' || e[2] == 'X') &&
            (e[3] == 't' || e[3] == 'T');
+}
+
+static int is_nds(const char *name)
+{
+    size_t n = strlen(name);
+    if (n < 5) return 0;
+    const char *e = name + n - 4;
+    return e[0] == '.' &&
+           (e[1] == 'n' || e[1] == 'N') &&
+           (e[2] == 'd' || e[2] == 'D') &&
+           (e[3] == 's' || e[3] == 'S');
 }
 
 // ---------------------------------------------------------------- window
@@ -521,6 +596,225 @@ static void open_text_file(const char *name)
     note_load(path);
 }
 
+// ---------------------------------------------------------------- launcher staging
+// The launcher copies the target's ARM9 and ARM7 binaries into a staging area at
+// the top of the DSi's 16 MB of RAM, clear of every destination address. In this
+// step nothing is run: it only checks that the files can be read and placed.
+#define STAGE_BASE 0x02C00000u
+#define STAGE_END  0x02FF0000u   // stay clear of the bootstub area at 0x02FF4000
+
+typedef struct {
+    u32 a9_off, a9_ent, a9_ram, a9_sz;
+    u32 a7_off, a7_ent, a7_ram, a7_sz;
+} NdsInfo;
+
+// What a later step will hand to the ARM7 loader.
+typedef struct {
+    u32 a9_src, a9_dst, a9_size, a9_entry;
+    u32 a7_src, a7_dst, a7_size, a7_entry;
+} LaunchDesc;
+
+static char nds_path[200] = "";
+static NdsInfo nds_info;
+static LaunchDesc launch_desc;
+static int nds_valid = 0;    // a header was read and nds_info/nds_path are set
+static int nds_staged = 0;   // launch_desc describes data sitting in staging
+
+static u32 rd32(const u8 *b, int off)
+{
+    return (u32)b[off] | ((u32)b[off + 1] << 8) |
+           ((u32)b[off + 2] << 16) | ((u32)b[off + 3] << 24);
+}
+
+// Read the header of an .nds file and show a short report in the Notes window.
+// Read-only: nothing is loaded or run. This is the first step of the launcher.
+static void show_nds_info(const char *name)
+{
+    char path[200];
+    size_t cl = strlen(cwd_str);
+    const char *sep = (cl > 0 && cwd_str[cl - 1] == '/') ? "" : "/";
+    snprintf(path, sizeof(path), "%s%s%s", cwd_str, sep, name);
+
+    nds_valid = 0;
+    nds_staged = 0;
+
+    u8 h[0x40];
+    FILE *f = fopen(path, "rb");
+    if (!f) { set_status("OPEN FAILED"); return; }
+    size_t n = fread(h, 1, sizeof(h), f);
+    fclose(f);
+    if (n < sizeof(h)) { set_status("NOT AN NDS"); return; }
+
+    unsigned unit = h[0x12];
+    const char *unit_s = unit == 0x00 ? "DS" :
+                         unit == 0x02 ? "DS/DSI" :
+                         unit == 0x03 ? "DSI ONLY" : "?";
+
+    u32 a9_ent = rd32(h, 0x24), a9_ram = rd32(h, 0x28), a9_sz = rd32(h, 0x2C);
+    u32 a7_ent = rd32(h, 0x34), a7_ram = rd32(h, 0x38), a7_sz = rd32(h, 0x3C);
+
+    const char *a7_where = (a7_ram >= 0x02000000u && a7_ram < 0x03000000u) ? "MAIN" :
+                           (a7_ram >= 0x03000000u && a7_ram < 0x04000000u) ? "IWRAM" :
+                           "OTHER";
+
+    memcpy(nds_path, path, sizeof(nds_path));
+    nds_info = (NdsInfo){ rd32(h, 0x20), a9_ent, a9_ram, a9_sz,
+                          rd32(h, 0x30), a7_ent, a7_ram, a7_sz };
+    nds_valid = 1;
+
+    open_window("NOTES");
+    note_path[0] = 0;
+    int len = snprintf(note, NOTE_MAX + 1,
+                       "%.27s\nUNIT %02X %s\nA9 %08lX ENT %08lX\nA9 SIZE %08lX\n"
+                       "A7 %08lX ENT %08lX\nA7 SIZE %08lX\nA7 RAM: %s\n",
+                       name, unit, unit_s,
+                       (unsigned long)a9_ram, (unsigned long)a9_ent,
+                       (unsigned long)a9_sz,
+                       (unsigned long)a7_ram, (unsigned long)a7_ent,
+                       (unsigned long)a7_sz, a7_where);
+    if (len < 0) len = 0;
+    if (len > NOTE_MAX) len = NOTE_MAX;
+    note_len = len;
+    set_status("NDS INFO");
+}
+
+// Copy the ARM9 and ARM7 binaries of the last inspected .nds into staging.
+// Returns NULL on success, or a short message (it has to fit the Notes status).
+static const char *stage_nds(void)
+{
+    if (!nds_valid) return "NO NDS SELECTED";
+    if (!isDSiMode()) return "NEEDS DSI MODE";
+
+    const NdsInfo *n = &nds_info;
+    if (n->a9_sz == 0 || n->a7_sz == 0) return "BAD HEADER";
+
+    // Destinations must be in main RAM, below the staging area, so that
+    // copying them into place later can never overwrite data not yet copied.
+    u32 a9_end = n->a9_ram + n->a9_sz;
+    u32 a7_end = n->a7_ram + n->a7_sz;
+    if (n->a9_ram < 0x02000000u || a9_end < n->a9_ram || a9_end > STAGE_BASE)
+        return "A9 DEST BAD";
+    if (n->a7_ram < 0x02000000u || a7_end < n->a7_ram || a7_end > STAGE_BASE)
+        return "A7 DEST BAD";
+    if (n->a9_ram < a7_end && n->a7_ram < a9_end)
+        return "DEST OVERLAP";
+
+    u32 cap = STAGE_END - STAGE_BASE;
+    if (n->a9_sz > cap || n->a7_sz > cap) return "TOO BIG";
+    u32 a9_stage = STAGE_BASE;
+    u32 a7_stage = (a9_stage + n->a9_sz + 31u) & ~31u;
+    if (a7_stage + n->a7_sz > STAGE_END) return "TOO BIG";
+
+    FILE *f = fopen(nds_path, "rb");
+    if (!f) return "OPEN FAILED";
+
+    const char *err = NULL;
+    if (fseek(f, (long)n->a9_off, SEEK_SET) != 0 ||
+        fread((void *)(uintptr_t)a9_stage, 1, n->a9_sz, f) != n->a9_sz)
+        err = "A9 READ FAILED";
+    else if (fseek(f, (long)n->a7_off, SEEK_SET) != 0 ||
+             fread((void *)(uintptr_t)a7_stage, 1, n->a7_sz, f) != n->a7_sz)
+        err = "A7 READ FAILED";
+    fclose(f);
+
+    nds_staged = 0;
+    if (err) return err;
+
+    // Make sure the data is in RAM, not only in the ARM9 data cache.
+    DC_FlushRange((void *)(uintptr_t)a9_stage, a7_stage + n->a7_sz - a9_stage);
+
+    launch_desc = (LaunchDesc){ a9_stage, n->a9_ram, n->a9_sz, n->a9_ent,
+                                a7_stage, n->a7_ram, n->a7_sz, n->a7_ent };
+    nds_staged = 1;
+    return NULL;
+}
+
+// ---------------------------------------------------------------- launcher hand-off
+// Same protocol libnds uses for "exit to loader", written from the BlocksDS
+// documentation of it. The ARM9 puts a tiny ARM7 loader (loader/loader.S) in
+// VRAM C, makes the ARM7 soft-reset into it and parks in ITCM. The loader
+// copies the staged binaries over RAM, writes the ARM9 entry point at
+// 0x02FFFE24 to release the ARM9, and jumps to the new ARM7 entry point.
+
+#define HW_IME          (*(volatile u32 *)0x04000208)
+#define HW_IPC_SYNC     (*(volatile u16 *)0x04000180)
+#define HW_IPC_FIFO_CR  (*(volatile u16 *)0x04000184)
+#define HW_IPC_FIFO_TX  (*(volatile u32 *)0x04000188)
+#define HW_EXMEMCNT     (*(volatile u16 *)0x04000204)
+#define HW_VRAMCNT_C    (*(volatile u8  *)0x04000242)
+#define BIOS_ARM9_BOOT  (*(volatile u32 *)0x02FFFE24)
+#define BIOS_ARM7_BOOT  (*(volatile u32 *)0x02FFFE34)
+
+#define LOADER_VRAM_LCD 0x06840000u   // VRAM C seen by the ARM9 in LCD mode
+#define FIFO_RESET_ARM7 0x0C04000Cu   // "ARM9 requests ARM7 reset" word
+
+// Runs from ITCM, so nothing below depends on main RAM once the ARM7 starts
+// overwriting it. It never returns.
+ITCM_CODE __attribute__((noreturn)) static void launch_tail(void)
+{
+    HW_IME = 0;
+
+    DC_FlushAll();
+    DC_InvalidateAll();
+    IC_InvalidateAll();
+    CP15_MPUDisable();
+
+    // Hand VRAM C to the ARM7 at 0x06000000 and give it the card slots.
+    HW_VRAMCNT_C = 0x80 | 2;
+    HW_EXMEMCNT |= (1 << 11) | (1 << 7);
+
+    // The ARM7 will soft-reset into the loader; the ARM9 waits for the loader
+    // to write its entry point here.
+    BIOS_ARM7_BOOT = 0x06000000;
+    BIOS_ARM9_BOOT = 0;
+
+    while (HW_IPC_FIFO_CR & 2)       // TX FIFO full
+        ;
+    HW_IPC_FIFO_TX = FIFO_RESET_ARM7;
+
+    // Sync with the ARM7 so that both CPUs leave at the same time.
+    while ((HW_IPC_SYNC & 0xF) != 1)
+        ;
+    HW_IPC_SYNC = 0x100;
+    while ((HW_IPC_SYNC & 0xF) != 0)
+        ;
+    HW_IPC_SYNC = 0;
+
+    u32 entry;
+    while ((entry = BIOS_ARM9_BOOT) == 0)
+        ;
+    ((void (*)(void))entry)();
+
+    while (1)
+        ;
+}
+
+// Returns only if something stopped the launch (with a short message).
+static const char *launch_staged(void)
+{
+    if (!nds_staged) return "STAGE FIRST";
+    if (!isDSiMode()) return "NEEDS DSI MODE";
+    if (loader_bin_size < 4 || loader_bin_size > 0x1000) return "LOADER SIZE BAD";
+
+    // Put the loader and its descriptor in VRAM C. VRAM only takes 16/32-bit
+    // writes, so copy word by word.
+    HW_VRAMCNT_C = 0x80;                      // LCD mode: 0x06840000
+    volatile u32 *dst = (volatile u32 *)LOADER_VRAM_LCD;
+    u32 words = (loader_bin_size + 3) / 4;
+    for (u32 i = 0; i < words; i++) {
+        u32 w;
+        memcpy(&w, loader_bin + i * 4, 4);
+        dst[i] = w;
+    }
+
+    // The descriptor sits right after the first (branch) instruction.
+    const u32 *desc = (const u32 *)&launch_desc;
+    for (u32 i = 0; i < 8; i++)
+        dst[1 + i] = desc[i];
+
+    launch_tail();
+}
+
 // ---------------------------------------------------------------- cursor
 static const u8 cursor_mask[11] = {
     0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE, 0xF0, 0xD0, 0x88, 0x08
@@ -682,6 +976,7 @@ static void render_top(int cx, int cy, int sel)
     text(42, 3, "EDIT", BLACK);
     text(64, 3, "VIEW", BLACK);
     text(86, 3, "SPECIAL", BLACK);
+    draw_link_status();
 
     for (int i = 0; i < NUM_ICONS; i++)
         draw_icon_with_label(&icons[i], i == sel);
@@ -718,11 +1013,13 @@ int main(void)
         }
     }
     build_keys();
+    fifoSetValue32Handler(IPC_CH, arm7_reply, NULL);
 
     int mode = MODE_KEYS;
     int cx = W / 2, cy = H / 2;
     int sel = -1;
 
+    int launch_wait = 0;   // frames to wait after R so "LAUNCHING" is seen
     int dragging = 0, drag_dx = 0, drag_dy = 0;
     int last_icon = -1, last_click_frame = -1000;
     int last_row = -1, last_row_frame = -1000;
@@ -737,6 +1034,23 @@ int main(void)
         if (down & KEY_SELECT)
             mode = (mode == MODE_KEYS) ? MODE_PAD : MODE_KEYS;
         if (down & KEY_START) exit(0);
+        if (down & KEY_Y) ping_arm7();
+        if (down & KEY_X) {
+            const char *e = stage_nds();
+            set_status(e ? e : "STAGED OK");
+        }
+        if (down & KEY_R) {
+            if (!nds_staged) {
+                set_status("STAGE FIRST");
+            } else {
+                set_status("LAUNCHING");
+                launch_wait = 3;
+            }
+        }
+        if (launch_wait > 0 && --launch_wait == 0) {
+            const char *e = launch_staged();   // does not return on success
+            if (e) set_status(e);
+        }
 
         // ---- stylus
         int pressed_key = -1;
@@ -817,6 +1131,8 @@ int main(void)
                                     enter_dir(name);
                                 else if (is_txt(name))
                                     open_text_file(name);
+                                else if (is_nds(name))
+                                    show_nds_info(name);
                                 last_row = -1;
                             } else {
                                 fsel = idx;

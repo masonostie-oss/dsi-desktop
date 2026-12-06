@@ -26,6 +26,9 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 | SELECT                | Switch between Keys and Pad                          |
 | A / B                 | Scroll the file list down / up                       |
 | START                 | Exit back to TWiLight Menu++                         |
+| Y                     | Test the ARM9-to-ARM7 link (menu bar shows ARM7 OK)  |
+| X                     | After opening an .nds info: copy it into RAM         |
+| R                     | After X: launch it (experimental, self-launch test)  |
 
 ## Building
 
@@ -48,6 +51,7 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 - `arm9/source/main.c`: the desktop, input, Notes and file browser
 - `arm9/source/icons.h`: the 11x11 icons as one `u16` per row (bit 10 is the leftmost pixel)
 - `arm7/source/main.c`: the ARM7 core, based on the BlocksDS `rom_combined` template (Zlib license, copyright header kept). It is a separate file so a loader can be added on this side later.
+- `loader/loader.S`, `loader/loader.ld`: the tiny ARM7 loader that copies a staged program into place (built by the Makefile and embedded into the ARM9 binary)
 - `Makefile`, `Makefile.arm9`, `Makefile.arm7`: the combined build, also adapted from the BlocksDS template (CC0)
 
 ## Roadmap

@@ -7,12 +7,28 @@
 //
 // Based on the default ARM7 core from the BlocksDS "rom_combined" template.
 // Change for dsi-desktop: the dswifi parts were removed because the desktop
-// doesn't use WiFi. This is the starting point for the launcher's ARM7 side.
+// doesn't use WiFi. A FIFO ping/ack was added to test the ARM9 -> ARM7
+// command path, which is the starting point for the launcher's ARM7 side.
 
 #include <nds.h>
 #include <maxmod7.h>
 
 volatile bool exit_loop = false;
+
+// Command words shared with arm9/source/main.c: keep the two copies in sync.
+#define IPC_CMD_MASK 0x7F000000u
+#define IPC_CMD_PING 0x01000000u
+#define IPC_ACK_FLAG 0x80000000u
+#define IPC_CH       FIFO_USER_01
+
+// The FIFO handler only records the command; the main loop acts on it.
+static volatile u32 pending_cmd = 0; // 0 = nothing pending
+
+static void ipc_handler(u32 value, void *userdata)
+{
+    (void)userdata;
+    pending_cmd = value;
+}
 
 void power_button_callback(void)
 {
@@ -45,6 +61,7 @@ int main(int argc, char *argv[])
 
     installSoundFIFO();
     installSystemFIFO(); // Sleep mode, storage, firmware...
+    fifoSetValue32Handler(IPC_CH, ipc_handler, NULL);
     if (isDSiMode())
         installCameraFIFO();
 
@@ -72,6 +89,14 @@ int main(int argc, char *argv[])
 
         if ((keys_pressed & key_mask) == key_mask)
             exit_loop = true;
+
+        u32 cmd = pending_cmd;
+        if (cmd != 0)
+        {
+            pending_cmd = 0;
+            if ((cmd & IPC_CMD_MASK) == IPC_CMD_PING)
+                fifoSendValue32(IPC_CH, IPC_ACK_FLAG | (cmd & 0xFFFFu));
+        }
 
         swiWaitForVBlank();
     }
