@@ -1,4 +1,5 @@
-// DSi desktop - Notes can save/open .txt files on the SD card.
+// DSi desktop - up to two windows, Notes with long text, SD browser with trash,
+// and the experimental .nds launcher (X stages, R hands off).
 // Both screens are 256x192 8-bit bitmaps with 2 colors, drawn via back buffers.
 
 #include <nds.h>
@@ -38,39 +39,57 @@ static void rect(int x, int y, int w, int h, u8 c)
             px(x + i, y + j, c);
 }
 
+static void frame_rect(int x, int y, int w, int h, u8 c)
+{
+    rect(x, y, w, 1, c);
+    rect(x, y + h - 1, w, 1, c);
+    rect(x, y, 1, h, c);
+    rect(x + w - 1, y, 1, h, c);
+}
+
 static int in_rect(int x, int y, int rx, int ry, int rw, int rh)
 {
     return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
 }
 
 // ---------------------------------------------------------------- font
-// 3x5 font. Each row is 3 bits, bit 2 = left pixel.
-// Order: A-Z, 0-9, '.', '-', '_', ':', '/'
-static const u8 font[41][5] = {
-    {2,5,7,5,5}, {6,5,6,5,6}, {3,4,4,4,3}, {6,5,5,5,6}, {7,4,6,4,7}, // A-E
-    {7,4,6,4,4}, {3,4,5,5,3}, {5,5,7,5,5}, {7,2,2,2,7}, {1,1,1,5,2}, // F-J
-    {5,5,6,5,5}, {4,4,4,4,7}, {5,7,7,5,5}, {6,5,5,5,5}, {2,5,5,5,2}, // K-O
-    {6,5,6,4,4}, {2,5,5,7,3}, {6,5,6,5,5}, {3,4,2,1,6}, {7,2,2,2,2}, // P-T
-    {5,5,5,5,7}, {5,5,5,5,2}, {5,5,7,7,5}, {5,5,2,5,5}, {5,5,2,2,2}, // U-Y
-    {7,1,2,4,7},                                                      // Z
-    {7,5,5,5,7}, {2,6,2,2,7}, {6,1,2,4,7}, {6,1,2,1,6}, {5,5,7,1,1}, // 0-4
-    {7,4,6,1,6}, {3,4,7,5,7}, {7,1,2,2,2}, {7,5,7,5,7}, {7,5,7,1,6}, // 5-9
-    {0,0,0,0,2}, {0,0,7,0,0}, {0,0,0,0,7}, {0,2,0,2,0}, {1,1,2,4,4}, // . - _ : /
+// 3x5 font with a descender row, covering printable ASCII (32-126).
+// Each row is 3 bits, bit 2 = left pixel. Row 5 is only used below the
+// baseline by g j p q y , ;
+#define FONT_ROWS 6
+static const u8 font[95][FONT_ROWS] = {
+    {0,0,0,0,0,0}, {2,2,2,0,2,0}, {5,5,0,0,0,0}, {5,7,5,7,5,0}, // space ! " #
+    {3,6,7,3,6,0}, {5,1,2,4,5,0}, {6,6,7,5,3,0}, {2,2,0,0,0,0}, // $ % & '
+    {1,2,2,2,1,0}, {4,2,2,2,4,0}, {0,5,2,5,0,0}, {0,2,7,2,0,0}, // ( ) * +
+    {0,0,0,0,2,4}, {0,0,7,0,0,0}, {0,0,0,0,2,0}, {1,1,2,4,4,0}, // , - . /
+    {7,5,5,5,7,0}, {2,6,2,2,7,0}, {6,1,2,4,7,0}, {6,1,2,1,6,0}, // 0-3
+    {5,5,7,1,1,0}, {7,4,6,1,6,0}, {3,4,7,5,7,0}, {7,1,2,2,2,0}, // 4-7
+    {7,5,7,5,7,0}, {7,5,7,1,6,0},                               // 8 9
+    {0,2,0,2,0,0}, {0,2,0,2,4,0}, {1,2,4,2,1,0}, {0,7,0,7,0,0}, // : ; < =
+    {4,2,1,2,4,0}, {6,1,2,0,2,0}, {2,5,7,4,3,0},                // > ? @
+    {2,5,7,5,5,0}, {6,5,6,5,6,0}, {3,4,4,4,3,0}, {6,5,5,5,6,0}, // A-D
+    {7,4,6,4,7,0}, {7,4,6,4,4,0}, {3,4,5,5,3,0}, {5,5,7,5,5,0}, // E-H
+    {7,2,2,2,7,0}, {1,1,1,5,2,0}, {5,5,6,5,5,0}, {4,4,4,4,7,0}, // I-L
+    {5,7,7,5,5,0}, {6,5,5,5,5,0}, {2,5,5,5,2,0}, {6,5,6,4,4,0}, // M-P
+    {2,5,5,7,3,0}, {6,5,6,5,5,0}, {3,4,2,1,6,0}, {7,2,2,2,2,0}, // Q-T
+    {5,5,5,5,7,0}, {5,5,5,5,2,0}, {5,5,7,7,5,0}, {5,5,2,5,5,0}, // U-X
+    {5,5,2,2,2,0}, {7,1,2,4,7,0},                               // Y Z
+    {6,4,4,4,6,0}, {4,4,2,1,1,0}, {3,1,1,1,3,0}, {2,5,0,0,0,0}, // [ \ ] ^
+    {0,0,0,0,7,0}, {4,2,0,0,0,0},                               // _ `
+    {0,6,3,5,7,0}, {4,6,5,5,6,0}, {0,3,4,4,3,0}, {1,3,5,5,3,0}, // a-d
+    {0,3,5,6,3,0}, {1,2,7,2,2,0}, {0,3,5,5,3,6}, {4,6,5,5,5,0}, // e-h
+    {2,0,2,2,2,0}, {1,0,1,1,1,6}, {4,5,6,6,5,0}, {6,2,2,2,7,0}, // i-l
+    {0,7,7,7,5,0}, {0,6,5,5,5,0}, {0,2,5,5,2,0}, {0,6,5,5,6,4}, // m-p
+    {0,3,5,5,3,1}, {0,3,4,4,4,0}, {0,3,6,3,6,0}, {2,7,2,2,3,0}, // q-t
+    {0,5,5,5,3,0}, {0,5,5,7,2,0}, {0,5,7,7,7,0}, {0,5,2,2,5,0}, // u-x
+    {0,5,5,3,1,6}, {0,7,3,6,7,0},                               // y z
+    {3,2,6,2,3,0}, {2,2,2,2,2,0}, {6,2,3,2,6,0}, {0,3,6,0,0,0}, // { | } ~
 };
 
 static int glyph_index(char ch)
 {
-    if (ch >= 'a' && ch <= 'z') ch -= 32;
-    if (ch >= 'A' && ch <= 'Z') return ch - 'A';
-    if (ch >= '0' && ch <= '9') return 26 + (ch - '0');
-    switch (ch) {
-        case '.': return 36;
-        case '-': return 37;
-        case '_': return 38;
-        case ':': return 39;
-        case '/': return 40;
-    }
-    return -1;
+    if (ch < 32 || ch > 126) return -1;
+    return ch - 32;
 }
 
 static int text_w_s(const char *s, int sc)
@@ -79,20 +98,35 @@ static int text_w_s(const char *s, int sc)
     return n ? n * 4 * sc - sc : 0;
 }
 
+static void char_s(int x, int y, char ch, u8 c, int sc)
+{
+    int g = glyph_index(ch);
+    if (g <= 0) return; // unknown or space
+    for (int j = 0; j < FONT_ROWS; j++)
+        for (int i = 0; i < 3; i++)
+            if ((font[g][j] >> (2 - i)) & 1)
+                rect(x + i * sc, y + j * sc, sc, sc, c);
+}
+
 static void text_s(int x, int y, const char *s, u8 c, int sc)
 {
-    for (; *s; s++, x += 4 * sc) {
-        int g = glyph_index(*s);
-        if (g < 0) continue;
-        for (int j = 0; j < 5; j++)
-            for (int i = 0; i < 3; i++)
-                if ((font[g][j] >> (2 - i)) & 1)
-                    rect(x + i * sc, y + j * sc, sc, sc, c);
-    }
+    for (; *s; s++, x += 4 * sc)
+        char_s(x, y, *s, c, sc);
 }
 
 static int  text_w(const char *s)                   { return text_w_s(s, 1); }
 static void text(int x, int y, const char *s, u8 c) { text_s(x, y, s, c, 1); }
+
+// Copy at most max_chars of s into out (size outsz).
+static void clip_copy(char *out, size_t outsz, const char *s, int max_chars)
+{
+    size_t n = strlen(s);
+    if (max_chars < 0) max_chars = 0;
+    if (n > (size_t)max_chars) n = (size_t)max_chars;
+    if (n > outsz - 1) n = outsz - 1;
+    memcpy(out, s, n);
+    out[n] = 0;
+}
 
 // ---------------------------------------------------------------- icons
 static void blit_icon(const u16 *icon, int x, int y, int invert)
@@ -110,6 +144,7 @@ typedef struct {
     int x, y;
 } Icon;
 
+#define ICON_TRASH 1
 static const Icon icons[] = {
     { icon_hdd,    "SD CARD", W - ICON_W - 10, MENU_H + 8 },
     { icon_trash,  "TRASH",   W - ICON_W - 10, H - ICON_H - 14 },
@@ -119,6 +154,11 @@ static const Icon icons[] = {
     { icon_sound,  "SOUND",   12, MENU_H + 92 },
 };
 #define NUM_ICONS ((int)(sizeof(icons) / sizeof(icons[0])))
+
+static int icon_hit(int i, int x, int y)
+{
+    return in_rect(x, y, icons[i].x - 2, icons[i].y - 2, ICON_W + 4, ICON_H + 12);
+}
 
 static void draw_icon_with_label(const Icon *ic, int selected)
 {
@@ -142,10 +182,7 @@ static int status_until = 0;
 
 static void set_status(const char *s)
 {
-    size_t n = strlen(s);
-    if (n > sizeof(status_msg) - 1) n = sizeof(status_msg) - 1;
-    memcpy(status_msg, s, n);
-    status_msg[n] = 0;
+    clip_copy(status_msg, sizeof(status_msg), s, (int)sizeof(status_msg));
     status_until = frame + 120;
 }
 
@@ -179,7 +216,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C2a"
+#define BUILD_TAG "V1a"
 
 static void draw_link_status(void)
 {
@@ -210,11 +247,23 @@ static void draw_link_status(void)
     text(W - text_w(buf) - text_w(BUILD_TAG) - 10, 3, buf, BLACK);
 }
 
+// small status message shown in the SD card window
+static char finder_msg[32] = "";
+static int finder_msg_until = 0;
+
+static void set_finder_msg(const char *s)
+{
+    clip_copy(finder_msg, sizeof(finder_msg), s, (int)sizeof(finder_msg));
+    finder_msg_until = frame + 120;
+}
+
 // ---------------------------------------------------------------- notes text
-#define NOTE_MAX 255
+#define NOTE_MAX 16384
 static char note[NOTE_MAX + 1];
 static int note_len = 0;
-static char note_path[200] = "";   // empty = unsaved new note
+static char note_path[300] = "";   // empty = unsaved new note
+static int note_scroll = 0;        // first visible line
+static int note_follow = 1;        // keep the cursor line in view
 
 static void note_type(char c)
 {
@@ -223,7 +272,10 @@ static void note_type(char c)
     } else if (note_len < NOTE_MAX) {
         note[note_len++] = c;
         note[note_len] = 0;
+    } else {
+        set_status("NOTE IS FULL");
     }
+    note_follow = 1;
 }
 
 static void note_new(void)
@@ -231,6 +283,8 @@ static void note_new(void)
     note_len = 0;
     note[0] = 0;
     note_path[0] = 0;
+    note_scroll = 0;
+    note_follow = 1;
     set_status("NEW NOTE");
 }
 
@@ -259,31 +313,36 @@ static void note_save(void)
 
 static int note_load(const char *path)
 {
+    static char buf[NOTE_MAX + 1];
+
     FILE *f = fopen(path, "rb");
     if (!f) { set_status("OPEN FAILED"); return 0; }
 
-    char buf[NOTE_MAX + 1];
-    size_t n = fread(buf, 1, NOTE_MAX, f);
+    // Read one byte past the limit so a file that doesn't fit is refused
+    // instead of being cut short (and then saved back truncated).
+    size_t n = fread(buf, 1, NOTE_MAX + 1, f);
     fclose(f);
+    if (n > NOTE_MAX) { set_status("FILE TOO BIG"); return 0; }
 
     note_len = 0;
     for (size_t i = 0; i < n; i++) {
-        if (buf[i] == '\r') continue;                   // drop Windows CRs
-        if (buf[i] == '\n' || (buf[i] >= 32 && buf[i] < 127))
-            note[note_len++] = buf[i];
+        char c = buf[i];
+        if (c == '\r') continue;                        // drop Windows CRs
+        if (c == '\t') c = ' ';
+        if (c == '\n' || (c >= 32 && c < 127))
+            note[note_len++] = c;
     }
     note[note_len] = 0;
+    note_scroll = 0;
+    note_follow = 0;   // show the top of the file
 
-    size_t pl = strlen(path);
-    if (pl > sizeof(note_path) - 1) pl = sizeof(note_path) - 1;
-    memcpy(note_path, path, pl);
-    note_path[pl] = 0;
+    clip_copy(note_path, sizeof(note_path), path, (int)sizeof(note_path));
     return 1;
 }
 
 // ---------------------------------------------------------------- file browser
 #define MAX_ENTS 128
-#define NAME_MAX_LEN 40
+#define NAME_MAX_LEN 256
 
 typedef struct {
     char name[NAME_MAX_LEN];
@@ -294,7 +353,7 @@ static Ent ents[MAX_ENTS];
 static int nents = 0;
 static int fscroll = 0;
 static int fsel = -1;
-static char cwd_str[160] = "";
+static char cwd_str[256] = "";
 
 static int at_root(void)
 {
@@ -307,10 +366,8 @@ static int at_root(void)
 static void add_ent(const char *name, int dir)
 {
     if (nents >= MAX_ENTS) return;
-    size_t n = strlen(name);
-    if (n > NAME_MAX_LEN - 1) n = NAME_MAX_LEN - 1;
-    memcpy(ents[nents].name, name, n);
-    ents[nents].name[n] = 0;
+    if (strlen(name) > NAME_MAX_LEN - 1) return; // can't hold it, so don't show a wrong name
+    strcpy(ents[nents].name, name);
     ents[nents].dir = (u8)dir;
     nents++;
 }
@@ -373,37 +430,60 @@ static int is_nds(const char *name)
            (e[3] == 's' || e[3] == 'S');
 }
 
-// ---------------------------------------------------------------- window
+// "<cwd>/<name>" into out.
+static void path_in_cwd(char *out, size_t outsz, const char *name)
+{
+    size_t cl = strlen(cwd_str);
+    const char *sep = (cl > 0 && cwd_str[cl - 1] == '/') ? "" : "/";
+    snprintf(out, outsz, "%s%s%s", cwd_str, sep, name);
+}
+
+// ---------------------------------------------------------------- windows
+// Up to MAX_WINS windows. wins[nwins - 1] is the front one.
 typedef struct {
-    int open;
     int x, y, w, h;
     const char *title;
 } Window;
 
+#define MAX_WINS 2
 #define TITLE_H 11
 #define ROW_H 8
 
-static Window win = { 0, 60, 40, 130, 90, "" };
+static Window wins[MAX_WINS];
+static int nwins = 0;
 
-static int win_is_finder(void)
+static Window *front_win(void) { return nwins ? &wins[nwins - 1] : NULL; }
+
+static int find_win(const char *title)
 {
-    return win.open && strcmp(win.title, "SD CARD") == 0;
+    for (int i = 0; i < nwins; i++)
+        if (strcmp(wins[i].title, title) == 0) return i;
+    return -1;
 }
 
-static int win_is_notes(void)
+static int is_finder(const Window *wn) { return strcmp(wn->title, "SD CARD") == 0; }
+static int is_notes(const Window *wn)  { return strcmp(wn->title, "NOTES") == 0; }
+
+static void bring_to_front(int i)
 {
-    return win.open && strcmp(win.title, "NOTES") == 0;
+    Window t = wins[i];
+    for (; i < nwins - 1; i++) wins[i] = wins[i + 1];
+    wins[nwins - 1] = t;
 }
 
-static int finder_list_y(void) { return win.y + TITLE_H + 12; }
-static int finder_rows(void)   { return (win.h - TITLE_H - 12 - 4) / ROW_H; }
-
-static void finder_clamp_scroll(void)
+static void close_win(int i)
 {
-    int max = nents - finder_rows();
-    if (max < 0) max = 0;
-    if (fscroll > max) fscroll = max;
-    if (fscroll < 0) fscroll = 0;
+    for (; i < nwins - 1; i++) wins[i] = wins[i + 1];
+    nwins--;
+}
+
+// Topmost window under (x, y), or -1.
+static int win_at(int x, int y)
+{
+    for (int i = nwins - 1; i >= 0; i--)
+        if (in_rect(x, y, wins[i].x, wins[i].y, wins[i].w, wins[i].h))
+            return i;
+    return -1;
 }
 
 static void draw_arrow_box(int bx, int by, int up)
@@ -413,6 +493,30 @@ static void draw_arrow_box(int bx, int by, int up)
     for (int r = 0; r < 4; r++) {
         int row = up ? (by + 3 + r) : (by + 6 - r);
         rect(bx + 4 - r, row, 2 * r + 2, 1, BLACK);
+    }
+}
+
+// ---- SD card window
+static int finder_list_y(const Window *wn) { return wn->y + TITLE_H + 12; }
+static int finder_rows(const Window *wn)   { return (wn->h - TITLE_H - 12 - 4) / ROW_H; }
+
+static void finder_clamp_scroll(const Window *wn)
+{
+    int max = nents - finder_rows(wn);
+    if (max < 0) max = 0;
+    if (fscroll > max) fscroll = max;
+    if (fscroll < 0) fscroll = 0;
+}
+
+static void draw_small_file_icon(int x, int y, int dir, u8 fg, u8 bg)
+{
+    if (dir) {
+        rect(x, y, 3, 1, fg);
+        rect(x, y + 1, 7, 5, fg);
+        rect(x + 1, y + 2, 5, 3, bg);
+    } else {
+        rect(x + 1, y, 5, 6, fg);
+        rect(x + 2, y + 1, 3, 4, bg);
     }
 }
 
@@ -426,14 +530,20 @@ static void draw_finder_body(const Window *wn)
     }
 
     int max_chars = (w - 12) / 4;
-    int len = (int)strlen(cwd_str);
-    const char *shown = cwd_str;
-    if (len > max_chars) shown = cwd_str + (len - max_chars);
-    text(x + 6, y + TITLE_H + 3, shown, BLACK);
+    char line[64];
+    if (frame < finder_msg_until) {
+        clip_copy(line, sizeof(line), finder_msg, max_chars);
+    } else {
+        int len = (int)strlen(cwd_str);
+        const char *shown = cwd_str;
+        if (len > max_chars) shown = cwd_str + (len - max_chars);
+        clip_copy(line, sizeof(line), shown, max_chars);
+    }
+    text(x + 6, y + TITLE_H + 3, line, BLACK);
     rect(x, y + TITLE_H + 10, w, 1, BLACK);
 
-    int list_y = finder_list_y();
-    int rows = finder_rows();
+    int list_y = finder_list_y(wn);
+    int rows = finder_rows(wn);
     int name_chars = (w - 16 - 15) / 4;
 
     for (int i = 0; i < rows; i++) {
@@ -445,22 +555,10 @@ static void draw_finder_body(const Window *wn)
         u8 bg = sel ? BLACK : WHITE;
 
         rect(x + 2, ry, w - 16, ROW_H, bg);
+        draw_small_file_icon(x + 5, ry + 1, ents[idx].dir, fg, bg);
 
-        if (ents[idx].dir) {
-            rect(x + 5, ry + 1, 3, 1, fg);
-            rect(x + 5, ry + 2, 7, 5, fg);
-            rect(x + 6, ry + 3, 5, 3, bg);
-        } else {
-            rect(x + 6, ry + 1, 5, 6, fg);
-            rect(x + 7, ry + 2, 3, 4, bg);
-        }
-
-        char buf[NAME_MAX_LEN];
-        size_t n = strlen(ents[idx].name);
-        if (n > NAME_MAX_LEN - 1) n = NAME_MAX_LEN - 1;
-        memcpy(buf, ents[idx].name, n);
-        buf[n] = 0;
-        if (name_chars > 0 && name_chars < NAME_MAX_LEN) buf[name_chars] = 0;
+        char buf[64];
+        clip_copy(buf, sizeof(buf), ents[idx].name, name_chars);
         text(x + 15, ry + 1, buf, fg);
     }
 
@@ -471,13 +569,48 @@ static void draw_finder_body(const Window *wn)
     draw_arrow_box(x + w - 12, list_y + rows * ROW_H - 10, 0);
 }
 
-// Notes window buttons (positions relative to the window)
+// ---- Notes window
+// Buttons (positions relative to the window)
 #define NB_Y_FROM_BOTTOM 12
 #define NB_H 9
 #define NB_SAVE_X 6
 #define NB_SAVE_W 26
 #define NB_NEW_X 36
 #define NB_NEW_W 22
+
+#define NOTE_ROW_H 7
+
+static int notes_cols(const Window *wn) { return (wn->w - 16 - 12) / 4; }
+static int notes_rows(const Window *wn) { return (wn->h - TITLE_H - 22) / NOTE_ROW_H; }
+static int notes_text_y(const Window *wn) { return wn->y + TITLE_H + 4; }
+
+// Line number that character i (or the cursor, when i == note_len) is on.
+static int note_line_of(int upto, int cols)
+{
+    int col = 0, row = 0;
+    for (int i = 0; i < upto; i++) {
+        if (note[i] == '\n') { col = 0; row++; continue; }
+        if (col >= cols) { col = 0; row++; }
+        col++;
+    }
+    if (col >= cols) row++; // cursor wraps after a full line
+    return row;
+}
+
+static void notes_clamp_scroll(const Window *wn)
+{
+    int rows = notes_rows(wn);
+    int last = note_line_of(note_len, notes_cols(wn));
+    if (note_follow) {
+        int want = last - rows + 1;
+        if (note_scroll < want) note_scroll = want;
+        if (note_scroll > last) note_scroll = last;
+    }
+    int max = last - rows + 1;
+    if (max < 0) max = 0;
+    if (note_scroll > max) note_scroll = max;
+    if (note_scroll < 0) note_scroll = 0;
+}
 
 static void draw_button(int x, int y, int w, const char *label)
 {
@@ -494,26 +627,36 @@ static const char *file_name_of(const char *path)
 
 static void draw_notes_body(const Window *wn)
 {
-    int cols = (wn->w - 16) / 4;
-    int rows = (wn->h - TITLE_H - 22) / 7;
-    int bx = wn->x + 8;
-    int by = wn->y + TITLE_H + 5;
+    int cols = notes_cols(wn);
+    int rows = notes_rows(wn);
+    int bx = wn->x + 6;
+    int by = notes_text_y(wn);
+
+    notes_clamp_scroll(wn);
 
     int col = 0, row = 0;
     for (int i = 0; i <= note_len; i++) {
-        if (i == note_len) {
-            if ((frame >> 4) & 1)
-                rect(bx + col * 4, by + row * 7 + 5, 3, 1, BLACK);
-            break;
-        }
-        char c = note[i];
+        char c = (i < note_len) ? note[i] : 0;
         if (c == '\n') { col = 0; row++; continue; }
         if (col >= cols) { col = 0; row++; }
-        if (row >= rows) break;
-        char s[2] = { c, 0 };
-        text(bx + col * 4, by + row * 7, s, BLACK);
+        int vr = row - note_scroll;
+        if (vr >= rows) break;
+        if (vr >= 0) {
+            if (i == note_len) {
+                if ((frame >> 4) & 1)
+                    rect(bx + col * 4, by + vr * NOTE_ROW_H, 1, 6, BLACK);
+            } else {
+                char_s(bx + col * 4, by + vr * NOTE_ROW_H, c, BLACK, 1);
+            }
+        }
         col++;
     }
+
+    // scroll arrows on the right
+    int ay = wn->y + TITLE_H + 2;
+    int ah = rows * NOTE_ROW_H;
+    draw_arrow_box(wn->x + wn->w - 12, ay, 1);
+    draw_arrow_box(wn->x + wn->w - 12, ay + ah - 10, 0);
 
     // button row
     int ty = wn->y + wn->h - NB_Y_FROM_BOTTOM;
@@ -525,75 +668,91 @@ static void draw_notes_body(const Window *wn)
     const char *msg = (frame < status_until) ? status_msg
                     : (note_path[0] ? file_name_of(note_path) : "UNSAVED");
     char shown[24];
-    size_t n = strlen(msg);
-    int fit = (wn->w - (NB_NEW_X + NB_NEW_W + 12)) / 4;
-    if (fit < 1) fit = 1;
-    if (fit > (int)sizeof(shown) - 1) fit = (int)sizeof(shown) - 1;
-    if ((int)n > fit) n = (size_t)fit;
-    memcpy(shown, msg, n);
-    shown[n] = 0;
+    clip_copy(shown, sizeof(shown), msg, (wn->w - (NB_NEW_X + NB_NEW_W + 12)) / 4);
     text(wn->x + NB_NEW_X + NB_NEW_W + 6, ty + 2, shown, BLACK);
 }
 
-static void draw_window(const Window *wn)
+static void draw_trash_body(const Window *wn)
 {
-    if (!wn->open) return;
+    text(wn->x + 8, wn->y + TITLE_H + 8, "DRAG A FILE FROM", BLACK);
+    text(wn->x + 8, wn->y + TITLE_H + 16, "SD CARD ONTO THE", BLACK);
+    text(wn->x + 8, wn->y + TITLE_H + 24, "TRASH TO DELETE IT.", BLACK);
+}
+
+static void draw_window(const Window *wn, int active)
+{
     int x = wn->x, y = wn->y, w = wn->w, h = wn->h;
 
     rect(x + 2, y + 2, w, h, BLACK);
     rect(x, y, w, h, WHITE);
-    rect(x, y, w, 1, BLACK);
-    rect(x, y + h - 1, w, 1, BLACK);
-    rect(x, y, 1, h, BLACK);
-    rect(x + w - 1, y, 1, h, BLACK);
-
-    for (int s = 2; s <= 8; s += 2)
-        rect(x + 1, y + s, w - 2, 1, BLACK);
+    frame_rect(x, y, w, h, BLACK);
     rect(x, y + TITLE_H - 1, w, 1, BLACK);
 
-    rect(x + 5, y + 1, 9, 9, WHITE);
-    rect(x + 6, y + 2, 7, 7, BLACK);
-    rect(x + 7, y + 3, 5, 5, WHITE);
+    // only the front window gets stripes and a close box, like the Mac
+    if (active) {
+        for (int s = 2; s <= 8; s += 2)
+            rect(x + 1, y + s, w - 2, 1, BLACK);
+        rect(x + 5, y + 1, 9, 9, WHITE);
+        rect(x + 6, y + 2, 7, 7, BLACK);
+        rect(x + 7, y + 3, 5, 5, WHITE);
+    }
 
     int tw = text_w(wn->title);
     int tx = x + (w - tw) / 2;
     rect(tx - 3, y + 1, tw + 6, 9, WHITE);
     text(tx, y + 3, wn->title, BLACK);
 
-    if (strcmp(wn->title, "NOTES") == 0)
+    if (is_notes(wn))
         draw_notes_body(wn);
-    else if (strcmp(wn->title, "SD CARD") == 0)
+    else if (is_finder(wn))
         draw_finder_body(wn);
+    else if (strcmp(wn->title, "TRASH") == 0)
+        draw_trash_body(wn);
     else
         text(x + 8, y + TITLE_H + 8, "COMING SOON", BLACK);
 }
 
-static void open_window(const char *title)
+// Open (or bring forward) the window with this title. When MAX_WINS are
+// already open, the back one closes to make room.
+static Window *open_window(const char *title)
 {
-    win.open = 1;
-    win.title = title;
-    win.x = 40;
-    win.y = 30;
-    if (strcmp(title, "SD CARD") == 0) {
-        win.w = 170;
-        win.h = 120;
-        if (sd_ok) load_dir();
-    } else {
-        win.w = 130;
-        win.h = 90;
+    int i = find_win(title);
+    if (i >= 0) {
+        bring_to_front(i);
+        return front_win();
     }
+
+    if (nwins == MAX_WINS) close_win(0);
+
+    // place a new window offset from the one already open
+    Window *wn = &wins[nwins++];
+    wn->title = title;
+    wn->x = (nwins == 1) ? 40 : 56;
+    wn->y = (nwins == 1) ? 30 : 44;
+    if (is_finder(wn)) {
+        wn->w = 170;
+        wn->h = 120;
+        if (sd_ok) load_dir();
+    } else if (is_notes(wn)) {
+        wn->w = 150;
+        wn->h = 100;
+    } else {
+        wn->w = 130;
+        wn->h = 90;
+    }
+    if (wn->x + wn->w > W) wn->x = W - wn->w;
+    if (wn->y + wn->h > H) wn->y = H - wn->h;
+    return wn;
 }
 
-// Build "<cwd>/<n>" and open it in Notes.
 static void open_text_file(const char *name)
 {
-    char path[200];
-    size_t cl = strlen(cwd_str);
-    const char *sep = (cl > 0 && cwd_str[cl - 1] == '/') ? "" : "/";
-    snprintf(path, sizeof(path), "%s%s%s", cwd_str, sep, name);
-
-    open_window("NOTES");
-    note_load(path);
+    char path[300];
+    path_in_cwd(path, sizeof(path), name);
+    if (note_load(path))
+        open_window("NOTES");
+    else
+        set_finder_msg(status_msg); // say why it didn't open
 }
 
 // ---------------------------------------------------------------- launcher staging
@@ -614,7 +773,7 @@ typedef struct {
     u32 a7_src, a7_dst, a7_size, a7_entry;
 } LaunchDesc;
 
-static char nds_path[200] = "";
+static char nds_path[300] = "";
 static NdsInfo nds_info;
 static LaunchDesc launch_desc;
 static int nds_valid = 0;    // a header was read and nds_info/nds_path are set
@@ -630,10 +789,8 @@ static u32 rd32(const u8 *b, int off)
 // Read-only: nothing is loaded or run. This is the first step of the launcher.
 static void show_nds_info(const char *name)
 {
-    char path[200];
-    size_t cl = strlen(cwd_str);
-    const char *sep = (cl > 0 && cwd_str[cl - 1] == '/') ? "" : "/";
-    snprintf(path, sizeof(path), "%s%s%s", cwd_str, sep, name);
+    char path[300];
+    path_in_cwd(path, sizeof(path), name);
 
     nds_valid = 0;
     nds_staged = 0;
@@ -657,7 +814,7 @@ static void show_nds_info(const char *name)
                            (a7_ram >= 0x03000000u && a7_ram < 0x04000000u) ? "IWRAM" :
                            "OTHER";
 
-    memcpy(nds_path, path, sizeof(nds_path));
+    clip_copy(nds_path, sizeof(nds_path), path, (int)sizeof(nds_path));
     nds_info = (NdsInfo){ rd32(h, 0x20), a9_ent, a9_ram, a9_sz,
                           rd32(h, 0x30), a7_ent, a7_ram, a7_sz };
     nds_valid = 1;
@@ -675,6 +832,8 @@ static void show_nds_info(const char *name)
     if (len < 0) len = 0;
     if (len > NOTE_MAX) len = NOTE_MAX;
     note_len = len;
+    note_scroll = 0;
+    note_follow = 0;
     set_status("NDS INFO");
 }
 
@@ -815,6 +974,78 @@ static const char *launch_staged(void)
     launch_tail();
 }
 
+// ---------------------------------------------------------------- trash
+static int confirm_open = 0;        // "delete this?" dialog is showing
+static char confirm_name[NAME_MAX_LEN];
+static int confirm_dir = 0;
+
+#define DLG_W 200
+#define DLG_H 60
+#define DLG_X ((W - DLG_W) / 2)
+#define DLG_Y ((H - DLG_H) / 2 + 4)
+#define DLG_BTN_W 40
+#define DLG_BTN_Y (DLG_Y + DLG_H - 15)
+#define DLG_CANCEL_X (DLG_X + DLG_W - 2 * DLG_BTN_W - 16)
+#define DLG_DELETE_X (DLG_X + DLG_W - DLG_BTN_W - 8)
+
+static void ask_delete(int idx)
+{
+    strcpy(confirm_name, ents[idx].name);
+    confirm_dir = ents[idx].dir;
+    confirm_open = 1;
+}
+
+static void do_delete(void)
+{
+    char path[300];
+    path_in_cwd(path, sizeof(path), confirm_name);
+
+    int ok = confirm_dir ? (rmdir(confirm_name) == 0) : (unlink(confirm_name) == 0);
+    if (!ok) {
+        set_finder_msg(confirm_dir ? "FOLDER NOT EMPTY" : "DELETE FAILED");
+        return;
+    }
+
+    // the open note no longer has a file behind it
+    if (note_path[0] && strcmp(note_path, path) == 0) {
+        note_path[0] = 0;
+        set_status("FILE DELETED");
+    }
+
+    int keep = fscroll;
+    load_dir();
+    fscroll = keep;
+    int f = find_win("SD CARD");
+    if (f >= 0) finder_clamp_scroll(&wins[f]);
+    set_finder_msg("DELETED");
+}
+
+static void draw_confirm(void)
+{
+    rect(DLG_X + 2, DLG_Y + 2, DLG_W, DLG_H, BLACK);
+    rect(DLG_X, DLG_Y, DLG_W, DLG_H, WHITE);
+    frame_rect(DLG_X, DLG_Y, DLG_W, DLG_H, BLACK);
+    frame_rect(DLG_X + 2, DLG_Y + 2, DLG_W - 4, DLG_H - 4, BLACK);
+
+    // trash icon on the left, like an alert box
+    blit_icon(icon_trash, DLG_X + 10, DLG_Y + 10, 0);
+
+    char line[72];
+    int fit = (DLG_W - 40) / 4;
+    snprintf(line, sizeof(line), "DELETE %s", confirm_dir ? "THE FOLDER" : "THE FILE");
+    text(DLG_X + 30, DLG_Y + 10, line, BLACK);
+
+    char nm[64];
+    clip_copy(nm, sizeof(nm), confirm_name, fit - 3);
+    snprintf(line, sizeof(line), "\"%s\"?", nm);
+    text(DLG_X + 30, DLG_Y + 18, line, BLACK);
+    text(DLG_X + 30, DLG_Y + 28, "THIS CAN'T BE UNDONE.", BLACK);
+
+    draw_button(DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, "CANCEL");
+    draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "DELETE");
+    frame_rect(DLG_DELETE_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
+}
+
 // ---------------------------------------------------------------- cursor
 static const u8 cursor_mask[11] = {
     0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE, 0xF0, 0xD0, 0x88, 0x08
@@ -834,60 +1065,80 @@ static void draw_cursor(int cx, int cy)
                 px(cx + i, cy + j, BLACK);
 }
 
+// A file being dragged toward the trash: outline + name next to the cursor.
+static void draw_drag_ghost(int cx, int cy, const Ent *e)
+{
+    char nm[20];
+    clip_copy(nm, sizeof(nm), e->name, 16);
+    int w = text_w(nm) + 14;
+    int x = cx + 6, y = cy + 10;
+    if (x + w > W) x = W - w;
+    if (y + 9 > H) y = cy - 12;
+    rect(x, y, w, 9, WHITE);
+    frame_rect(x, y, w, 9, BLACK);
+    draw_small_file_icon(x + 2, y + 2, e->dir, BLACK, WHITE);
+    text(x + 11, y + 2, nm, BLACK);
+}
+
 // ---------------------------------------------------------------- keyboard
 typedef struct {
     int x, y, w, h;
-    char c;            // character typed ('\b' = delete, '\n' = return)
-    const char *label; // NULL = draw c itself
+    char c;            // character typed ('\b' = delete, '\n' = return, KC_SHIFT)
+    char sc;           // character typed with shift
+    const char *label; // NULL = draw the character itself
     int scale;
 } Key;
 
-#define MAX_KEYS 48
+#define KC_SHIFT 1
+
+#define MAX_KEYS 64
 #define KEY_W 24
 #define KEY_H 26
 #define KEY_PITCH_X 25
-#define KEY_PITCH_Y 28
-#define KEY_TOP 18
+#define KEY_PITCH_Y 29
+#define KEY_TOP 14
+#define KEY_UNITS(n) ((n) * KEY_PITCH_X - 1)
 
 static Key keys[MAX_KEYS];
 static int nkeys = 0;
 
-static void add_key(int x, int y, int w, char c, const char *label, int sc)
+// shift: 0 = off, 1 = next key only, 2 = locked (tap shift twice quickly)
+static int shift_state = 0;
+static int shift_tap_frame = -1000;
+
+static void add_key(int x, int y, int w, char c, char sc, const char *label, int scl)
 {
     if (nkeys >= MAX_KEYS) return;
-    keys[nkeys++] = (Key){ x, y, w, KEY_H, c, label, sc };
+    keys[nkeys++] = (Key){ x, y, w, KEY_H, c, sc, label, scl };
 }
 
 static void build_keys(void)
 {
-    static const char *rows[3] = { "1234567890", "QWERTYUIOP", "ASDFGHJKL" };
+    static const char *rows[4]  = { "1234567890", "qwertyuiop", "asdfghjkl;", "zxcvbnm,./" };
+    static const char *srows[4] = { "!@#$%^&*()", "QWERTYUIOP", "ASDFGHJKL:", "ZXCVBNM<>?" };
+    int x0 = (W - KEY_UNITS(10)) / 2;
     nkeys = 0;
 
-    for (int r = 0; r < 3; r++) {
-        int n = (int)strlen(rows[r]);
-        int x0 = (W - (n * KEY_PITCH_X - 1)) / 2;
+    for (int r = 0; r < 4; r++) {
         int y = KEY_TOP + r * KEY_PITCH_Y;
-        for (int i = 0; i < n; i++)
-            add_key(x0 + i * KEY_PITCH_X, y, KEY_W, rows[r][i], NULL, 2);
+        for (int i = 0; i < 10; i++)
+            add_key(x0 + i * KEY_PITCH_X, y, KEY_W, rows[r][i], srows[r][i], NULL, 2);
     }
 
-    {
-        const char *z = "ZXCVBNM";
-        int y = KEY_TOP + 3 * KEY_PITCH_Y;
-        int total = 7 * KEY_PITCH_X + (2 * KEY_PITCH_X - 1);
-        int x0 = (W - total) / 2;
-        for (int i = 0; i < 7; i++)
-            add_key(x0 + i * KEY_PITCH_X, y, KEY_W, z[i], NULL, 2);
-        add_key(x0 + 7 * KEY_PITCH_X, y, 2 * KEY_PITCH_X - 1, '\b', "DEL", 1);
-    }
-
-    {
+    {   // SHIFT ' - = [ ] \ DEL
         int y = KEY_TOP + 4 * KEY_PITCH_Y;
-        int sp_w = 6 * KEY_PITCH_X - 1;
-        int rt_w = 2 * KEY_PITCH_X - 1;
-        int x0 = (W - (sp_w + 1 + rt_w)) / 2;
-        add_key(x0, y, sp_w, ' ', "SPACE", 1);
-        add_key(x0 + sp_w + 1, y, rt_w, '\n', "ENTER", 1);
+        static const char *p = "'-=[]\\", *sp = "\"_+{}|";
+        add_key(x0, y, KEY_UNITS(2), KC_SHIFT, KC_SHIFT, "SHIFT", 1);
+        for (int i = 0; i < 6; i++)
+            add_key(x0 + (2 + i) * KEY_PITCH_X, y, KEY_W, p[i], sp[i], NULL, 2);
+        add_key(x0 + 8 * KEY_PITCH_X, y, KEY_UNITS(2), '\b', '\b', "DEL", 1);
+    }
+
+    {   // ` SPACE ENTER
+        int y = KEY_TOP + 5 * KEY_PITCH_Y;
+        add_key(x0, y, KEY_W, '`', '~', NULL, 2);
+        add_key(x0 + KEY_PITCH_X, y, KEY_UNITS(6), ' ', ' ', "SPACE", 1);
+        add_key(x0 + 7 * KEY_PITCH_X, y, KEY_UNITS(3), '\n', '\n', "ENTER", 1);
     }
 }
 
@@ -899,17 +1150,33 @@ static int key_at(int tx, int ty)
     return -1;
 }
 
+static void press_key(const Key *k)
+{
+    if (k->c == KC_SHIFT) {
+        if (shift_state == 1 && frame - shift_tap_frame < 25)
+            shift_state = 2;
+        else
+            shift_state = shift_state ? 0 : 1;
+        shift_tap_frame = frame;
+        return;
+    }
+    note_type(shift_state ? k->sc : k->c);
+    if (shift_state == 1) shift_state = 0;
+}
+
 static void draw_key(const Key *k, int pressed)
 {
+    int on = pressed || (k->c == KC_SHIFT && shift_state);
     rect(k->x, k->y, k->w, k->h, BLACK);
-    rect(k->x + 1, k->y + 1, k->w - 2, k->h - 2, pressed ? BLACK : WHITE);
+    rect(k->x + 1, k->y + 1, k->w - 2, k->h - 2, on ? BLACK : WHITE);
 
-    char b[2] = { k->c, 0 };
+    char b[2] = { shift_state ? k->sc : k->c, 0 };
     const char *label = k->label ? k->label : b;
+    if (k->c == KC_SHIFT && shift_state == 2) label = "CAPS LOCK";
     int tw = text_w_s(label, k->scale);
     int th = 5 * k->scale;
     text_s(k->x + (k->w - tw) / 2, k->y + (k->h - th) / 2, label,
-           pressed ? WHITE : BLACK, k->scale);
+           on ? WHITE : BLACK, k->scale);
 }
 
 // ---------------------------------------------------------------- modes
@@ -961,6 +1228,17 @@ static void render_bottom(int mode, int cx, int cy, int pressed)
     draw_tabs(mode);
 }
 
+// file drag toward the trash
+static int fdrag_idx = -1;     // row pressed in the SD card list, or -1
+static int fdrag_active = 0;   // moved far enough to count as a drag
+static int fdrag_sx, fdrag_sy;
+
+// The trash icon counts as a drop target only where no window covers it.
+static int over_trash(int x, int y)
+{
+    return icon_hit(ICON_TRASH, x, y) && win_at(x, y) < 0;
+}
+
 static void render_top(int cx, int cy, int sel)
 {
     dst = back_top;
@@ -978,11 +1256,126 @@ static void render_top(int cx, int cy, int sel)
     text(86, 3, "SPECIAL", BLACK);
     draw_link_status();
 
+    int trash_hot = fdrag_active && over_trash(cx, cy);
     for (int i = 0; i < NUM_ICONS; i++)
-        draw_icon_with_label(&icons[i], i == sel);
+        draw_icon_with_label(&icons[i], i == sel || (i == ICON_TRASH && trash_hot));
 
-    draw_window(&win);
+    for (int i = 0; i < nwins; i++)
+        draw_window(&wins[i], i == nwins - 1);
+
+    if (fdrag_active && fdrag_idx >= 0 && fdrag_idx < nents)
+        draw_drag_ghost(cx, cy, &ents[fdrag_idx]);
+
+    if (confirm_open)
+        draw_confirm();
+
     draw_cursor(cx, cy);
+}
+
+// ---------------------------------------------------------------- input
+static int dragging = 0, drag_dx = 0, drag_dy = 0;
+static int last_icon = -1, last_click_frame = -1000;
+static int last_row = -1, last_row_frame = -1000;
+
+static void click_finder(Window *wn, int cx, int cy)
+{
+    if (!sd_ok) return;
+    int ly = finder_list_y(wn);
+    int rows = finder_rows(wn);
+
+    if (in_rect(cx, cy, wn->x + wn->w - 12, ly, 10, 10)) {
+        fscroll--;
+        finder_clamp_scroll(wn);
+    } else if (in_rect(cx, cy, wn->x + wn->w - 12, ly + rows * ROW_H - 10, 10, 10)) {
+        fscroll++;
+        finder_clamp_scroll(wn);
+    } else if (in_rect(cx, cy, wn->x + 2, ly, wn->w - 16, rows * ROW_H)) {
+        int idx = fscroll + (cy - ly) / ROW_H;
+        if (idx >= nents) return;
+        if (idx == last_row && frame - last_row_frame < 25) {
+            char name[NAME_MAX_LEN];
+            strcpy(name, ents[idx].name);
+            last_row = -1;
+            if (ents[idx].dir)
+                enter_dir(name);
+            else if (is_txt(name))
+                open_text_file(name);  // may change wins[], so return now
+            else if (is_nds(name))
+                show_nds_info(name);
+            return;
+        }
+        fsel = idx;
+        last_row = idx;
+        last_row_frame = frame;
+        if (strcmp(ents[idx].name, "..") != 0) {
+            fdrag_idx = idx;           // might become a drag to the trash
+            fdrag_active = 0;
+            fdrag_sx = cx;
+            fdrag_sy = cy;
+        }
+    }
+}
+
+static void click_notes(Window *wn, int cx, int cy)
+{
+    int ty = wn->y + wn->h - NB_Y_FROM_BOTTOM;
+    int ay = wn->y + TITLE_H + 2;
+    int ah = notes_rows(wn) * NOTE_ROW_H;
+
+    if (in_rect(cx, cy, wn->x + NB_SAVE_X, ty, NB_SAVE_W, NB_H))
+        note_save();
+    else if (in_rect(cx, cy, wn->x + NB_NEW_X, ty, NB_NEW_W, NB_H))
+        note_new();
+    else if (in_rect(cx, cy, wn->x + wn->w - 12, ay, 10, 10)) {
+        note_follow = 0;
+        note_scroll--;
+    } else if (in_rect(cx, cy, wn->x + wn->w - 12, ay + ah - 10, 10, 10)) {
+        note_follow = 0;
+        note_scroll++;
+    }
+}
+
+static void click(int cx, int cy, int *sel)
+{
+    if (confirm_open) {
+        if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) {
+            confirm_open = 0;
+            do_delete();
+        } else if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) {
+            confirm_open = 0;
+        }
+        return;
+    }
+
+    int wi = win_at(cx, cy);
+    if (wi >= 0) {
+        int was_front = (wi == nwins - 1);
+        bring_to_front(wi);
+        Window *wn = front_win();
+        // a back window has no close box drawn, so a click there only raises it
+        if (was_front && in_rect(cx, cy, wn->x + 5, wn->y + 1, 9, 9)) {
+            close_win(nwins - 1);
+        } else if (cy < wn->y + TITLE_H) {
+            dragging = 1;
+            drag_dx = cx - wn->x;
+            drag_dy = cy - wn->y;
+        } else if (is_notes(wn)) {
+            click_notes(wn, cx, cy);
+        } else if (is_finder(wn)) {
+            click_finder(wn, cx, cy);
+        }
+        return;
+    }
+
+    int hit = -1;
+    for (int i = 0; i < NUM_ICONS; i++)
+        if (icon_hit(i, cx, cy)) hit = i;
+
+    if (hit >= 0 && hit == last_icon && frame - last_click_frame < 25)
+        open_window(icons[hit].name);
+    last_icon = hit;
+    last_click_frame = frame;
+    *sel = hit;
 }
 
 // ---------------------------------------------------------------- main
@@ -1018,12 +1411,9 @@ int main(void)
     int mode = MODE_KEYS;
     int cx = W / 2, cy = H / 2;
     int sel = -1;
-
-    int launch_wait = 0;   // frames to wait after R so "LAUNCHING" is seen
-    int dragging = 0, drag_dx = 0, drag_dy = 0;
-    int last_icon = -1, last_click_frame = -1000;
-    int last_row = -1, last_row_frame = -1000;
     int touch_started_in_tabs = 0;
+    int held_key = -1, held_frames = 0;
+    int launch_wait = 0;   // frames to wait after R so "LAUNCHING" is seen
 
     while (1) {
         frame++;
@@ -1052,6 +1442,7 @@ int main(void)
             if (e) set_status(e);
         }
 
+
         // ---- stylus
         int pressed_key = -1;
         if (held & KEY_TOUCH) {
@@ -1071,10 +1462,20 @@ int main(void)
                 } else {
                     pressed_key = key_at(t.px, t.py);
                     if ((down & KEY_TOUCH) && pressed_key >= 0)
-                        note_type(keys[pressed_key].c);
+                        press_key(&keys[pressed_key]);
                 }
             }
         }
+
+        // ---- hold DEL to keep deleting
+        if (pressed_key >= 0 && pressed_key == held_key && keys[pressed_key].c == '\b') {
+            held_frames++;
+            if (held_frames > 30 && (held_frames & 3) == 0)
+                note_type('\b');
+        } else {
+            held_frames = 0;
+        }
+        held_key = pressed_key;
 
         // ---- d-pad nudge
         if (held & KEY_LEFT)  cx -= 2;
@@ -1086,92 +1487,47 @@ int main(void)
         if (cy < 0) cy = 0;
         if (cy > H - 1) cy = H - 1;
 
-        // ---- A / B scroll the file list
-        if (win_is_finder()) {
-            if (down & KEY_A) { fscroll++; finder_clamp_scroll(); }
-            if (down & KEY_B) { fscroll--; finder_clamp_scroll(); }
+        // ---- B cancels the delete dialog; otherwise A / B scroll the front window
+        Window *fw = front_win();
+        if (confirm_open) {
+            if (down & KEY_B) confirm_open = 0;
+        } else if (fw && is_finder(fw)) {
+            if (down & KEY_A) { fscroll++; finder_clamp_scroll(fw); }
+            if (down & KEY_B) { fscroll--; finder_clamp_scroll(fw); }
+        } else if (fw && is_notes(fw)) {
+            if (down & KEY_A) { note_follow = 0; note_scroll++; }
+            if (down & KEY_B) { note_follow = 0; note_scroll--; }
         }
 
         // ---- click (L)
-        if (down & KEY_L) {
-            int handled = 0;
+        if (down & KEY_L)
+            click(cx, cy, &sel);
 
-            if (win.open && in_rect(cx, cy, win.x, win.y, win.w, win.h)) {
-                handled = 1;
-                if (in_rect(cx, cy, win.x + 6, win.y + 2, 7, 7)) {
-                    win.open = 0;
-                } else if (cy < win.y + TITLE_H) {
-                    dragging = 1;
-                    drag_dx = cx - win.x;
-                    drag_dy = cy - win.y;
-                } else if (win_is_notes()) {
-                    int ty = win.y + win.h - NB_Y_FROM_BOTTOM;
-                    if (in_rect(cx, cy, win.x + NB_SAVE_X, ty, NB_SAVE_W, NB_H))
-                        note_save();
-                    else if (in_rect(cx, cy, win.x + NB_NEW_X, ty, NB_NEW_W, NB_H))
-                        note_new();
-                } else if (win_is_finder() && sd_ok) {
-                    int ly = finder_list_y();
-                    int rows = finder_rows();
-                    if (in_rect(cx, cy, win.x + win.w - 12, ly, 10, 10)) {
-                        fscroll--;
-                        finder_clamp_scroll();
-                    } else if (in_rect(cx, cy, win.x + win.w - 12,
-                                       ly + rows * ROW_H - 10, 10, 10)) {
-                        fscroll++;
-                        finder_clamp_scroll();
-                    } else if (in_rect(cx, cy, win.x + 2, ly,
-                                       win.w - 16, rows * ROW_H)) {
-                        int idx = fscroll + (cy - ly) / ROW_H;
-                        if (idx < nents) {
-                            if (idx == last_row && frame - last_row_frame < 25) {
-                                char name[NAME_MAX_LEN];
-                                strcpy(name, ents[idx].name);
-                                if (ents[idx].dir)
-                                    enter_dir(name);
-                                else if (is_txt(name))
-                                    open_text_file(name);
-                                else if (is_nds(name))
-                                    show_nds_info(name);
-                                last_row = -1;
-                            } else {
-                                fsel = idx;
-                                last_row = idx;
-                                last_row_frame = frame;
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!handled) {
-                int hit = -1;
-                for (int i = 0; i < NUM_ICONS; i++)
-                    if (in_rect(cx, cy, icons[i].x - 2, icons[i].y - 2,
-                                ICON_W + 4, ICON_H + 12))
-                        hit = i;
-
-                if (hit >= 0 && hit == last_icon &&
-                    frame - last_click_frame < 25) {
-                    open_window(icons[hit].name);
-                }
-                last_icon = hit;
-                last_click_frame = frame;
-                sel = hit;
+        // ---- dragging a window
+        if (dragging) {
+            Window *wn = front_win();
+            if ((held & KEY_L) && wn) {
+                wn->x = cx - drag_dx;
+                wn->y = cy - drag_dy;
+                if (wn->y < MENU_H) wn->y = MENU_H;
+                if (wn->x < 0) wn->x = 0;
+                if (wn->x > W - 20) wn->x = W - 20;
+                if (wn->y > H - TITLE_H) wn->y = H - TITLE_H;
+            } else {
+                dragging = 0;
             }
         }
 
-        // ---- dragging
-        if (dragging) {
+        // ---- dragging a file to the trash
+        if (fdrag_idx >= 0) {
             if (held & KEY_L) {
-                win.x = cx - drag_dx;
-                win.y = cy - drag_dy;
-                if (win.y < MENU_H) win.y = MENU_H;
-                if (win.x < 0) win.x = 0;
-                if (win.x > W - 20) win.x = W - 20;
-                if (win.y > H - TITLE_H) win.y = H - TITLE_H;
+                int dx = cx - fdrag_sx, dy = cy - fdrag_sy;
+                if (dx * dx + dy * dy > 16) fdrag_active = 1;
             } else {
-                dragging = 0;
+                if (fdrag_active && fdrag_idx < nents && over_trash(cx, cy))
+                    ask_delete(fdrag_idx);
+                fdrag_idx = -1;
+                fdrag_active = 0;
             }
         }
 

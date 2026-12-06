@@ -10,9 +10,11 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 
 - Top screen: menu bar, dotted desktop pattern, six labelled icons, arrow cursor
 - Draggable windows with a striped title bar and close box
-- Bottom screen: on-screen keyboard and an absolute-position trackpad, with a KEYS/PAD tab to switch
-- Notes window you can type into, with SAVE and NEW buttons (saves noteN.txt to the SD card)
+- Up to two windows open at once. Click a window to bring it to the front; opening a third closes the one at the back
+- Bottom screen: on-screen keyboard with punctuation and SHIFT (tap once for one capital or symbol, twice quickly for caps lock), and an absolute-position trackpad, with a KEYS/PAD tab to switch
+- Notes window you can type into, with SAVE and NEW buttons (saves noteN.txt to the SD card). Notes hold up to 16 KB and scroll with the arrows or A/B
 - SD card browser: navigate folders, and double-click a .txt file to open it in Notes
+- Trash: drag a file (or an empty folder) from the SD card window onto the Trash icon, then confirm to delete it
 
 ## Controls
 
@@ -22,9 +24,11 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 | Stylus (Keys mode)    | Tap keys on the keyboard                             |
 | L                     | Click. Press twice quickly to open an icon or folder |
 | Hold L on a title bar | Drag the window                                      |
+| Hold L on a file      | Drag it to the Trash to delete it                    |
 | D-pad                 | Nudge the cursor                                     |
 | SELECT                | Switch between Keys and Pad                          |
-| A / B                 | Scroll the file list down / up                       |
+| A / B                 | Scroll the front window down / up                    |
+| B (delete dialog)     | Cancel                                               |
 | START                 | Exit back to TWiLight Menu++                         |
 | Y                     | Test the ARM9-to-ARM7 link (menu bar shows ARM7 OK)  |
 | X                     | After opening an .nds info: copy it into RAM         |
@@ -57,10 +61,10 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 ## Roadmap
 
 - Launch `.nds` files from the browser
-- Working menu bar and trash
-- Punctuation keys, longer notes with scrolling
+- Working menu bar
+- Moving the text cursor in Notes, word wrap
 - Paint, calculator and control panels
-- Multiple windows, lowercase text, shaded icons
+- Shaded icons
 
 ## License
 
