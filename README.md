@@ -16,11 +16,12 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 - Drives (SD card browser): navigate folders, and double-click a .txt file to open it in Notes
 - Trash: drag a file (or an empty folder) from the Drives window onto the Trash icon, then confirm to delete it
 - Arcade: lists the .nds files in roms/nds, nds, games, homebrew, roms (two folders deep) and the root of the card. Double-click one, or select it and press PLAY. Homebrew starts directly. Retail games start through nds-bootstrap (installed with TWiLight Menu++): Arcade writes the game into sd:/_nds/nds-bootstrap.ini, uses the same saves/ folder as TWiLight, creates a 512 KB save if there is none, and sets QUIT_PATH so quitting the game comes back to the desktop. DSiWare isn't supported yet
-- Menu bar: click a title with L to open its menu (OWL menu: About, Settings; File: new/save note, close window; Edit: insert date and time, clear note; View: open Drives, Notebook, Arcade, Listen, Time, Calculator, Paint; Special: play/pause music, next song, back to TWiLight, shut down). The time shows on the right
+- Menu bar: click a title with L to open its menu (OWL menu: About, Settings; File: new/save note, close window; Edit: insert date and time, clear note; View: open Drives, Notebook, Arcade, Listen, Time, Calculator, Paint, PopPol; Special: play/pause music, next song, back to TWiLight, shut down). The time shows on the right
 - Settings: set the clock (written to the DSi's clock chip by the ARM7), screen brightness (1 to 5), sound volume, and battery level. Brightness and volume are kept in sd:/_nds/dsi-desktop.cfg
 - Utilities: a folder with Calculator (exact to 6 decimal places, works with the on-screen keyboard too) and Paint (black, red and blue; hold L on the top screen, or switch to PAD and the canvas moves to the bottom screen to draw on with the stylus; eraser, thin/thick, clear, and SAVE to sd:/DRAWINGS/DRAWn.BMP)
 - Listen: plays WAV songs (8, 16 or 24-bit PCM, mono or stereo, 4 to 48 kHz) from sd:/music (and folders inside it) and the root of the card. Double-click a song, or use the previous, play/pause, next, stop and shuffle buttons; tap the bar to jump. Music keeps playing while you use other windows or close Listen, and goes on to the next song at the end. A note in the menu bar shows that music is on. Double-clicking a .wav in Drives plays it too. Songs are streamed from the card, so any length works
 - Time: a clock face with the date; four daily alarms (kept in the settings file, with a bell in the menu bar when one is on); a countdown timer; and a stopwatch with laps. Alarms and the timer ring with a SNOOZE/STOP box from any window (A stops), pausing any music, but only while the desktop is running. Hold L on a - or + to step quickly
+- PopPol (stage 1, rules only, no AI model yet): a helper you call by holding SELECT, from the little yellow head in the menu bar, from View > PopPol, or from the POPPOL tab on the bottom screen. Type a question on KEYS and press ENTER, or tap one of the three ideas. It opens apps ("open notebook"), starts Arcade games by name ("play tetris"), plays or skips music, and answers how-to questions. Spelling mistakes are fixed against its word list. Anything it does, it asks first (YES / NO, or A / B). Answers come from sd:/_nds/poppol/facts.txt, written the first time it runs. Edit it in Notebook to change or add answers
 - Back to TWiLight (START or Special menu) starts sd:/BOOT.NDS, so it also works when the DSi starts straight into the desktop
 - Sounds: a startup chord, keyboard ticks, a crumple when something is deleted and a beep on errors. They are generated at startup, so there are no sound files
 - The pointer is a hardware sprite, and each screen is only redrawn when something on it changes
@@ -37,7 +38,8 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 | Hold L on a title bar | Drag the window                                      |
 | Hold L on a file      | Drag it to the Trash to delete it                    |
 | D-pad                 | Nudge the cursor                                     |
-| SELECT                | Switch between Keys and Pad                          |
+| SELECT (tap)          | Switch between Keys and Pad                          |
+| SELECT (hold)         | Call PopPol                                          |
 | A / B                 | Scroll the front window down / up                    |
 | B (delete dialog)     | Cancel                                               |
 | START                 | Exit back to TWiLight Menu++                         |
@@ -65,6 +67,7 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 
 - `arm9/source/main.c`: the desktop, input, Notes and file browser
 - `arm9/source/music.c`, `music.h`: Listen's player. Streams a WAV file into ring buffers that the sound hardware loops over, and uses ARM9 timers 1 to 3 to follow how far it has played
+- `arm9/source/poppol.c`, `poppol.h`: PopPol's fact file, matching rules and typo fixer (the window and tab are drawn in main.c)
 - `arm9/source/sound.c`, `sound.h`: the generated interface sounds
 - `arm9/source/icons.h`: the 11x11 icons as one `u16` per row (bit 10 is the leftmost pixel)
 - `arm7/source/main.c`: the ARM7 core, based on the BlocksDS `rom_combined` template (Zlib license, copyright header kept). It is a separate file so a loader can be added on this side later.
@@ -77,7 +80,7 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 - Launch `.nds` files from the browser
 - Working menu bar
 - Moving the text cursor in Notes, word wrap
-- PopPol helper, Web, Spaces, MP3 in Listen
+- PopPol: tips and blips (stage 2), then a small on-device model (plan: PopPol for DSi doc), Web, Spaces, MP3 in Listen
 - Shaded icons
 
 ## License

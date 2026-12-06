@@ -15,6 +15,7 @@
 #include "launch.h"        // .nds staging and hand-off (launch.c)
 #include "sound.h"
 #include "music.h"         // generated sounds (sound.c)
+#include "poppol.h"        // PopPol helper: fact file and rules (poppol.c)
 
 #define W 256
 #define H 192
@@ -25,6 +26,7 @@
 #define BLACK 1
 #define RED 2      // Paint only: the desktop itself stays black and white
 #define BLUE 3
+#define YELLOW 4   // PopPol only
 
 static u8 back_top[W * H] ALIGN(32);
 static u8 back_bot[W * H] ALIGN(32);
@@ -223,7 +225,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C10"
+#define BUILD_TAG "C11"
 
 static void draw_link_status(void)
 {
@@ -508,6 +510,13 @@ static int is_notes(const Window *wn)  { return strcmp(wn->title, "NOTEBOOK") ==
 static int is_arcade(const Window *wn) { return strcmp(wn->title, "ARCADE") == 0; }
 static int is_listen(const Window *wn) { return strcmp(wn->title, "LISTEN") == 0; }
 static int is_time(const Window *wn)   { return strcmp(wn->title, "TIME") == 0; }
+static int is_poppol(const Window *wn) { return strcmp(wn->title, "POPPOL") == 0; }
+static void draw_poppol_body(const Window *wn);   // PopPol section, near the menus
+static void click_poppol(Window *wn, int cx, int cy);
+static void pp_type(char c);
+static void pp_open(void);
+#define PP_ICON_X   122     // PopPol's menu bar icon, right of SPECIAL
+#define PP_ICON_W   11
 
 static void bring_to_front(int i)
 {
@@ -782,6 +791,8 @@ static void draw_window(const Window *wn, int active)
         draw_listen_body(wn);
     else if (is_time(wn))
         draw_time_body(wn);
+    else if (is_poppol(wn))
+        draw_poppol_body(wn);
     else if (is_settings(wn))
         draw_settings_body(wn);
     else if (is_about(wn))
@@ -821,6 +832,11 @@ static Window *open_window(const char *title)
     } else if (is_time(wn)) {
         wn->w = 200;
         wn->h = 112;
+    } else if (is_poppol(wn)) {
+        wn->x = 24;
+        wn->y = MENU_H + 6;
+        wn->w = 208;
+        wn->h = 120;
     } else if (is_listen(wn)) {
         wn->w = 200;
         wn->h = 140;
@@ -2040,6 +2056,11 @@ static void press_key(const Key *k)
     sound_tick();
     char ch = shift_state ? k->sc : k->c;
     Window *fw = front_win();
+    if (fw && is_poppol(fw)) {
+        pp_type(ch);
+        if (shift_state == 1) shift_state = 0;
+        return;
+    }
     if (fw && is_calc(fw)) {
         if (ch == 'c' || ch == 'C') ch = 'C';
         else if (ch == 'x' || ch == 'X') ch = '*';
@@ -2069,20 +2090,24 @@ static void draw_key(const Key *k, int pressed)
 // ---------------------------------------------------------------- modes
 #define MODE_KEYS 0
 #define MODE_PAD  1
+#define MODE_POP  2      // PopPol's buttons
+#define NTABS     3
 
 static void draw_tabs(int mode)
 {
+    static const char *const names[NTABS] = { "KEYS", "PAD", "POPPOL" };
     rect(0, 0, W, TAB_H - 1, WHITE);
     rect(0, TAB_H - 1, W, 1, BLACK);
-    rect(W / 2, 0, 1, TAB_H, BLACK);
-
-    int keys_on = (mode == MODE_KEYS);
-    rect(0, 0, W / 2, TAB_H - 1, keys_on ? BLACK : WHITE);
-    rect(W / 2 + 1, 0, W / 2 - 1, TAB_H - 1, keys_on ? WHITE : BLACK);
-
-    text(W / 4 - text_w("KEYS") / 2, 3, "KEYS", keys_on ? WHITE : BLACK);
-    text(3 * W / 4 - text_w("PAD") / 2, 3, "PAD", keys_on ? BLACK : WHITE);
+    for (int t = 0; t < NTABS; t++) {
+        int x0 = t * W / NTABS, x1 = (t + 1) * W / NTABS;
+        int on = (mode == t);
+        rect(x0, 0, x1 - x0, TAB_H - 1, on ? BLACK : WHITE);
+        if (t) rect(x0, 0, 1, TAB_H, BLACK);
+        text((x0 + x1) / 2 - text_w(names[t]) / 2, 3, names[t], on ? WHITE : BLACK);
+    }
 }
+
+static void render_pop_tab(void);      // PopPol section
 
 static int paint_on_pad(int mode);
 static void render_paint_pad(void);
@@ -2098,7 +2123,9 @@ static void render_bottom(int mode, int cx, int cy, int pressed)
         return;
     }
 
-    if (mode == MODE_KEYS) {
+    if (mode == MODE_POP) {
+        render_pop_tab();
+    } else if (mode == MODE_KEYS) {
         for (int i = 0; i < nkeys; i++)
             draw_key(&keys[i], i == pressed);
     } else {
@@ -3373,7 +3400,7 @@ enum {
     MA_ABOUT, MA_SETTINGS, MA_NEW_NOTE, MA_SAVE_NOTE, MA_CLOSE_WIN,
     MA_INSERT_DATE, MA_CLEAR_NOTE, MA_DRIVES, MA_NOTEBOOK, MA_ARCADE,
     MA_REFRESH, MA_TWILIGHT, MA_SHUTDOWN, MA_CALC, MA_PAINT,
-    MA_LISTEN, MA_MUSIC_PAUSE, MA_MUSIC_NEXT, MA_TIME,
+    MA_LISTEN, MA_MUSIC_PAUSE, MA_MUSIC_NEXT, MA_TIME, MA_POPPOL,
 };
 
 typedef struct { const char *label; u8 action; } MenuItem;
@@ -3386,7 +3413,8 @@ static const MenuItem mi_edit[]  = { { "INSERT DATE AND TIME", MA_INSERT_DATE },
 static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_NOTEBOOK },
                                      { "ARCADE", MA_ARCADE }, { "LISTEN", MA_LISTEN }, { "TIME", MA_TIME },
                                      { "CALCULATOR", MA_CALC },
-                                     { "PAINT", MA_PAINT }, { "REFRESH ARCADE", MA_REFRESH } };
+                                     { "PAINT", MA_PAINT }, { "POPPOL", MA_POPPOL },
+                                     { "REFRESH ARCADE", MA_REFRESH } };
 static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
                                      { "BACK TO TWILIGHT", MA_TWILIGHT }, { "SHUT DOWN", MA_SHUTDOWN } };
 
@@ -3395,7 +3423,7 @@ static const Menu menus[NMENUS] = {
     { NULL,      3,  mi_owl,  2 },     // drawn as the black square
     { "FILE",    18, mi_file, 3 },
     { "EDIT",    40, mi_edit, 2 },
-    { "VIEW",    62, mi_view, 8 },
+    { "VIEW",    62, mi_view, 9 },
     { "SPECIAL", 84, mi_spec, 4 },
 };
 #define MENU_ITEM_H 10
@@ -3509,6 +3537,7 @@ static void menu_do(int action)
         case MA_SHUTDOWN:    music_stop(); systemShutDown(); break;
         case MA_LISTEN:      open_window("LISTEN"); break;
         case MA_TIME:        open_window("TIME"); break;
+        case MA_POPPOL:      pp_open(); break;
         case MA_MUSIC_PAUSE: listen_toggle(); break;
         case MA_MUSIC_NEXT:  listen_skip(1); break;
     }
@@ -3528,6 +3557,10 @@ static int menu_click(int cx, int cy)
         if (cy >= MENU_H) return 1;      // a click outside just closes the menu
     }
     if (cy < MENU_H) {
+        if (cx >= PP_ICON_X - 1 && cx < PP_ICON_X + PP_ICON_W + 1) {
+            pp_open();
+            return 1;
+        }
         for (int m = 0; m < NMENUS; m++)
             if (cx >= menus[m].x && cx < menus[m].x + menu_title_w(m)) {
                 menu_open = m;
@@ -3536,6 +3569,401 @@ static int menu_click(int cx, int cy)
         return 1;
     }
     return 0;
+}
+
+// ---------------------------------------------------------------- PopPol
+// Stage 1: rules only. poppol.c matches what you type against the fact file
+// (sd:/_nds/poppol/facts.txt); this part draws the PopPol window on the top
+// screen and the POPPOL tab on the bottom one, and does the actions after a
+// Yes. Open it from the menu bar icon, VIEW > POPPOL, or by holding Select.
+
+#define PP_IN_MAX   60
+
+enum { PP_FACE_IDLE, PP_FACE_HAPPY, PP_FACE_UNSURE };
+
+static char pp_in[PP_IN_MAX + 1];       // what is being typed
+static char pp_asked[PP_IN_MAX + 1];    // the last question
+static pp_reply_t pp_rep;               // the last answer
+static int pp_has_reply = 0;
+static int pp_pending = 0;              // an action waits for Yes / No
+static int pp_shown = 0;                // letters of the answer shown so far
+static int pp_face = PP_FACE_IDLE;
+static int pp_ready = 0;
+static char pp_sugg[PP_NSUGGEST][PP_LINE_MAX];
+static int pp_nsugg = 0;
+
+static int pp_game_count(void) { return ngames; }
+static const char *pp_game_name(int i) { return (i >= 0 && i < ngames) ? games[i].name : ""; }
+
+static int pp_var(const char *name, char *out, int n)
+{
+    static const char *const days[7] = { "Sunday", "Monday", "Tuesday", "Wednesday",
+                                         "Thursday", "Friday", "Saturday" };
+    static const char *const months[12] = { "January", "February", "March", "April", "May",
+                                            "June", "July", "August", "September", "October",
+                                            "November", "December" };
+    struct tm t;
+    now_tm(&t);
+    if (strcmp(name, "time") == 0) {
+        snprintf(out, n, "%02d:%02d", t.tm_hour, t.tm_min);
+        return 1;
+    }
+    if (strcmp(name, "date") == 0) {
+        snprintf(out, n, "%s, %s %d", days[t.tm_wday % 7], months[t.tm_mon % 12], t.tm_mday);
+        return 1;
+    }
+    return 0;
+}
+
+static const pp_host_t pp_host = { pp_game_count, pp_game_name, pp_var };
+
+static void pp_set_start_suggestions(void)
+{
+    for (int i = 0; i < PP_NSUGGEST; i++)
+        snprintf(pp_sugg[i], PP_LINE_MAX, "%s", pp_start_suggestions[i]);
+    pp_nsugg = PP_NSUGGEST;
+}
+
+static void pp_setup(void)
+{
+    char dir[40];
+    if (sd_ok) {
+        find_card_root();
+        snprintf(dir, sizeof(dir), "%s_nds/poppol/", card_root);
+    }
+    pp_init(&pp_host, sd_ok ? dir : NULL);
+    pp_set_start_suggestions();
+    pp_ready = 1;
+}
+
+static void pp_open(void)
+{
+    if (!pp_ready) pp_setup();
+    // PopPol knows the games in Arcade, so make sure the list is read
+    if (sd_ok && !arc_scanned) {
+        arcade_scan();
+        pp_refresh_names();
+    }
+    open_window("POPPOL");
+}
+
+static void pp_submit(const char *q)
+{
+    if (!q[0]) return;
+    snprintf(pp_asked, sizeof(pp_asked), "%s", q);
+    pp_ask(q, &pp_rep);
+    pp_has_reply = 1;
+    pp_shown = 0;
+    pp_pending = (pp_rep.kind == PP_ACT);
+    pp_face = (pp_rep.kind == PP_UNSURE) ? PP_FACE_UNSURE : PP_FACE_HAPPY;
+    if (pp_rep.kind == PP_UNSURE && pp_rep.nsuggest > 0) {
+        for (int i = 0; i < pp_rep.nsuggest; i++)
+            snprintf(pp_sugg[i], PP_LINE_MAX, "%s", pp_rep.suggest[i]);
+        pp_nsugg = pp_rep.nsuggest;
+    } else {
+        pp_set_start_suggestions();
+    }
+    pp_in[0] = 0;
+}
+
+static void pp_say(const char *s)
+{
+    memset(&pp_rep, 0, sizeof(pp_rep));
+    pp_rep.kind = PP_SAY;
+    snprintf(pp_rep.text, sizeof(pp_rep.text), "%s", s);
+    pp_has_reply = 1;
+    pp_shown = 0;
+    pp_pending = 0;
+}
+
+// The window titles PopPol may open (open_window keeps the pointer).
+static const char *pp_title(const char *t)
+{
+    static const char *const titles[] = { "DRIVES", "NOTEBOOK", "ARCADE", "SETTINGS", "TIME",
+                                          "LISTEN", "UTILITIES", "CALCULATOR", "PAINT",
+                                          "TRASH", "ABOUT" };
+    for (unsigned i = 0; i < sizeof(titles) / sizeof(titles[0]); i++)
+        if (strcmp(titles[i], t) == 0) return titles[i];
+    return NULL;
+}
+
+static void pp_answer(int yes)
+{
+    if (!pp_pending) return;
+    pp_pending = 0;
+    if (!yes) {
+        pp_say("Okay, I won't.");
+        return;
+    }
+    switch (pp_rep.act) {
+        case PP_DO_OPEN: {
+            const char *t = pp_title(pp_rep.arg);
+            if (t) {
+                pp_say("Done.");
+                open_window(t);
+            }
+            break;
+        }
+        case PP_DO_PLAY:
+            pp_say("Starting it now. Have fun!");
+            open_window("ARCADE");
+            arcade_play(pp_rep.game);
+            break;
+        case PP_DO_MUSIC_TOGGLE:
+            listen_toggle();
+            pp_say("Done.");
+            break;
+        case PP_DO_MUSIC_NEXT:
+            listen_skip(1);
+            pp_say("Next song.");
+            break;
+        case PP_DO_NEW_NOTE:
+            pp_say("Here's a fresh note.");
+            open_window("NOTEBOOK");
+            note_new();
+            break;
+        default:
+            break;
+    }
+}
+
+static void pp_type(char c)
+{
+    int n = (int)strlen(pp_in);
+    if (c == '\b') {
+        if (n > 0) pp_in[n - 1] = 0;
+    } else if (c == '\n') {
+        pp_submit(pp_in);
+    } else if (c >= 32 && c < 127 && n < PP_IN_MAX) {
+        pp_in[n] = c;
+        pp_in[n + 1] = 0;
+    }
+}
+
+// Advance the word-by-word reveal; returns 1 while it is still going.
+static int pp_tick(void)
+{
+    if (!pp_has_reply) return 0;
+    int len = (int)strlen(pp_rep.text);
+    if (pp_shown >= len) return 0;
+    int before = pp_shown;
+    pp_shown += 2;
+    if (pp_shown > len) pp_shown = len;
+    // a soft tick every other word, like PopPol 85's blips
+    for (int i = before; i < pp_shown; i++)
+        if (pp_rep.text[i] == ' ' && (i & 1)) { sound_tick(); break; }
+    return 1;
+}
+
+// PopPol himself: a small robot head with a visor, 24 x 26.
+static void draw_pp_face(int x, int y, int face, int sc)
+{
+    rect(x + 11 * sc, y, 2 * sc, 3 * sc, BLACK);                // antenna
+    rect(x + 10 * sc, y - 2 * sc, 4 * sc, 2 * sc, BLACK);
+    rect(x, y + 3 * sc, 24 * sc, 23 * sc, BLACK);               // head
+    rect(x + 1 * sc, y + 4 * sc, 22 * sc, 21 * sc, YELLOW);
+    rect(x + 3 * sc, y + 8 * sc, 18 * sc, 8 * sc, BLACK);       // visor
+    switch (face) {
+        case PP_FACE_HAPPY:                                     // ^ ^
+            for (int e = 0; e < 2; e++) {
+                int ex = x + (6 + e * 9) * sc, ey = y + 10 * sc;
+                rect(ex, ey + 2 * sc, sc, sc, WHITE);
+                rect(ex + sc, ey + sc, sc, sc, WHITE);
+                rect(ex + 2 * sc, ey, sc, sc, WHITE);
+                rect(ex + 3 * sc, ey + sc, sc, sc, WHITE);
+                rect(ex + 4 * sc, ey + 2 * sc, sc, sc, WHITE);
+            }
+            break;
+        case PP_FACE_UNSURE:                                    // one eye up
+            rect(x + 6 * sc, y + 9 * sc, 3 * sc, 3 * sc, WHITE);
+            rect(x + 15 * sc, y + 12 * sc, 4 * sc, 2 * sc, WHITE);
+            break;
+        default:                                                // two eyes
+            rect(x + 6 * sc, y + 10 * sc, 3 * sc, 4 * sc, WHITE);
+            rect(x + 15 * sc, y + 10 * sc, 3 * sc, 4 * sc, WHITE);
+            break;
+    }
+    for (int i = 0; i < 3; i++)                                 // mouth grille
+        rect(x + (8 + i * 3) * sc, y + 19 * sc, 2 * sc, 3 * sc, BLACK);
+    rect(x + 2 * sc, y + 20 * sc, sc, sc, BLACK);               // bolts
+    rect(x + 21 * sc, y + 20 * sc, sc, sc, BLACK);
+}
+
+// Word-wrap s (only its first n letters) into lines at most maxw pixels wide.
+static int pp_wrap(const char *s, int n, int maxw, char lines[][PP_TEXT_MAX], int maxlines)
+{
+    int nl = 0, i = 0;
+    int slen = (int)strlen(s);
+    if (n > slen) n = slen;
+    while (i < n && nl < maxlines) {
+        while (i < n && s[i] == ' ') i++;
+        int start = i, last_fit = -1;
+        char buf[PP_TEXT_MAX];
+        while (i <= n) {
+            int len = i - start;
+            if (len >= PP_TEXT_MAX - 1) break;
+            memcpy(buf, s + start, len);
+            buf[len] = 0;
+            if (text_w(buf) > maxw) break;
+            if (i == n || s[i] == ' ') last_fit = i;
+            if (i == n) break;
+            i++;
+        }
+        if (last_fit < 0) last_fit = (i > start) ? i - 1 : start + 1;   // one long word
+        int len = last_fit - start;
+        if (len > PP_TEXT_MAX - 1) len = PP_TEXT_MAX - 1;
+        memcpy(lines[nl], s + start, len);
+        lines[nl][len] = 0;
+        nl++;
+        i = last_fit;
+    }
+    return nl;
+}
+
+#define PPW_TEXT_X  34
+#define PPW_IN_FROM_BOTTOM 25
+#define PPW_BTN_FROM_BOTTOM 13
+#define PPW_BTN_W   36
+
+static void draw_poppol_body(const Window *wn)
+{
+    int x = wn->x, y = wn->y + TITLE_H;
+    draw_pp_face(x + 5, y + 6, pp_face, 1);
+
+    int tx = x + PPW_TEXT_X, tw = wn->w - PPW_TEXT_X - 6;
+    int ty = y + 4;
+    char lines[9][PP_TEXT_MAX];
+    if (pp_has_reply) {
+        if (pp_asked[0]) {
+            char q[PP_IN_MAX + 4];
+            snprintf(q, sizeof(q), "> %s", pp_asked);
+            int n = pp_wrap(q, (int)strlen(q), tw, lines, 2);
+            for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
+            ty += 3;
+        }
+        int n = pp_wrap(pp_rep.text, pp_shown, tw, lines, 7);
+        for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
+    } else {
+        int n = pp_wrap("Hi, I'm PopPol! Type a question on KEYS and press ENTER, "
+                        "or tap the POPPOL tab for ideas.", 200, tw, lines, 6);
+        for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
+    }
+
+    // what's being typed
+    int iy = wn->y + wn->h - PPW_IN_FROM_BOTTOM;
+    frame_rect(x + 5, iy, wn->w - 10, 11, BLACK);
+    char shown[PP_IN_MAX + 3];
+    const char *src = pp_in;
+    while (text_w(src) > wn->w - 24) src++;        // keep the end in view
+    snprintf(shown, sizeof(shown), "%s%s", src, (frame & 16) ? "_" : "");
+    text(x + 8, iy + 3, shown, BLACK);
+
+    int by = wn->y + wn->h - PPW_BTN_FROM_BOTTOM;
+    if (pp_pending) {
+        draw_button(x + 5, by, PPW_BTN_W, "YES");
+        draw_button(x + 5 + PPW_BTN_W + 4, by, PPW_BTN_W, "NO");
+        text(x + 5 + 2 * PPW_BTN_W + 12, by + 2, "A = YES  B = NO", BLACK);
+    } else {
+        draw_button(x + 5, by, PPW_BTN_W, "ASK");
+        draw_button(x + 5 + PPW_BTN_W + 4, by, PPW_BTN_W, "CLEAR");
+    }
+}
+
+static void click_poppol(Window *wn, int cx, int cy)
+{
+    int x = wn->x, by = wn->y + wn->h - PPW_BTN_FROM_BOTTOM;
+    int b0 = in_rect(cx, cy, x + 5, by, PPW_BTN_W, NB_H);
+    int b1 = in_rect(cx, cy, x + 5 + PPW_BTN_W + 4, by, PPW_BTN_W, NB_H);
+    if (pp_pending) {
+        if (b0) pp_answer(1);
+        else if (b1) pp_answer(0);
+    } else {
+        if (b0) pp_submit(pp_in);
+        else if (b1) pp_in[0] = 0;
+    }
+}
+
+// ---- the POPPOL tab on the bottom screen
+#define PT_SUG_Y   46
+#define PT_SUG_H   24
+#define PT_SUG_GAP 4
+#define PT_BTN_Y   (PT_SUG_Y + 3 * (PT_SUG_H + PT_SUG_GAP) + 4)
+#define PT_BTN_H   26
+
+static void big_button(int x, int y, int w, int h, const char *label, int sc)
+{
+    rect(x, y, w, h, BLACK);
+    rect(x + 1, y + 1, w - 2, h - 2, WHITE);
+    int tw = text_w_s(label, sc);
+    if (tw > w - 6 && sc > 1) { sc = 1; tw = text_w_s(label, 1); }
+    text_s(x + (w - tw) / 2, y + (h - 5 * sc) / 2, label, BLACK, sc);
+}
+
+static void render_pop_tab(void)
+{
+    if (!pp_ready) pp_setup();
+    draw_pp_face(6, TAB_H + 4, pp_face, 1);
+    // the question box
+    frame_rect(36, TAB_H + 6, W - 42, 15, BLACK);
+    char shown[PP_IN_MAX + 3];
+    const char *src = pp_in;
+    while (text_w_s(src, 1) > W - 52) src++;
+    snprintf(shown, sizeof(shown), "%s_", src);
+    if (!pp_in[0]) text(40, TAB_H + 11, "TYPE ON KEYS, OR TAP AN IDEA:", BLACK);
+    else text(40, TAB_H + 11, shown, BLACK);
+
+    for (int i = 0; i < pp_nsugg; i++)
+        big_button(8, PT_SUG_Y + i * (PT_SUG_H + PT_SUG_GAP), W - 16, PT_SUG_H, pp_sugg[i], 2);
+
+    int bw = (W - 16 - 8) / 3;
+    if (pp_pending) {
+        big_button(8, PT_BTN_Y, bw * 3 / 2, PT_BTN_H, "YES", 2);
+        big_button(8 + bw * 3 / 2 + 8, PT_BTN_Y, W - 24 - bw * 3 / 2, PT_BTN_H, "NO", 2);
+    } else {
+        big_button(8, PT_BTN_Y, bw, PT_BTN_H, "KEYS", 2);
+        big_button(8 + bw + 4, PT_BTN_Y, bw, PT_BTN_H, "ASK", 2);
+        big_button(8 + 2 * (bw + 4), PT_BTN_Y, bw, PT_BTN_H, "CLEAR", 2);
+    }
+    const char *hint = "HOLD SELECT TO CALL POPPOL";
+    text(W / 2 - text_w(hint) / 2, H - 9, hint, BLACK);
+}
+
+// A tap on the POPPOL tab. Returns the mode to switch to (or the same one).
+static int pop_tab_touch(int tx, int ty, int mode)
+{
+    for (int i = 0; i < pp_nsugg; i++)
+        if (in_rect(tx, ty, 8, PT_SUG_Y + i * (PT_SUG_H + PT_SUG_GAP), W - 16, PT_SUG_H)) {
+            sound_tick();
+            pp_open();
+            char q[PP_LINE_MAX];
+            snprintf(q, sizeof(q), "%s", pp_sugg[i]);
+            pp_submit(q);
+            return mode;
+        }
+    int bw = (W - 16 - 8) / 3;
+    if (!in_rect(tx, ty, 0, PT_BTN_Y, W, PT_BTN_H)) return mode;
+    sound_tick();
+    if (pp_pending) {
+        pp_answer(tx < 8 + bw * 3 / 2 + 4);
+        return mode;
+    }
+    if (tx < 8 + bw + 2) return MODE_KEYS;
+    pp_open();
+    if (tx < 8 + 2 * bw + 6) pp_submit(pp_in);
+    else pp_in[0] = 0;
+    return mode;
+}
+
+static void draw_pp_menu_icon(void)
+{
+    // a tiny PopPol head in the menu bar
+    int x = PP_ICON_X, y = 1;
+    rect(x + 4, y, 2, 1, BLACK);
+    rect(x + 1, y + 1, 9, 7, BLACK);
+    rect(x + 2, y + 2, 7, 5, YELLOW);
+    rect(x + 2, y + 3, 7, 2, BLACK);
+    rect(x + 3, y + 3, 1, 1, WHITE);
+    rect(x + 7, y + 3, 1, 1, WHITE);
 }
 
 static void draw_menu_clock(void)
@@ -3573,6 +4001,7 @@ static void render_top(int cx, int cy, int sel)
     rect(0, 0, W, MENU_H - 1, WHITE);
     rect(0, MENU_H - 1, W, 1, BLACK);
     draw_menu_titles();
+    draw_pp_menu_icon();
     draw_menu_clock();
     draw_link_status();
 
@@ -3700,6 +4129,8 @@ static void click(int cx, int cy, int *sel)
             click_listen(wn, cx, cy);
         } else if (is_time(wn)) {
             click_time(wn, cx, cy);
+        } else if (is_poppol(wn)) {
+            click_poppol(wn, cx, cy);
         } else if (is_settings(wn)) {
             click_settings(wn, cx, cy);
         } else if (is_utilities(wn)) {
@@ -3742,6 +4173,7 @@ int main(int argc, char **argv)
     BG_PALETTE[BLACK] = RGB15(0, 0, 0);
     BG_PALETTE[RED] = RGB15(31, 0, 0);
     BG_PALETTE[BLUE] = RGB15(0, 6, 31);
+    BG_PALETTE[YELLOW] = RGB15(31, 27, 10);
 
     // bottom screen
     videoSetModeSub(MODE_5_2D);
@@ -3752,6 +4184,7 @@ int main(int argc, char **argv)
     BG_PALETTE_SUB[BLACK] = RGB15(0, 0, 0);
     BG_PALETTE_SUB[RED] = RGB15(31, 0, 0);
     BG_PALETTE_SUB[BLUE] = RGB15(0, 6, 31);
+    BG_PALETTE_SUB[YELLOW] = RGB15(31, 27, 10);
 
     sd_ok = fatInitDefault();
     if (sd_ok && getcwd(root_path, sizeof(root_path) - 2)) {
@@ -3766,6 +4199,7 @@ int main(int argc, char **argv)
     cursor_init();
     sound_init();
     settings_load();
+    pp_setup();
     irqSet(IRQ_VBLANK, vbl_handler);
     irqEnable(IRQ_VBLANK);
     sound_startup();
@@ -3790,8 +4224,24 @@ int main(int argc, char **argv)
         u32 held = keysHeld();
         u32 down = keysDown();
 
-        if (down & KEY_SELECT)
-            mode = (mode == MODE_KEYS) ? MODE_PAD : MODE_KEYS;
+        // Select: a tap switches KEYS / PAD (on release), holding it for
+        // half a second calls PopPol.
+        {
+            static int sel_frames = 0;
+            if (held & KEY_SELECT) {
+                sel_frames++;
+                if (sel_frames == 30) {
+                    pp_open();
+                    mode = MODE_POP;
+                    sound_tick();
+                    redraw_top = redraw_bot = 1;
+                }
+            } else {
+                if (sel_frames > 0 && sel_frames < 30)
+                    mode = (mode == MODE_KEYS) ? MODE_PAD : MODE_KEYS;
+                sel_frames = 0;
+            }
+        }
         if (down & KEY_START) go_twilight();
         if (down & KEY_Y) ping_arm7();
         // X stages the inspected .nds; once it is staged, X or R launches it
@@ -3840,6 +4290,9 @@ int main(int argc, char **argv)
             if (time_dirty && !(held & KEY_L)) { settings_save(); time_dirty = 0; }
         }
 
+        // ---- PopPol's answer appears a few letters at a time
+        if (pp_tick() && find_win("POPPOL") >= 0) redraw_top = 1;
+
         // ---- Listen keeps playing whatever window is in front
         if (listen_tick() && nwins && find_win("LISTEN") >= 0) redraw_top = 1;
 
@@ -3852,14 +4305,19 @@ int main(int argc, char **argv)
 
             if (down & KEY_TOUCH) {
                 touch_started_in_tabs = (t.py < TAB_H);
-                if (touch_started_in_tabs)
-                    mode = (t.px < W / 2) ? MODE_KEYS : MODE_PAD;
+                if (touch_started_in_tabs) {
+                    mode = t.px * NTABS / W;
+                    if (mode >= NTABS) mode = NTABS - 1;
+                    if (mode == MODE_POP) pp_open();
+                }
             }
 
             if (!touch_started_in_tabs) {
                 if (paint_on_pad(mode)) {
                     paint_pad_touch(t.px, t.py, (down & KEY_TOUCH) != 0);
                     pad_painting = 1;
+                } else if (mode == MODE_POP) {
+                    if (down & KEY_TOUCH) mode = pop_tab_touch(t.px, t.py, mode);
                 } else if (mode == MODE_PAD) {
                     cx = t.px;
                     cy = t.py;
@@ -3895,6 +4353,9 @@ int main(int argc, char **argv)
         Window *fw = front_win();
         if (confirm_open) {
             if (down & KEY_B) confirm_open = 0;
+        } else if (fw && is_poppol(fw)) {
+            if (pp_pending && (down & KEY_A)) pp_answer(1);
+            else if (pp_pending && (down & KEY_B)) pp_answer(0);
         } else if (fw && is_arcade(fw)) {
             if (down & KEY_A) { arc_scroll++; arc_clamp_scroll(fw); }
             if (down & KEY_B) { arc_scroll--; arc_clamp_scroll(fw); }
