@@ -18,7 +18,7 @@ typedef struct {
     u32 len;         // bytes, a multiple of 4
 } Sample;
 
-static Sample s_startup, s_tick, s_trash, s_beep;
+static Sample s_startup, s_tick, s_trash, s_beep, s_alarm;
 static int ready = 0;
 static int ids[16];
 static int nids = 0;
@@ -120,6 +120,22 @@ static void build_beep(void)
     }
 }
 
+// Two bright "ding-ding" pairs, for alarms and timers.
+static void build_alarm(void)
+{
+    s_alarm = alloc_sample(900);
+    if (!s_alarm.len) return;
+    u32 n = s_alarm.len;
+    int *acc = calloc(n, sizeof(int));
+    if (!acc) return;
+    for (int k = 0; k < 4; k++)
+        add_note(acc, n, (u32)k * RATE * 18 / 100 + (k >= 2 ? RATE / 10 : 0),
+                 (k & 1) ? 1319 : 1047, 70, RATE / 4);
+    for (u32 i = 0; i < n; i++)
+        s_alarm.data[i] = clamp8(acc[i]);
+    free(acc);
+}
+
 void sound_init(void)
 {
     soundEnable();
@@ -127,6 +143,7 @@ void sound_init(void)
     build_tick();
     build_trash();
     build_beep();
+    build_alarm();
     // the ARM7 plays straight from main RAM, past the ARM9's data cache
     DC_FlushAll();
     ready = 1;
@@ -147,6 +164,7 @@ void sound_startup(void) { play(&s_startup, 100); }
 void sound_tick(void)    { play(&s_tick, 50); }
 void sound_trash(void)   { play(&s_trash, 110); }
 void sound_beep(void)    { play(&s_beep, 90); }
+void sound_alarm(void)   { play(&s_alarm, 127); }
 
 void sound_stop_all(void)
 {
