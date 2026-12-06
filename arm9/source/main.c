@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <ctype.h>
 #include "icons.h"
 #include "launch.h"        // .nds staging and hand-off (launch.c)
 #include "sound.h"
@@ -229,7 +230,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C14"
+#define BUILD_TAG "C16"
 
 static void draw_link_status(void)
 {
@@ -525,6 +526,7 @@ static void pp_open(void);
 
 static void spaces_note_app(const char *title);                     // Spaces section
 static void tip_note_open(const char *title);                       // PopPol tips
+static void pp_light(int on);                                       // PopPol's talk light
 static void spaces_note_game(const char *name, const char *path);
 
 static void bring_to_front(int i)
@@ -856,7 +858,7 @@ static Window *open_window(const char *title)
         wn->x = 24;
         wn->y = MENU_H + 6;
         wn->w = 208;
-        wn->h = 120;
+        wn->h = 140;
     } else if (is_listen(wn)) {
         wn->w = 200;
         wn->h = 140;
@@ -999,6 +1001,7 @@ static const char *launch_staged(void)
     music_stop();
     net_off();
     sound_stop_all();                 // the new program starts in silence
+    pp_light(0);                      // and with PopPol's talk light off
     launch_result_t r = launch_go(NULL);
     soundEnable();                    // still here, so the launch failed
     return launch_result_str(r);
@@ -4260,6 +4263,25 @@ static int pp_ready = 0;
 static char pp_sugg[PP_NSUGGEST][PP_LINE_MAX];
 static int pp_nsugg = 0;
 
+// ---- past chats: kept in memory for the CHATS view, and appended to
+// sd:/_nds/poppol/chats/YYYY-MM-DD.txt so they can be read in Notebook
+#define PP_HIST 24
+typedef struct {
+    char time[6];
+    char q[PP_IN_MAX + 1];
+    char a[PP_TEXT_MAX];
+} PPChat;
+static PPChat pp_hist[PP_HIST];
+static int pp_nhist = 0;          // total ever added (ring index = n % PP_HIST)
+static int pp_view = 0;           // 0 = talk, 1 = CHATS
+static int pp_chat_scroll = 0;    // lines up from the newest
+
+// ---- the talk light: a DSi light that is on while PopPol is talking.
+// Which one is kept in profile.txt as light=0 (off), 1 (wireless), 2 (camera),
+// 3 (power, blinks). Ask PopPol "light wifi" and so on to change it.
+#define IPC_CMD_LED 0x02000000u
+static int pp_light_on = 0;
+
 static int pp_game_count(void) { return ngames; }
 static const char *pp_game_name(int i) { return (i >= 0 && i < ngames) ? games[i].name : ""; }
 
@@ -4368,6 +4390,66 @@ static void pp_open(void)
 
 static void pp_say(const char *s);
 
+static int pp_light_kind(void)
+{
+    int v = prof_get("light");
+    if (!prof_get("light.set")) v = 1;        // default: the wireless light
+    return v < 0 || v > 3 ? 0 : v;
+}
+
+// Light on or off (only sends when it changes). The ARM7 does the work.
+static void pp_light(int on)
+{
+    int kind = pp_light_kind();
+    if (!kind || !isDSiMode()) on = 0;
+    if (on == pp_light_on) return;
+    pp_light_on = on;
+    fifoSendValue32(IPC_CH, IPC_CMD_LED | ((u32)kind << 8) | (u32)(on ? 1 : 0));
+}
+
+// Words and marks, counted the way PopPol's model splits text (tokens).
+static int pp_tokens(const char *s)
+{
+    int n = 0;
+    while (*s) {
+        unsigned char c = (unsigned char)*s;
+        if (isalnum(c) || c == '{' || c == '\'' || c == '/' || c == '+' || c == '-') {
+            n++;
+            while (*s && (isalnum((unsigned char)*s) || strchr("{}'/+-.", *s)) &&
+                   !(*s == '.' && !isalpha((unsigned char)s[1])))
+                s++;
+        } else {
+            if (strchr(".,!?:", c)) n++;
+            s++;
+        }
+    }
+    return n;
+}
+
+static void pp_log(const char *q, const char *a)
+{
+    struct tm t;
+    now_tm(&t);
+    PPChat *c = &pp_hist[pp_nhist % PP_HIST];
+    snprintf(c->time, sizeof(c->time), "%02d:%02d", t.tm_hour, t.tm_min);
+    snprintf(c->q, sizeof(c->q), "%s", q);
+    snprintf(c->a, sizeof(c->a), "%s", a);
+    pp_nhist++;
+    pp_chat_scroll = 0;
+    if (!sd_ok) return;
+    char dir[64], path[96];
+    find_card_root();
+    snprintf(dir, sizeof(dir), "%s_nds/poppol/chats", card_root);
+    mkdir(dir, 0777);
+    snprintf(path, sizeof(path), "%s/%04d-%02d-%02d.txt", dir, t.tm_year + 1900, t.tm_mon + 1,
+             t.tm_mday);
+    FILE *f = fopen(path, "ab");
+    if (!f) return;
+    if (q[0]) fprintf(f, "%s you: %s\n", c->time, q);
+    fprintf(f, "%s poppol: %s\n", c->time, a);
+    fclose(f);
+}
+
 // "tips off", "voice on" and so on: switches kept in PopPol's profile.
 static int pp_switch(const char *q)
 {
@@ -4376,6 +4458,10 @@ static int pp_switch(const char *q)
         { "tips on", "tips", "Tips are back on.", 1 },
         { "voice off", "voice", "Okay, I'll talk quietly.", 0 },
         { "voice on", "voice", "Bip bop! My voice is back.", 1 },
+        { "light off", "light", "Okay, no light when I talk.", 0 },
+        { "light wifi", "light", "I'll light the wireless light when I talk.", 1 },
+        { "light camera", "light", "I'll light the camera light when I talk.", 2 },
+        { "light power", "light", "I'll blink the power light when I talk.", 3 },
     };
     char l[PP_IN_MAX + 1];
     int n = 0;
@@ -4385,6 +4471,7 @@ static int pp_switch(const char *q)
     for (unsigned i = 0; i < sizeof(sw) / sizeof(sw[0]); i++)
         if (strcmp(l, sw[i].ask) == 0) {
             prof_set(sw[i].key, sw[i].v);
+            if (strcmp(sw[i].key, "light") == 0) prof_set("light.set", 1);
             pp_say(sw[i].say);
             pp_face = PP_FACE_HAPPY;
             return 1;
@@ -4406,6 +4493,8 @@ static void pp_submit(const char *q)
     prof_add("ask.count", 1);
     tip_offer(tips_event("ask"), 150);
     pp_ask(q, &pp_rep);
+    pp_log(q, pp_rep.text);
+    pp_view = 0;
     pp_has_reply = 1;
     pp_shown = 0;
     pp_pending = (pp_rep.kind == PP_ACT);
@@ -4425,6 +4514,9 @@ static void pp_say(const char *s)
     memset(&pp_rep, 0, sizeof(pp_rep));
     pp_rep.kind = PP_SAY;
     snprintf(pp_rep.text, sizeof(pp_rep.text), "%s", s);
+    pp_log(pp_asked, s);
+    pp_asked[0] = 0;
+    pp_view = 0;
     pp_has_reply = 1;
     pp_shown = 0;
     pp_pending = 0;
@@ -4445,6 +4537,7 @@ static void pp_answer(int yes)
 {
     if (!pp_pending) return;
     pp_pending = 0;
+    pp_asked[0] = 0;               // the question is already in the chat log
     if (!yes) {
         pp_say("Okay, I won't.");
         return;
@@ -4513,9 +4606,15 @@ static void pp_blip_word(const char *w)
 // Advance the word-by-word reveal; returns 1 while it is still going.
 static int pp_tick(void)
 {
-    if (!pp_has_reply) return 0;
-    int len = (int)strlen(pp_rep.text);
-    if (pp_shown >= len) return 0;
+    static int quiet_since = 0;
+    int len = pp_has_reply ? (int)strlen(pp_rep.text) : 0;
+    if (pp_shown >= len) {
+        // the talk light stays on a moment after the last word
+        if (pp_light_on && frame - quiet_since > 20) pp_light(0);
+        return 0;
+    }
+    quiet_since = frame;
+    pp_light(1);
     int before = pp_shown;
     pp_shown += 2;
     if (pp_shown > len) pp_shown = len;
@@ -4595,32 +4694,93 @@ static int pp_wrap(const char *s, int n, int maxw, char lines[][PP_TEXT_MAX], in
 #define PPW_BTN_FROM_BOTTOM 13
 #define PPW_BTN_W   36
 
+// The CHATS view: past questions and answers, newest at the bottom.
+static void draw_pp_chats(const Window *wn, int top, int bottom)
+{
+    int x = wn->x, tw = wn->w - 16;
+    int rows = (bottom - top) / 8;
+    if (pp_nhist == 0) {
+        text(x + 6, top, "NO CHATS YET. ASK ME SOMETHING!", BLACK);
+        return;
+    }
+    // lay out every remembered chat into lines, then show a window of them
+    static char lines[96][PP_TEXT_MAX];
+    static u8 is_q[96];
+    int n = 0;
+    int first = pp_nhist > PP_HIST ? pp_nhist - PP_HIST : 0;
+    for (int i = first; i < pp_nhist && n < 96; i++) {
+        const PPChat *c = &pp_hist[i % PP_HIST];
+        char buf[PP_TEXT_MAX + 16];
+        char wl[8][PP_TEXT_MAX];
+        if (c->q[0]) {
+            snprintf(buf, sizeof(buf), "%s YOU: %s", c->time, c->q);
+            int k = pp_wrap(buf, (int)strlen(buf), tw, wl, 3);
+            for (int j = 0; j < k && n < 96; j++, n++) { strcpy(lines[n], wl[j]); is_q[n] = 1; }
+        }
+        snprintf(buf, sizeof(buf), "POPPOL: %s", c->a);
+        int k = pp_wrap(buf, (int)strlen(buf), tw, wl, 8);
+        for (int j = 0; j < k && n < 96; j++, n++) { strcpy(lines[n], wl[j]); is_q[n] = 0; }
+    }
+    int max_scroll = n > rows ? n - rows : 0;
+    if (pp_chat_scroll > max_scroll) pp_chat_scroll = max_scroll;
+    if (pp_chat_scroll < 0) pp_chat_scroll = 0;
+    int start = n - rows - pp_chat_scroll;
+    if (start < 0) start = 0;
+    for (int i = 0; i < rows && start + i < n; i++) {
+        int y = top + i * 8;
+        if (is_q[start + i]) rect(x + 4, y - 1, 2, 7, YELLOW);
+        text(x + 8, y, lines[start + i], BLACK);
+    }
+    if (max_scroll) text(x + wn->w - 30, bottom - 7, "A/B", BLACK);
+}
+
 static void draw_poppol_body(const Window *wn)
 {
     int x = wn->x, y = wn->y + TITLE_H;
-    draw_pp_face(x + 5, y + 6, pp_face, 1);
+    int iy = wn->y + wn->h - PPW_IN_FROM_BOTTOM;
+    int by = wn->y + wn->h - PPW_BTN_FROM_BOTTOM;
 
-    int tx = x + PPW_TEXT_X, tw = wn->w - PPW_TEXT_X - 6;
-    int ty = y + 4;
-    char lines[9][PP_TEXT_MAX];
-    if (pp_has_reply) {
-        if (pp_asked[0]) {
-            char q[PP_IN_MAX + 4];
-            snprintf(q, sizeof(q), "> %s", pp_asked);
-            int n = pp_wrap(q, (int)strlen(q), tw, lines, 2);
-            for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
-            ty += 3;
-        }
-        int n = pp_wrap(pp_rep.text, pp_shown, tw, lines, 7);
-        for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
+    if (pp_view == 1) {
+        draw_pp_chats(wn, y + 4, iy - 2);
     } else {
-        int n = pp_wrap("Hi, I'm PopPol! Type a question on KEYS and press ENTER, "
-                        "or tap the POPPOL tab for ideas.", 200, tw, lines, 6);
-        for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
+        draw_pp_face(x + 5, y + 6, pp_face, 1);
+        int tx = x + PPW_TEXT_X, tw = wn->w - PPW_TEXT_X - 6;
+        int ty = y + 4;
+        char lines[12][PP_TEXT_MAX];
+        if (pp_has_reply) {
+            if (pp_asked[0]) {
+                char q[PP_IN_MAX + 4];
+                snprintf(q, sizeof(q), "> %s", pp_asked);
+                int n = pp_wrap(q, (int)strlen(q), tw, lines, 2);
+                for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
+                ty += 3;
+            }
+            int room = (iy - 12 - ty) / 8;
+            if (room > 12) room = 12;
+            int n = pp_wrap(pp_rep.text, pp_shown, tw, lines, room);
+            for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
+            // what's behind the answer: which fact, how sure, how many tokens
+            if (pp_shown >= (int)strlen(pp_rep.text)) {
+                char info[64];
+                int toks = pp_tokens(pp_asked) + pp_tokens(pp_rep.text) + 3;
+                if (pp_rep.id[0])
+                    snprintf(info, sizeof(info), "@%s  %d%%  %d/128 TOKENS", pp_rep.id,
+                             pp_rep.score / 10, toks);
+                else
+                    snprintf(info, sizeof(info), "%d/128 TOKENS", toks);
+                for (char *c = info; *c; c++) *c = (char)toupper((unsigned char)*c);
+                while (text_w(info) > wn->w - 12 && strlen(info) > 4) info[strlen(info) - 1] = 0;
+                rect(x + 4, iy - 11, wn->w - 8, 1, BLACK);
+                text(x + 6, iy - 8, info, BLACK);
+            }
+        } else {
+            int n = pp_wrap("Hi, I'm PopPol! Type a question on KEYS and press ENTER, "
+                            "or tap the POPPOL tab for ideas.", 200, tw, lines, 6);
+            for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
+        }
     }
 
     // what's being typed
-    int iy = wn->y + wn->h - PPW_IN_FROM_BOTTOM;
     frame_rect(x + 5, iy, wn->w - 10, 11, BLACK);
     char shown[PP_IN_MAX + 3];
     const char *src = pp_in;
@@ -4628,7 +4788,6 @@ static void draw_poppol_body(const Window *wn)
     snprintf(shown, sizeof(shown), "%s%s", src, (frame & 16) ? "_" : "");
     text(x + 8, iy + 3, shown, BLACK);
 
-    int by = wn->y + wn->h - PPW_BTN_FROM_BOTTOM;
     if (pp_pending) {
         draw_button(x + 5, by, PPW_BTN_W, "YES");
         draw_button(x + 5 + PPW_BTN_W + 4, by, PPW_BTN_W, "NO");
@@ -4636,6 +4795,7 @@ static void draw_poppol_body(const Window *wn)
     } else {
         draw_button(x + 5, by, PPW_BTN_W, "ASK");
         draw_button(x + 5 + PPW_BTN_W + 4, by, PPW_BTN_W, "CLEAR");
+        draw_button(x + wn->w - 5 - PPW_BTN_W, by, PPW_BTN_W, pp_view ? "TALK" : "CHATS");
     }
 }
 
@@ -4644,12 +4804,14 @@ static void click_poppol(Window *wn, int cx, int cy)
     int x = wn->x, by = wn->y + wn->h - PPW_BTN_FROM_BOTTOM;
     int b0 = in_rect(cx, cy, x + 5, by, PPW_BTN_W, NB_H);
     int b1 = in_rect(cx, cy, x + 5 + PPW_BTN_W + 4, by, PPW_BTN_W, NB_H);
+    int b2 = in_rect(cx, cy, x + wn->w - 5 - PPW_BTN_W, by, PPW_BTN_W, NB_H);
     if (pp_pending) {
         if (b0) pp_answer(1);
         else if (b1) pp_answer(0);
     } else {
         if (b0) pp_submit(pp_in);
         else if (b1) pp_in[0] = 0;
+        else if (b2) { pp_view = !pp_view; pp_chat_scroll = 0; }
     }
 }
 
@@ -5584,6 +5746,8 @@ int main(int argc, char **argv)
         } else if (fw && is_poppol(fw)) {
             if (pp_pending && (down & KEY_A)) pp_answer(1);
             else if (pp_pending && (down & KEY_B)) pp_answer(0);
+            else if (pp_view == 1 && (down & KEY_A)) pp_chat_scroll--;   // newer
+            else if (pp_view == 1 && (down & KEY_B)) pp_chat_scroll++;   // older
         } else if (fw && is_arcade(fw)) {
             if (down & KEY_A) { arc_scroll++; arc_clamp_scroll(fw); }
             if (down & KEY_B) { arc_scroll--; arc_clamp_scroll(fw); }
