@@ -217,7 +217,7 @@ static void ping_arm7(void)
 
 // Shown in the top-right of the menu bar so it is obvious which build is
 // running. Bump it whenever a step is delivered.
-#define BUILD_TAG "C5"
+#define BUILD_TAG "C5B"
 
 static void draw_link_status(void)
 {
@@ -930,6 +930,21 @@ static int arc_msg_until = 0;
 static int arcade_go = 0;           // main loop: start the hand-off
 static char own_path[ARC_PATH_LEN] = "";   // where the desktop's .nds lives
 
+// The top of the card, e.g. "sd:/". root_path is the folder the desktop was
+// started from (libnds starts a program in its own folder), so it can't be
+// used for card-wide paths like sd:/_nds/.
+static char card_root[8] = "sd:/";
+static void find_card_root(void)
+{
+    const char *src = own_path[0] ? own_path : root_path;
+    const char *c = strstr(src, ":/");
+    if (c && c - src > 0 && c - src < 5) {
+        size_t n = (size_t)(c - src) + 2;
+        memcpy(card_root, src, n);
+        card_root[n] = 0;
+    }
+}
+
 static void set_arc_msg(const char *s)
 {
     clip_copy(arc_msg, sizeof(arc_msg), s, (int)sizeof(arc_msg) - 1);
@@ -1018,15 +1033,16 @@ static void arcade_scan(void)
     arc_sel = -1;
     arc_scanned = 1;
     if (!games || !sd_ok) return;
+    find_card_root();
 
     // TWiLight's usual folders first, then the root of the card (files only)
     static const char *const dirs[] = { "roms/nds", "nds", "games", "homebrew", "roms" };
     char path[ARC_PATH_LEN];
     for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
-        snprintf(path, sizeof(path), "%s%s", root_path, dirs[i]);
+        snprintf(path, sizeof(path), "%s%s", card_root, dirs[i]);
         arc_scan_dir(path, 2);
     }
-    arc_scan_dir(root_path, 0);
+    arc_scan_dir(card_root, 0);
 
     // alphabetical, ignoring case (insertion sort: small lists, rare runs)
     for (int i = 1; i < ngames; i++) {
@@ -1179,11 +1195,12 @@ static int arc_prepare_save(const char *rom, char *sav, size_t savsz)
 static const char *arc_start_retail(const Game *g)
 {
     char nbs[ARC_PATH_LEN], ini[ARC_PATH_LEN], sav[ARC_PATH_LEN];
-    snprintf(nbs, sizeof(nbs), "%s_nds/nds-bootstrap-release.nds", root_path);
+    find_card_root();
+    snprintf(nbs, sizeof(nbs), "%s_nds/nds-bootstrap-release.nds", card_root);
     if (!file_exists(nbs))
-        snprintf(nbs, sizeof(nbs), "%s_nds/nds-bootstrap-nightly.nds", root_path);
-    if (!file_exists(nbs)) return "NO NDS-BOOTSTRAP";
-    snprintf(ini, sizeof(ini), "%s_nds/nds-bootstrap.ini", root_path);
+        snprintf(nbs, sizeof(nbs), "%s_nds/nds-bootstrap-nightly.nds", card_root);
+    if (!file_exists(nbs)) return "NO NDS-BOOTSTRAP IN _NDS";
+    snprintf(ini, sizeof(ini), "%s_nds/nds-bootstrap.ini", card_root);
 
     if (!arc_prepare_save(g->path, sav, sizeof(sav))) return "SAVE FILE FAILED";
 
