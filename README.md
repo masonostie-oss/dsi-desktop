@@ -6,6 +6,15 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 
 **Status:** early prototype. It builds and runs, but a lot is still missing (see the roadmap).
 
+
+## Screenshots
+
+Top and bottom screens (rendered on a PC from the same drawing code, at 2x):
+
+| Desktop | PopPol | Time | Spaces + a tip | Settings |
+|---|---|---|---|---|
+| ![Desktop](docs/screenshots/desktop.png) | ![PopPol](docs/screenshots/poppol.png) | ![Time](docs/screenshots/time.png) | ![Spaces and a PopPol tip](docs/screenshots/spaces-tip.png) | ![Settings](docs/screenshots/settings.png) |
+
 ## What works
 
 - Top screen: menu bar, dotted desktop pattern, six labelled icons, arrow cursor
