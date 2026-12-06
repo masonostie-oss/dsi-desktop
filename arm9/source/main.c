@@ -34,6 +34,7 @@
 #define RED 2      // Paint only: the desktop itself stays black and white
 #define BLUE 3
 #define YELLOW 4   // PopPol only
+#define ACCENT 5   // the owner's favourite colour (About only)
 
 static u8 back_top[W * H] ALIGN(32);
 static u8 back_bot[W * H] ALIGN(32);
@@ -210,7 +211,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C16"
+#define BUILD_TAG "C17"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -1330,9 +1331,53 @@ static int ini_set_keys(const char *ini_path, const char *const *keys,
     return ok;
 }
 
+// ---- save sizes
+// Most DS games keep their progress in 512 KB or less, and a save file that
+// is bigger than the game needs works fine, so 512 KB is the default (as in
+// TWiLight). These games need more; without enough room they can't save.
+// Lists of 4-letter game codes (from the header at 0x0C), demos included.
+static const char sav_1mb[] =
+    "A2YJAZLEAZLJAZLKAZLPBKIEBKIJBKIPC6PEC6PJC6PPIMWEIMWJIMWPTC4JTFQJTPPJVAAE"
+    "VANJVEBJVETPVOSJYBNDYBNEYBNFYBNJYBNP";
+static const char sav_8mb[] =
+    "A23EA26EA26PA27PA29EA29PA32EA36CA36EA36PA39EA43EA43PA45PA55EA57EA57PA58E"
+    "A58PA59EA62PA63EA74PA76EA79PA85EA85PA95EAAREAEBEAIPEAIPPAJ2PALCPANDUATIE"
+    "ATIJATIPAXBJAZDEBLXNBLXQBLYNBLYQBT4PBT4XCIOECM7ECPKPCPNPCQFJCQWHTDTEUAMA"
+    "UXBPVAAJVAAKVAAVY23EY28EY28PY2FPY2JEY2JPY2MEY2WEY2WPY2YPY36EY49EY49PY4AP"
+    "Y4CEY4CPY4GEY4GPY4IEY4REY4RPY4SEY4UEY4UPY4YEY52EY54PY56EY56XY5REY5RPY5RX"
+    "Y5SEY5TEY5VEY5XPY5YEY6DEY6PPY6REY6SPY6UPY6XPY6ZFY6ZIY73EY7DEY7GPY7SEY7SP"
+    "Y7YEY85ZY8CEY8CPY8FEY8KPY8PEY9HEY9JZYC5EYC5PYDLEYEWJYHUPYK6EYK6PYP3PYPUP";
+static const char sav_16mb[] = "UOREUORJUORP";      // WarioWare D.I.Y.
+static const char sav_64mb[] = "USKV";
+
+static int code_in(const char *list, const char *code)
+{
+    for (const char *c = list; c[0]; c += 4)
+        if (memcmp(c, code, 4) == 0) return 1;
+    return 0;
+}
+
+// How big the save for this game should be.
+static u32 arc_save_size(const char *rom)
+{
+    char code[4] = { 0 };
+    FILE *f = fopen(rom, "rb");
+    if (f) {
+        if (fseek(f, 0x0C, SEEK_SET) != 0 || fread(code, 1, 4, f) != 4) memset(code, 0, 4);
+        fclose(f);
+    }
+    if (code_in(sav_64mb, code)) return 64u << 20;
+    if (code_in(sav_16mb, code)) return 16u << 20;
+    if (code_in(sav_8mb, code))  return 8u << 20;
+    if (code_in(sav_1mb, code))  return 1u << 20;
+    return 512u << 10;
+}
+
 // <rom folder>/saves/<rom name>.sav, the same place TWiLight keeps saves, so
-// progress carries over between the two. A missing save is created as 512 KB
-// of zeros, which suits most games. An existing save is never touched.
+// progress carries over between the two. A missing save is created at the
+// size the game needs (see above), filled with zeros. A save that is too
+// small for its game (Arcade used to make every save 512 KB) is made longer;
+// what is already in it is never changed, and a save is never shortened.
 static int arc_prepare_save(const char *rom, char *sav, size_t savsz)
 {
     const char *slash = strrchr(rom, '/');
@@ -1345,14 +1390,23 @@ static int arc_prepare_save(const char *rom, char *sav, size_t savsz)
     if (snprintf(dir, sizeof(dir), "%.*s/saves", (int)dl, rom) >= (int)sizeof(dir)) return 0;
     mkdir(dir, 0777);
     if (snprintf(sav, savsz, "%s/%.*s.sav", dir, (int)bl, base) >= (int)savsz) return 0;
-    if (file_exists(sav)) return 1;
 
-    FILE *f = fopen(sav, "wb");
+    u32 want = arc_save_size(rom);
+    u32 have = 0;
+    struct stat st;
+    if (stat(sav, &st) == 0) have = (u32)st.st_size;
+    if (have >= want) return 1;
+
+    FILE *f = fopen(sav, have ? "r+b" : "wb");
     if (!f) return 0;
+    if (have && fseek(f, 0, SEEK_END) != 0) { fclose(f); return 0; }
     static u8 zeros[4096];
     int ok = 1;
-    for (int i = 0; i < (512 * 1024) / (int)sizeof(zeros) && ok; i++)
-        ok = fwrite(zeros, 1, sizeof(zeros), f) == sizeof(zeros);
+    for (u32 at = have; at < want && ok; at += sizeof(zeros)) {
+        u32 n = want - at < sizeof(zeros) ? want - at : sizeof(zeros);
+        ok = fwrite(zeros, 1, n, f) == n;
+        if ((at & 0x3FFFF) == 0) music_keepalive();
+    }
     fclose(f);
     return ok;
 }
@@ -1407,6 +1461,76 @@ static const char *arc_find(char *out, size_t n, const char *const *names, int c
     return NULL;
 }
 
+// GBARunner2 only opens bios.bin at the top of the card, in gba/ or in _gba/.
+// A BIOS dump is often named something else (gba_bios.bin, GBA BIOS.bin, or
+// bios.bin.bin when Windows hides extensions), so look for any 16 KB .bin
+// file with "bios" in its name in those folders (and roms/gba) and copy it
+// to sd:/bios.bin.
+#define GBA_BIOS_SIZE 16384
+static long file_size(const char *p)
+{
+    struct stat st;
+    return stat(p, &st) == 0 ? (long)st.st_size : -1;
+}
+
+static int str_icontains(const char *s, const char *w)
+{
+    size_t n = strlen(w);
+    for (; *s; s++)
+        if (str_ieq_n(s, w, n)) return 1;
+    return 0;
+}
+
+static int copy_file(const char *from, const char *to)
+{
+    FILE *in = fopen(from, "rb");
+    if (!in) return 0;
+    FILE *out = fopen(to, "wb");
+    if (!out) { fclose(in); return 0; }
+    char buf[2048];
+    size_t n;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
+        if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
+    fclose(in);
+    if (fclose(out) != 0) ok = 0;
+    return ok;
+}
+
+static const char *arc_find_bios(char *out, size_t n)
+{
+    static const char *const dirs[] = { "", "gba/", "_gba/", "roms/gba/" };
+    int wrong_size = 0;
+    for (int i = 0; i < 3; i++) {     // where GBARunner2 itself looks
+        snprintf(out, n, "%s%sbios.bin", card_root, dirs[i]);
+        long sz = file_size(out);
+        if (sz == GBA_BIOS_SIZE) return NULL;
+        if (sz >= 0) wrong_size = 1;
+    }
+    for (int i = 0; i < 4; i++) {
+        char dir[ARC_PATH_LEN];
+        snprintf(dir, sizeof(dir), "%s%s", card_root, dirs[i]);
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            const char *nm = e->d_name;
+            size_t l = strlen(nm);
+            if (e->d_type == DT_DIR || l < 5 || !str_icontains(nm, "bios")) continue;
+            if (str_icmp(nm + l - 4, ".bin") != 0 && str_icmp(nm + l - 4, ".gba") != 0) continue;
+            char src[ARC_PATH_LEN];
+            if (snprintf(src, sizeof(src), "%s%s", dir, nm) >= (int)sizeof(src)) continue;
+            if (file_size(src) != GBA_BIOS_SIZE) { wrong_size = 1; continue; }
+            closedir(d);
+            snprintf(out, n, "%sbios.bin", card_root);
+            if (file_size(out) >= 0) return "BIOS.BIN IS NOT 16 KB";   // don't overwrite
+            return copy_file(src, out) ? NULL : "COULDN'T COPY THE BIOS";
+        }
+        closedir(d);
+    }
+    return wrong_size ? "BIOS FILE IS NOT 16 KB" : "NEEDS GBA BIOS.BIN";
+}
+
 static const char *arc_start_gba(const Game *g)
 {
     char emu[ARC_PATH_LEN], nbs[ARC_PATH_LEN], ini[ARC_PATH_LEN], bios[ARC_PATH_LEN];
@@ -1421,8 +1545,8 @@ static const char *arc_start_gba(const Game *g)
     static const char *const gbar2[] = { "_nds/GBARunner2_arm7dldi_dsi.nds",
                                          "_nds/GBARunner2_arm7dldi_nodsp_dsi.nds" };
     if (!arc_find(emu, sizeof(emu), gbar2, 2)) return "NO GBARUNNER IN _NDS";
-    static const char *const bioses[] = { "bios.bin", "gba/bios.bin", "_gba/bios.bin" };
-    if (!arc_find(bios, sizeof(bios), bioses, 3)) return "NEEDS GBA BIOS.BIN";
+    const char *berr = arc_find_bios(bios, sizeof(bios));
+    if (berr) return berr;
     static const char *const hb[] = { "_nds/nds-bootstrap-hb-release.nds",
                                       "_nds/nds-bootstrap-hb-nightly.nds" };
     if (!arc_find(nbs, sizeof(nbs), hb, 2)) return "NO NDS-BOOTSTRAP-HB";
@@ -3069,6 +3193,68 @@ static void click_settings(Window *wn, int cx, int cy)
     }
 }
 
+// ---------------------------------------------------------------- profile
+// The owner's name, birthday and favourite colour, from the console's own
+// user settings (the ARM7 reads them at startup). Read only: changing them
+// is left to the DSi's System Settings, so nothing here writes to the console.
+
+// The name in capitals (letters the font lacks become '?'). Returns its
+// length, 0 if no name is set.
+static int profile_name(char *out, int n)
+{
+    int len = PersonalData->nameLen;
+    if (len > 10) len = 10;
+    int o = 0;
+    for (int i = 0; i < len && o < n - 1; i++) {
+        int c = (u16)PersonalData->name[i];
+        if (c >= 'a' && c <= 'z') c -= 32;
+        out[o++] = (c >= 32 && c < 127) ? (char)c : '?';
+    }
+    while (o > 0 && out[o - 1] == ' ') o--;
+    out[o] = 0;
+    return o;
+}
+
+// The same with only the first letter a capital ("MASON" -> "Mason"), for
+// PopPol, who writes in mixed case.
+static int profile_name_word(char *out, int n)
+{
+    int l = profile_name(out, n);
+    for (int i = 1; i < l; i++)
+        if (out[i] >= 'A' && out[i] <= 'Z' && out[i - 1] != ' ') out[i] += 32;
+    return l;
+}
+
+static int profile_bday_ok(void)
+{
+    int m = PersonalData->birthMonth, d = PersonalData->birthDay;
+    return m >= 1 && m <= 12 && d >= 1 && d <= 31;
+}
+
+static void now_tm(struct tm *out);
+static int profile_is_birthday(void)
+{
+    if (!profile_bday_ok()) return 0;
+    struct tm t;
+    now_tm(&t);
+    return t.tm_mon + 1 == PersonalData->birthMonth && t.tm_mday == PersonalData->birthDay;
+}
+
+static const char *const month_abbr[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+                                            "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
+
+// The 16 colours System Settings offers, in its order.
+static u16 profile_colour(void)
+{
+    static const u16 col[16] = {
+        RGB15(12, 16, 19), RGB15(23, 10, 2),  RGB15(31, 0, 3),   RGB15(31, 17, 25),
+        RGB15(31, 18, 0),  RGB15(30, 28, 0),  RGB15(21, 31, 0),  RGB15(0, 31, 0),
+        RGB15(0, 20, 7),   RGB15(9, 27, 17),  RGB15(6, 23, 30),  RGB15(0, 11, 30),
+        RGB15(0, 0, 18),   RGB15(17, 0, 26),  RGB15(26, 0, 29),  RGB15(31, 0, 18),
+    };
+    return col[PersonalData->theme & 15];
+}
+
 // ---------------------------------------------------------------- about
 static void draw_about_body(const Window *wn)
 {
@@ -3077,8 +3263,26 @@ static void draw_about_body(const Window *wn)
     text_s(x, y, "DSI DESKTOP", BLACK, 2);
     snprintf(buf, sizeof(buf), "BUILD %s  -  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
     text(x, y + 16, buf, BLACK);
+
+    // whose DSi this is, with a swatch of their favourite colour
+    BG_PALETTE[ACCENT] = profile_colour();
+    char nm[16];
+    if (profile_name(nm, sizeof(nm))) {
+        if (profile_is_birthday())
+            snprintf(buf, sizeof(buf), "HAPPY BIRTHDAY, %s!", nm);
+        else if (profile_bday_ok())
+            snprintf(buf, sizeof(buf), "%s'S DSI - BIRTHDAY %s %d", nm,
+                     month_abbr[PersonalData->birthMonth - 1], PersonalData->birthDay);
+        else
+            snprintf(buf, sizeof(buf), "%s'S DSI", nm);
+    } else {
+        snprintf(buf, sizeof(buf), "A CLASSIC-STYLE DESKTOP FOR THE DSI.");
+    }
+    rect(x, y + 28, 6, 6, BLACK);
+    rect(x + 1, y + 29, 4, 4, ACCENT);
+    text(x + 9, y + 28, buf, BLACK);
     static const char *const lines[] = {
-        "A CLASSIC-STYLE DESKTOP FOR THE DSI.", "",
+        "", "",
         "A OR L  CLICK, HOLD TO DRAG",
         "Y / B   SCROLL UP / DOWN",
         "Y       SPACES (NOTHING TO SCROLL)",
@@ -4643,12 +4847,37 @@ static int pp_switch(const char *q)
         { "light wifi", "light", "I'll light the wireless light when I talk.", 1 },
         { "light camera", "light", "I'll light the camera light when I talk.", 2 },
         { "light power", "light", "I'll blink the power light when I talk.", 3 },
+        { "saver off", "saver.off", "Okay, the screens stay bright and Wi-Fi stays on.", 1 },
+        { "saver on", "saver.off", "Battery saver is on: dim screens after a minute, Wi-Fi off when unused.", 0 },
     };
     char l[PP_IN_MAX + 1];
     int n = 0;
     for (const char *c = q; *c && n < PP_IN_MAX; c++)
         if (*c != '!' && *c != '.') l[n++] = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
     l[n] = 0;
+    // who am I / when is my birthday: from the console's own settings
+    if (strstr(l, "my name") || strcmp(l, "who am i") == 0 || strstr(l, "my birthday")) {
+        char nm[16], say[120];
+        int has = profile_name_word(nm, sizeof(nm));
+        if (strstr(l, "birthday")) {
+            static const char *const mon[12] = { "January", "February", "March", "April", "May",
+                "June", "July", "August", "September", "October", "November", "December" };
+            if (!profile_bday_ok())
+                snprintf(say, sizeof(say), "Your DSi doesn't know your birthday. Set it in the DSi's System Settings.");
+            else if (profile_is_birthday())
+                snprintf(say, sizeof(say), "It's today! Happy birthday%s%s!", has ? ", " : "", has ? nm : "");
+            else
+                snprintf(say, sizeof(say), "Your birthday is %s %d.",
+                         mon[PersonalData->birthMonth - 1], PersonalData->birthDay);
+        } else if (has) {
+            snprintf(say, sizeof(say), "You're %s! That's the name on this DSi.", nm);
+        } else {
+            snprintf(say, sizeof(say), "This DSi has no name set. Add one in the DSi's System Settings.");
+        }
+        pp_say(say);
+        pp_face = PP_FACE_HAPPY;
+        return 1;
+    }
     for (unsigned i = 0; i < sizeof(sw) / sizeof(sw[0]); i++)
         if (strcmp(l, sw[i].ask) == 0) {
             prof_set(sw[i].key, sw[i].v);
@@ -5715,6 +5944,97 @@ static int spaces_release(void)
 }
 
 // ---------------------------------------------------------------- main
+// ---------------------------------------------------------------- power
+// Lid: closing it puts the DSi to sleep (libnds does that a third of a second
+// later), unless music is playing or the countdown timer is running. Then
+// the screens go dark and the desktop keeps going, like DSi Sound does with
+// headphones in; once the music stops it sleeps. Wi-Fi is switched off
+// before sleeping, because a sleeping DSi loses the connection anyway.
+//
+// Battery saver (PopPol: "saver off" / "saver on"): after a minute with no
+// buttons or stylus the screens dim, and the first touch only wakes them.
+// Wi-Fi goes off when nothing has used it for two minutes. Alarms only ring
+// while the DSi is awake and open, as before.
+
+static int lid_shut = 0, lid_awake = 0;   // lid_awake: shut, but kept running
+static int idle_frames = 0, dimmed = 0, net_idle = 0;
+
+static void screens_dark(int dark)
+{
+    if (dark) {
+        powerOff(PM_BACKLIGHT_TOP | PM_BACKLIGHT_BOTTOM);
+    } else {
+        powerOn(PM_BACKLIGHT_TOP | PM_BACKLIGHT_BOTTOM);
+        systemSetBacklightLevel((u32)set_bright);
+    }
+}
+
+static int keep_running(void)
+{
+    return music_state() == MUSIC_PLAYING || tmr_state == 1 || ring_kind != RING_NONE;
+}
+
+// Once a frame, right after scanKeys(). Returns 1 when this frame's input
+// only woke the screens and should be ignored.
+static int power_tick(u32 held, u32 down)
+{
+    int shut = (held & KEY_LID) != 0;
+    if (shut && !lid_shut) {
+        lid_shut = 1;
+        if (keep_running()) {
+            disableSleep();
+            lid_awake = 1;
+            screens_dark(1);
+        } else {
+            net_off();
+        }
+    } else if (shut && lid_awake && !keep_running()) {
+        lid_awake = 0;                     // the music ended: sleep now
+        net_off();
+        enableSleep();
+    } else if (!shut && lid_shut) {
+        lid_shut = 0;
+        if (lid_awake) {
+            lid_awake = 0;
+            enableSleep();
+        }
+        screens_dark(0);
+        idle_frames = 0;
+        dimmed = 0;
+    }
+    if (lid_shut) return 1;
+
+    int woke = 0;
+    int saver = !prof_get("saver.off");
+    if ((held & ~KEY_LID) || down) {
+        if (dimmed) {
+            systemSetBacklightLevel((u32)set_bright);
+            dimmed = 0;
+            woke = 1;
+        }
+        idle_frames = 0;
+    } else if (++idle_frames == 60 * 60 && saver && set_bright > 1 && ring_kind == RING_NONE) {
+        systemSetBacklightLevel(1);
+        dimmed = 1;
+    }
+    if (dimmed && ring_kind != RING_NONE) {       // an alarm lights them again
+        systemSetBacklightLevel((u32)set_bright);
+        dimmed = 0;
+    }
+
+    // Wi-Fi with nothing using it
+    if (saver && net_state() != NET_OFF && find_win("WEB") < 0 && !net_fetch_busy() &&
+        sync_state == 0) {
+        if (++net_idle >= 2 * 60 * 60) {
+            net_off();
+            net_idle = 0;
+        }
+    } else {
+        net_idle = 0;
+    }
+    return woke;
+}
+
 int main(int argc, char **argv)
 {
     mem_init();
@@ -5762,7 +6082,16 @@ int main(int argc, char **argv)
     spaces_load();
     pp_setup();
     prof_add("boot.count", 1);
-    tip_offer(tips_event("boot"), 100);       // after the startup chime
+    {
+        static char bday_tip[48];
+        char nm[16];
+        if (profile_is_birthday() && profile_name_word(nm, sizeof(nm))) {
+            snprintf(bday_tip, sizeof(bday_tip), "Happy birthday, %s!", nm);
+            tip_offer(bday_tip, 100);
+        } else {
+            tip_offer(tips_event("boot"), 100);   // after the startup chime
+        }
+    }
     irqSet(IRQ_VBLANK, vbl_handler);
     irqEnable(IRQ_VBLANK);
     sound_startup();
@@ -5798,6 +6127,7 @@ int main(int argc, char **argv)
         scanKeys();
         u32 held = keysHeld();
         u32 down = keysDown();
+        if (power_tick(held, down)) down = 0;     // that press only woke the screens
         int a_used = 0;      // A was used for something else this frame
 
         // Select: a tap switches KEYS / PAD (on release), holding it for

@@ -35,6 +35,8 @@ static int wifi_inited = 0;
 static net_state_t state = NET_OFF;
 static char state_msg[40] = "WI-FI OFF";
 
+net_state_t net_state(void) { return state; }
+
 void net_connect(void)
 {
     if (state == NET_CONNECTING || state == NET_ONLINE) return;
