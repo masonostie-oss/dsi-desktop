@@ -12,9 +12,13 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 - Draggable windows with a striped title bar and close box
 - Up to two windows open at once. Click a window to bring it to the front; opening a third closes the one at the back
 - Bottom screen: on-screen keyboard with punctuation and SHIFT (tap once for one capital or symbol, twice quickly for caps lock), and an absolute-position trackpad, with a KEYS/PAD tab to switch
-- Notes window you can type into, with SAVE and NEW buttons (saves noteN.txt to the SD card). Notes hold up to 16 KB and scroll with the arrows or A/B
+- Notes window you can type into, with SAVE and NEW buttons (saves noteN.txt to the SD card). Notes hold up to 64 KB on a DSi (16 KB on a DS) and scroll with the arrows or A/B
 - SD card browser: navigate folders, and double-click a .txt file to open it in Notes
 - Trash: drag a file (or an empty folder) from the SD card window onto the Trash icon, then confirm to delete it
+- Sounds: a startup chord, keyboard ticks, a crumple when something is deleted and a beep on errors. They are generated at startup, so there are no sound files
+- The pointer is a hardware sprite, and each screen is only redrawn when something on it changes
+- On a DSi, folders list up to 1024 items (128 on a DS)
+- Launching passes the file's path to the program (argv), and quiets interrupts, DMA, timers and sound on both CPUs first
 
 ## Controls
 
@@ -31,8 +35,8 @@ The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit 
 | B (delete dialog)     | Cancel                                               |
 | START                 | Exit back to TWiLight Menu++                         |
 | Y                     | Test the ARM9-to-ARM7 link (menu bar shows ARM7 OK)  |
-| X                     | After opening an .nds info: copy it into RAM         |
-| R                     | After X: launch it (experimental, self-launch test)  |
+| X                     | After opening an .nds info: copy it into RAM. Press again to launch it |
+| R                     | After X: launch it (same as pressing X again)         |
 
 ## Building
 
@@ -55,7 +59,8 @@ In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-de
 - `arm9/source/main.c`: the desktop, input, Notes and file browser
 - `arm9/source/icons.h`: the 11x11 icons as one `u16` per row (bit 10 is the leftmost pixel)
 - `arm7/source/main.c`: the ARM7 core, based on the BlocksDS `rom_combined` template (Zlib license, copyright header kept). It is a separate file so a loader can be added on this side later.
-- `loader/loader.S`, `loader/loader.ld`: the tiny ARM7 loader that copies a staged program into place (built by the Makefile and embedded into the ARM9 binary)
+- `arm9/source/launch.c`, `launch.h`: the launcher. Stages an .nds into RAM and hands both CPUs over to it. While it runs, the white of both screens turns red, yellow, green, cyan, blue, then magenta; the colour it stops on is the step that failed.
+- `loader/` and `common/launch_params.h`: the tiny ARM7 loader that copies the staged program into place (built by `Makefile.loader` and embedded into the ARM9 binary)
 - `Makefile`, `Makefile.arm9`, `Makefile.arm7`: the combined build, also adapted from the BlocksDS template (CC0)
 
 ## Roadmap

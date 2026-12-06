@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT
+#
+# Builds the tiny ARM7 loader into build/loader/launch_loader.bin, which the
+# ARM9 program embeds (see BINDIRS in Makefile.arm9).
+
+export WONDERFUL_TOOLCHAIN	?= /opt/wonderful
+ARM_NONE_EABI_PATH	?= $(WONDERFUL_TOOLCHAIN)/toolchain/gcc-arm-none-eabi/bin/
+
+PREFIX		:= $(ARM_NONE_EABI_PATH)arm-none-eabi-
+CC		:= $(PREFIX)gcc
+OBJCOPY		:= $(PREFIX)objcopy
+
+ifeq ($(VERBOSE),1)
+V		:=
+else
+V		:= @
+endif
+
+OBJDIR		:= build/loader_obj
+OUTDIR		:= build/loader
+ELF		:= $(OBJDIR)/launch_loader.elf
+BIN		:= $(OUTDIR)/launch_loader.bin
+
+CFLAGS		:= -marm -mcpu=arm7tdmi -O2 -Wall -Wextra -ffreestanding \
+		   -fno-builtin -fno-tree-loop-distribute-patterns \
+		   -ffunction-sections -fdata-sections
+LDFLAGS		:= -nostdlib -nostartfiles -Wl,--gc-sections -T loader/loader.ld
+
+OBJS		:= $(OBJDIR)/loader_start.o $(OBJDIR)/loader.o
+
+.PHONY: all clean
+
+all: $(BIN)
+
+$(OBJDIR)/loader_start.o: loader/loader_start.s
+	@echo "  AS.L    $<"
+	@mkdir -p $(@D)
+	$(V)$(CC) $(CFLAGS) -c -o $@ $<
+
+$(OBJDIR)/loader.o: loader/loader.c common/launch_params.h
+	@echo "  CC.L    $<"
+	@mkdir -p $(@D)
+	$(V)$(CC) $(CFLAGS) -c -o $@ $<
+
+$(ELF): $(OBJS) loader/loader.ld
+	@echo "  LD.L    $@"
+	$(V)$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS)
+
+$(BIN): $(ELF)
+	@echo "  OBJCOPY $@"
+	@mkdir -p $(@D)
+	$(V)$(OBJCOPY) -O binary $< $@
+
+clean:
+	$(V)rm -rf $(OBJDIR) $(OUTDIR)
