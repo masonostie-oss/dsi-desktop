@@ -180,10 +180,13 @@ static void play(const Sample *s, u8 vol)
     }
 }
 
+static int ui_on = 1;     // Settings > Sound > CLICKS + BEEPS
+
+void sound_set_ui(int on) { ui_on = on; }
 void sound_startup(void) { play(&s_startup, 100); }
-void sound_tick(void)    { play(&s_tick, 50); }
-void sound_trash(void)   { play(&s_trash, 110); }
-void sound_beep(void)    { play(&s_beep, 90); }
+void sound_tick(void)    { if (ui_on) play(&s_tick, 50); }
+void sound_trash(void)   { if (ui_on) play(&s_trash, 110); }
+void sound_beep(void)    { if (ui_on) play(&s_beep, 90); }
 void sound_alarm(void)   { play(&s_alarm, 127); }
 
 void sound_blip(int note)
