@@ -211,7 +211,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C17B"
+#define BUILD_TAG "C18"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -2341,9 +2341,10 @@ static int key_at(int tx, int ty)
 }
 
 // dialogs over the top screen (they are drawn with the menus)
-enum { DLGK_NONE, DLGK_LEAVE, DLGK_RENAME };
+enum { DLGK_NONE, DLGK_LEAVE, DLGK_RENAME, DLGK_PASSWORD };
 static int dlg_kind = DLGK_NONE;
 static void ren_type(char c);
+static void pw_type(char c);
 
 static void press_key(const Key *k)
 {
@@ -2357,8 +2358,9 @@ static void press_key(const Key *k)
     }
     sound_tick();
     char ch = shift_state ? k->sc : k->c;
-    if (dlg_kind == DLGK_RENAME) {
-        ren_type(ch);
+    if (dlg_kind == DLGK_RENAME || dlg_kind == DLGK_PASSWORD) {
+        if (dlg_kind == DLGK_RENAME) ren_type(ch);
+        else pw_type(ch);
         if (shift_state == 1) shift_state = 0;
         return;
     }
@@ -3251,6 +3253,128 @@ static int st_row_hit(const Window *wn, int row, int cx, int cy)
     return in_rect(cx, cy, wn->x + ST_OPT_X, wn->y + SR(row), ST_OPT_W, NB_H);
 }
 
+// ---- Settings > Wi-Fi: networks in range, strongest first. Tap one, then
+// JOIN (or tap it twice). A network that needs a password the desktop and
+// the console don't know asks for it; once it works it is remembered in
+// sd:/_nds/dsi-desktop-wifi.txt. FORGET drops a remembered one.
+#define WF_ROWS 5
+#define WF_ROW_H 10
+#define WF_TOP (SR(0) + 13)
+#define WF_BTN_Y (WF_TOP + WF_ROWS * WF_ROW_H + 3)
+static net_ap_t wf_list[16];
+static int wf_n = 0, wf_scroll = 0;
+static char wf_sel[33] = "";
+static char wf_msg[40] = "";
+static int wf_msg_until = 0;
+static int wf_last_row = -1, wf_last_frame = -1000;
+static void ask_password(const char *ssid);
+
+static void wf_say(const char *m)
+{
+    snprintf(wf_msg, sizeof(wf_msg), "%s", m);
+    wf_msg_until = frame + 180;
+}
+
+static int wf_level(int rssi)
+{
+    if (rssi < 0) return rssi >= -55 ? 3 : rssi >= -70 ? 2 : 1;
+    return rssi >= 30 ? 3 : rssi >= 15 ? 2 : 1;
+}
+
+static void draw_wifi_tab(const Window *wn)
+{
+    int x = wn->x, y = wn->y;
+    char buf[64];
+    wf_n = net_scan_list(wf_list, 16);
+    if (wf_scroll > wf_n - WF_ROWS) wf_scroll = wf_n - WF_ROWS;
+    if (wf_scroll < 0) wf_scroll = 0;
+
+    if (frame < wf_msg_until) snprintf(buf, sizeof(buf), "%s", wf_msg);
+    else if (net_state() == NET_ONLINE && net_joined_name()[0])
+        snprintf(buf, sizeof(buf), "ON %s", net_joined_name());
+    else snprintf(buf, sizeof(buf), "%s", net_state_text());
+    for (char *c = buf; *c; c++) *c = (char)toupper((unsigned char)*c);
+    char clip[48];
+    clip_copy(clip, sizeof(clip), buf, (wn->w - 50) / 4);
+    text(x + 8, y + SR(0) + 2, clip, BLACK);
+    draw_button(x + wn->w - 36, y + SR(0), 30, "SCAN");
+
+    int top = y + WF_TOP;
+    frame_rect(x + 6, top - 1, wn->w - 22, WF_ROWS * WF_ROW_H + 2, BLACK);
+    if (wf_n == 0)
+        text(x + 12, top + 12, net_state() == NET_SCANNING ? "LOOKING FOR NETWORKS..." :
+                               "TAP SCAN TO LOOK FOR NETWORKS", BLACK);
+    for (int r = 0; r < WF_ROWS && wf_scroll + r < wf_n; r++) {
+        const net_ap_t *a = &wf_list[wf_scroll + r];
+        int ry = top + r * WF_ROW_H;
+        int on = strcmp(a->ssid, wf_sel) == 0;
+        u8 fg = on ? WHITE : BLACK;
+        if (on) rect(x + 7, ry, wn->w - 24, WF_ROW_H, BLACK);
+        int lv = wf_level(a->rssi);                      // signal bars
+        for (int b = 0; b < 3; b++)
+            rect(x + 10 + b * 3, ry + 7 - b * 2, 2, 2 + b * 2, b < lv ? fg : (on ? BLACK : WHITE));
+        for (int b = lv; b < 3; b++)
+            rect(x + 10 + b * 3, ry + 7, 2, 1, fg);
+        static const char *const sec[4] = { "OPEN", "WEP", "WPA!", "WPA2" };
+        const char *tag = a->saved ? "SAVED" : a->in_console ? "DSI" : sec[a->security & 3];
+        clip_copy(clip, sizeof(clip), a->ssid, (wn->w - 72) / 4);
+        for (char *c = clip; *c; c++) *c = (char)toupper((unsigned char)*c);
+        text(x + 22, ry + 2, clip, fg);
+        text(x + wn->w - 20 - text_w(tag), ry + 2, tag, fg);
+    }
+    if (wf_n > WF_ROWS) {
+        draw_arrow_box(x + wn->w - 14, top, 1);
+        draw_arrow_box(x + wn->w - 14, top + WF_ROWS * WF_ROW_H - 10, 0);
+    }
+    draw_button(x + 8, y + WF_BTN_Y, 30, "JOIN");
+    draw_button(x + 42, y + WF_BTN_Y, 34, "FORGET");
+    text(x + 82, y + WF_BTN_Y + 2, "WEP, WPA2 OR OPEN", BLACK);
+}
+
+static const net_ap_t *wf_selected(void)
+{
+    for (int i = 0; i < wf_n; i++)
+        if (strcmp(wf_list[i].ssid, wf_sel) == 0) return &wf_list[i];
+    return NULL;
+}
+
+static void wf_join(void)
+{
+    const net_ap_t *a = wf_selected();
+    if (!a) { wf_say("PICK A NETWORK FIRST"); sound_beep(); return; }
+    if (a->security == 2) { wf_say("OLD WPA ISN'T SUPPORTED: USE WPA2"); sound_beep(); return; }
+    if (a->security == 3 && !isDSiMode()) { wf_say("WPA2 NEEDS DSI MODE"); sound_beep(); return; }
+    if (a->saved || a->in_console) net_join(a->ssid, NULL);
+    else if (a->security == 0) net_join(a->ssid, "");
+    else ask_password(a->ssid);
+}
+
+static void click_wifi_tab(Window *wn, int cx, int cy)
+{
+    int x = wn->x, y = wn->y, top = y + WF_TOP;
+    if (in_rect(cx, cy, x + wn->w - 36, y + SR(0), 30, NB_H)) { net_scan_start(); return; }
+    if (wf_n > WF_ROWS && in_rect(cx, cy, x + wn->w - 14, top, 10, 10)) { wf_scroll--; return; }
+    if (wf_n > WF_ROWS && in_rect(cx, cy, x + wn->w - 14, top + WF_ROWS * WF_ROW_H - 10, 10, 10)) {
+        wf_scroll++;
+        return;
+    }
+    if (in_rect(cx, cy, x + 7, top, wn->w - 24, WF_ROWS * WF_ROW_H)) {
+        int i = wf_scroll + (cy - top) / WF_ROW_H;
+        if (i >= wf_n) return;
+        snprintf(wf_sel, sizeof(wf_sel), "%s", wf_list[i].ssid);
+        if (i == wf_last_row && frame - wf_last_frame < 25) { wf_last_row = -1; wf_join(); return; }
+        wf_last_row = i;
+        wf_last_frame = frame;
+        return;
+    }
+    if (in_rect(cx, cy, x + 8, y + WF_BTN_Y, 30, NB_H)) wf_join();
+    else if (in_rect(cx, cy, x + 42, y + WF_BTN_Y, 34, NB_H)) {
+        const net_ap_t *a = wf_selected();
+        if (a && a->saved) { net_forget(a->ssid); wf_say("FORGOTTEN"); }
+        else { wf_say(a ? "ONLY ONES ADDED HERE CAN BE FORGOTTEN" : "PICK A NETWORK FIRST"); sound_beep(); }
+    }
+}
+
 static void draw_settings_body(const Window *wn)
 {
     int x = wn->x, y = wn->y;
@@ -3288,13 +3412,7 @@ static void draw_settings_body(const Window *wn)
         break;
     }
     case SET_WIFI:
-        snprintf(buf, sizeof(buf), "STATUS  %s", net_state_text());
-        text(x + 8, y + SR(0) + 2, buf, BLACK);
-        text(x + 8, y + SR(1) + 2, "THE DESKTOP USES THE NETWORKS SAVED", BLACK);
-        text(x + 8, y + SR(1) + 10, "IN THE DSI'S OWN SYSTEM SETTINGS", BLACK);
-        text(x + 8, y + SR(1) + 18, "(WPA2 ONES TOO).", BLACK);
-        text(x + 8, y + SR(3) + 2, "ADDING NETWORKS HERE IS COMING", BLACK);
-        text(x + 8, y + SR(3) + 10, "IN THE NEXT BIG UPDATE.", BLACK);
+        draw_wifi_tab(wn);
         break;
     case SET_POPPOL:
         st_row(x, y + SR(0), "TIPS", tips_on() ? "ON" : "OFF");
@@ -3325,7 +3443,14 @@ static void draw_settings_body(const Window *wn)
 static void click_settings(Window *wn, int cx, int cy)
 {
     int t = win_tab_at(wn, SET_NTABS, cx, cy);
-    if (t >= 0) { set_tab = t; return; }
+    if (t >= 0) {
+        // opening WI-FI looks for networks, unless we're already on one
+        if (t == SET_WIFI && set_tab != SET_WIFI &&
+            (net_state() == NET_OFF || net_state() == NET_FAILED))
+            net_scan_start();
+        set_tab = t;
+        return;
+    }
     int x = wn->x, y = wn->y;
     switch (set_tab) {
     case SET_DISPLAY:
@@ -3362,6 +3487,9 @@ static void click_settings(Window *wn, int cx, int cy)
         } else if (st_row_hit(wn, 3, cx, cy)) {
             time_open_clock();
         }
+        break;
+    case SET_WIFI:
+        click_wifi_tab(wn, cx, cy);
         break;
     case SET_POPPOL:
         if (st_row_hit(wn, 0, cx, cy)) prof_set("tips", !tips_on());
@@ -4854,6 +4982,34 @@ static char ren_name[33];         // the new name being typed, without the exten
 
 static void ask_leave(void) { dlg_kind = DLGK_LEAVE; }
 
+// Wi-Fi password (Settings > Wi-Fi > JOIN)
+static char pw_ssid[33];
+static char pw_text[NET_KEY_MAX + 1];
+
+static void ask_password(const char *ssid)
+{
+    snprintf(pw_ssid, sizeof(pw_ssid), "%s", ssid);
+    pw_text[0] = 0;
+    dlg_kind = DLGK_PASSWORD;
+}
+
+static void pw_join(void)
+{
+    size_t n = strlen(pw_text);
+    if (n == 0) { sound_beep(); return; }
+    dlg_kind = DLGK_NONE;
+    net_join(pw_ssid, pw_text);
+}
+
+static void pw_type(char c)
+{
+    size_t n = strlen(pw_text);
+    if (c == '\b') { if (n) pw_text[n - 1] = 0; return; }
+    if (c == '\n') { pw_join(); return; }
+    if (c < 32 || c > 126) return;
+    if (n < NET_KEY_MAX) { pw_text[n] = c; pw_text[n + 1] = 0; }
+}
+
 static void ask_rename(const char *path)
 {
     snprintf(ren_path, sizeof(ren_path), "%s", path);
@@ -4950,6 +5106,22 @@ static void draw_dialog(void)
         draw_button(DLG3_X(1), DLG_BTN_Y, DLG3_W, "SHUT DOWN");
         draw_button(DLG3_X(2), DLG_BTN_Y, DLG3_W, "RESCUE MENU");
         frame_rect(DLG3_X(0) - 2, DLG_BTN_Y - 2, DLG3_W + 4, NB_H + 4, BLACK);
+    } else if (dlg_kind == DLGK_PASSWORD) {
+        text_s(DLG_X + 10, DLG_Y + 6, "PASSWORD", BLACK, 2);
+        char t[48];
+        clip_copy(t, sizeof(t), pw_ssid, (DLG_W - 90) / 4);
+        for (char *c = t; *c; c++) *c = (char)toupper((unsigned char)*c);
+        text(DLG_X + 80, DLG_Y + 9, t, BLACK);
+        frame_rect(DLG_X + 8, DLG_Y + 22, DLG_W - 16, 11, BLACK);
+        char shown[NET_KEY_MAX + 3];
+        snprintf(shown, sizeof(shown), "%s%s", pw_text, (frame & 16) ? "_" : "");
+        const char *src = shown;
+        while (text_w(src) > DLG_W - 22) src++;
+        text(DLG_X + 11, DLG_Y + 25, src, BLACK);
+        text(DLG_X + 10, DLG_Y + 36, "TYPE ON KEYS (SHIFT FOR CAPITALS)", BLACK);
+        draw_button(DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, "CANCEL");
+        draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "JOIN");
+        frame_rect(DLG_DELETE_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
     } else {
         text_s(DLG_X + 10, DLG_Y + 6, "RENAME", BLACK, 2);
         text(DLG_X + 70, DLG_Y + 9, "TYPE ON KEYS, ENTER = OK", BLACK);
@@ -4980,6 +5152,9 @@ static void dialog_click(int cx, int cy)
     } else if (dlg_kind == DLGK_RENAME) {
         if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
         else if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) do_rename();
+    } else if (dlg_kind == DLGK_PASSWORD) {
+        if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
+        else if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) pw_join();
     }
 }
 
@@ -6466,7 +6641,8 @@ static int power_tick(u32 held, u32 down)
     }
 
     // Wi-Fi with nothing using it
-    if (wifi_idle_off && net_state() != NET_OFF && find_win("WEB") < 0 && !net_fetch_busy() &&
+    if (wifi_idle_off && net_state() != NET_OFF && find_win("WEB") < 0 &&
+        find_win("SETTINGS") < 0 && !net_fetch_busy() &&
         sync_state == 0) {
         if (++net_idle >= 2 * 60 * 60) {
             net_off();
@@ -6522,6 +6698,12 @@ int main(int argc, char **argv)
     cursor_init();
     sound_init();
     settings_load();
+    {
+        char wp[64];
+        find_card_root();
+        snprintf(wp, sizeof(wp), "%s_nds/dsi-desktop-wifi.txt", card_root);
+        net_saved_load(sd_ok ? wp : NULL);
+    }
     spaces_load();
     pp_setup();
     prof_add("boot.count", 1);
@@ -6652,6 +6834,7 @@ int main(int argc, char **argv)
         // ---- Wi-Fi: pages loading in the background, and the internet clock
         if (web_tick() && find_win("WEB") >= 0) redraw_top = 1;
         clock_sync_tick();
+        if (set_tab == SET_WIFI && find_win("SETTINGS") >= 0) net_poll();
         {
             Window *ww = front_win();
             int hv = (ww && is_web(ww) && win_at(cx, cy) == nwins - 1) ? web_link_at(ww, cx, cy) : 0;
@@ -6731,6 +6914,8 @@ int main(int argc, char **argv)
             a_used = 1;
         } else if (sdir && fw && is_poppol(fw) && pp_view == 1) {
             pp_chat_scroll -= sdir;                     // Y = newer, B = older
+        } else if (sdir && fw && is_settings(fw) && set_tab == SET_WIFI) {
+            wf_scroll += sdir;                          // clamped when drawn
         } else if (sdir && fw && is_arcade(fw)) {
             arc_scroll += sdir; arc_clamp_scroll(fw);
         } else if (sdir && fw && is_web(fw)) {
