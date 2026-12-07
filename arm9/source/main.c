@@ -331,7 +331,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C22"
+#define BUILD_TAG "C22B"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -3320,7 +3320,8 @@ static int key_at(int tx, int ty)
 }
 
 // dialogs over the top screen (they are drawn with the menus)
-enum { DLGK_NONE, DLGK_LEAVE, DLGK_RENAME, DLGK_PASSWORD, DLGK_INFO };
+enum { DLGK_NONE, DLGK_LEAVE, DLGK_RENAME, DLGK_PASSWORD, DLGK_INFO, DLGK_UNLAUNCH };
+static int unl_hold = 0;   // frames A and B have been held, while asking for Unlaunch
 static char dlg_info[5][56];
 static int dlg_kind = DLGK_NONE;
 static void ren_type(char c);
@@ -6682,8 +6683,8 @@ static void insert_date_time(void)
 static char ren_path[PATH_LEN];   // the file being renamed
 static char ren_ext[16];          // its extension, kept as it is (".txt")
 static char ren_name[33];         // the new name being typed, without the extension
-#define DLG3_W 56
-#define DLG3_X(i) (DLG_X + 8 + (i) * (DLG3_W + 8))
+#define DLG3_W 44
+#define DLG3_X(i) (DLG_X + 6 + (i) * (DLG3_W + 4))
 
 static void ask_leave(void) { dlg_kind = DLGK_LEAVE; }
 
@@ -6807,11 +6808,21 @@ static void draw_dialog(void)
     frame_rect(DLG_X + 2, DLG_Y + 2, DLG_W - 4, DLG_H - 4, BLACK);
     if (dlg_kind == DLGK_LEAVE) {
         text_s(DLG_X + 10, DLG_Y + 8, "LEAVE THE DESKTOP?", BLACK, 2);
-        text(DLG_X + 10, DLG_Y + 26, "RESCUE MENU OPENS TWILIGHT MENU++.", BLACK);
+        text(DLG_X + 10, DLG_Y + 25, "TWILIGHT OPENS TWILIGHT MENU++.", BLACK);
+        text(DLG_X + 10, DLG_Y + 33, isDSiMode() ? "UNLAUNCH RESTARTS INTO ITS MENU." : "UNLAUNCH NEEDS A DSI.", BLACK);
         draw_button(DLG3_X(0), DLG_BTN_Y, DLG3_W, "CANCEL");
         draw_button(DLG3_X(1), DLG_BTN_Y, DLG3_W, "SHUT DOWN");
-        draw_button(DLG3_X(2), DLG_BTN_Y, DLG3_W, "RESCUE MENU");
+        draw_button(DLG3_X(2), DLG_BTN_Y, DLG3_W, "TWILIGHT");
+        draw_button(DLG3_X(3), DLG_BTN_Y, DLG3_W, "UNLAUNCH");
         frame_rect(DLG3_X(0) - 2, DLG_BTN_Y - 2, DLG3_W + 4, NB_H + 4, BLACK);
+    } else if (dlg_kind == DLGK_UNLAUNCH) {
+        text_s(DLG_X + 10, DLG_Y + 8, "HOLD A AND B", BLACK, 2);
+        text(DLG_X + 10, DLG_Y + 25, "KEEP HOLDING THEM: THE DSI RESTARTS", BLACK);
+        text(DLG_X + 10, DLG_Y + 33, "AND UNLAUNCH'S MENU OPENS.", BLACK);
+        int pw = DLG_W - 20;
+        frame_rect(DLG_X + 10, DLG_BTN_Y - 2, pw - DLG_BTN_W - 8, 7, BLACK);
+        rect(DLG_X + 11, DLG_BTN_Y - 1, (pw - DLG_BTN_W - 10) * unl_hold / 45, 5, colour_ui() ? HI : BLACK);
+        draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "CANCEL");
     } else if (dlg_kind == DLGK_INFO) {
         for (int i = 0; i < 5; i++) text(DLG_X + 10, DLG_Y + 7 + i * 8, dlg_info[i], BLACK);
         draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "OK");
@@ -6862,7 +6873,13 @@ static void dialog_click(int cx, int cy)
         } else if (in_rect(cx, cy, DLG3_X(2), DLG_BTN_Y, DLG3_W, NB_H)) {
             dlg_kind = DLGK_NONE;
             go_twilight();
+        } else if (in_rect(cx, cy, DLG3_X(3), DLG_BTN_Y, DLG3_W, NB_H)) {
+            if (!isDSiMode()) { sound_beep(); return; }
+            dlg_kind = DLGK_UNLAUNCH;
+            unl_hold = 0;
         }
+    } else if (dlg_kind == DLGK_UNLAUNCH) {
+        if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
     } else if (dlg_kind == DLGK_RENAME) {
         if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
         else if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) do_rename();
@@ -9875,7 +9892,20 @@ int main(int argc, char **argv)
         Window *fw = front_win();
         u32 rpt = keysDownRepeat();      // hold Y or B to keep scrolling
         int sdir = (rpt & KEY_B) ? 1 : (rpt & KEY_Y) ? -1 : 0;
-        if (dlg_kind != DLGK_NONE) {
+        if (dlg_kind == DLGK_UNLAUNCH) {
+            // A and B held for 3/4 s: restart with them still down, so
+            // Unlaunch opens its menu instead of starting the desktop again
+            a_used = 1;                      // A is for holding here, not clicking
+            if ((held & (KEY_A | KEY_B)) == (KEY_A | KEY_B)) unl_hold++;
+            else unl_hold = 0;
+            redraw_top = 1;
+            if (unl_hold >= 45) {
+                music_stop();
+                net_off();
+                systemReboot();
+                unl_hold = 0;
+            }
+        } else if (dlg_kind != DLGK_NONE) {
             if (down & KEY_B) dlg_kind = DLGK_NONE;
         } else if (confirm_open) {
             if (down & KEY_B) confirm_open = 0;
