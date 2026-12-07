@@ -329,7 +329,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C21"
+#define BUILD_TAG "C21B"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -3497,13 +3497,16 @@ static void click_utilities(Window *wn, int cx, int cy)
 // ---- Voice Memos
 static void ask_rename(const char *path);
 // Records the microphone to WAV files in <card>/Music/Memos (MEMO001.WAV...),
-// 16-bit mono at 16 kHz, about 2 MB a minute. The ARM7 fills a double
-// buffer and tells us each time one half is full (rec_cb, from the FIFO
-// interrupt); memo_tick() in the main loop writes the full halves to the
-// card. Memos play through Listen's player, but Listen leaves the Memos
+// 16-bit mono at 8 kHz, about 1 MB a minute. The ARM7 reads the mic one
+// sample at a time from a timer interrupt, which is costly on a DSi, so the
+// rate stays at 8 kHz like BlocksDS's own example (16 kHz starved the ARM7
+// and froze the console). The ARM7 fills a small double buffer (32 ms a
+// half); rec_cb, from the FIFO interrupt, copies each full half into a
+// 64 KB ring, and memo_tick() in the main loop writes the ring to the card
+// in 8 KB pieces. Memos play through Listen's player, but Listen leaves the Memos
 // folder out of its song list.
 
-#define MEMO_RATE     16384
+#define MEMO_RATE     8000
 #define MEMO_MAX      200
 #define MEMO_NAME_LEN 40
 #define MEMO_MAX_SECS (30 * 60)        // stop by itself after half an hour
@@ -3514,13 +3517,14 @@ static int nmemos = 0, memo_sel = -1, memo_scroll = 0;
 static int memo_playing = -1;          // memo index that Listen's player has
 static char memo_msg[40] = "";
 
-static s16 *rec_buf = NULL;            // the double buffer (both halves)
-static u32 rec_half = 0;               // bytes in one half
-static volatile struct { u8 *p; int len; } rec_q[4];
-static volatile int rec_qh = 0, rec_qt = 0;
-static volatile int rec_lost = 0;      // a half came back before we wrote the last
-static volatile u8 *rec_writing = NULL;   // the half the ARM7 is filling now
-static volatile int rec_cb_frame = 0;
+#define REC_TMP   1024                 // the ARM7's double buffer, both halves
+#define REC_RING  65536                // about 4 s of sound
+#define REC_CHUNK 8192                 // written to the card at a time
+static u8 *rec_tmp = NULL;             // the ARM7 writes here; read uncached
+static u8 *rec_ring = NULL;
+static volatile u32 rec_w = 0, rec_r = 0;   // ring positions (bytes, ever growing)
+static volatile int rec_lost = 0;      // the ring was full: some sound dropped
+static volatile int rec_peak = 0;      // loudest sample since the meter looked
 static FILE *rec_f = NULL;
 static u32 rec_bytes = 0;              // sample bytes written so far
 static int rec_stop_frame = -1;        // frame STOP was pressed, while finishing
@@ -3605,60 +3609,54 @@ static void rec_fix_header(void)
     fseek(rec_f, here, SEEK_SET);
 }
 
-// From the FIFO interrupt: only queue it.
+// From the FIFO interrupt: copy the finished half into the ring.
 static void rec_cb(void *buf, int len)
 {
-    int n = (rec_qh + 1) & 3;
-    if (n == rec_qt) { rec_lost = 1; return; }
-    rec_q[rec_qh].p = buf;
-    rec_q[rec_qh].len = len;
-    rec_qh = n;
-    u8 *b = (u8 *)rec_buf;
-    rec_writing = (buf == b) ? b + rec_half : b;
-    rec_cb_frame = frame;
+    if (!rec_ring || len <= 0) return;
+    if (len > REC_TMP / 2) len = REC_TMP / 2;
+    const s16 *src = (const s16 *)memUncached(buf);
+    int n = len / 2, peak = rec_peak;
+    u32 w = rec_w;
+    if (w + len - rec_r > REC_RING) { rec_lost = 1; return; }
+    for (int i = 0; i < n; i++) {
+        s16 v = src[i];
+        int a = v < 0 ? -v : v;
+        if (a > peak) peak = a;
+        u32 at = (w + i * 2) & (REC_RING - 1);
+        rec_ring[at] = (u8)v;
+        rec_ring[at + 1] = (u8)(v >> 8);
+    }
+    rec_peak = peak;
+    rec_w = w + n * 2;
 }
 
-static void rec_write_queued(void)
+// Write what the ring holds: whole chunks, or everything when finishing.
+static void rec_write_queued(int all)
 {
-    while (rec_qt != rec_qh) {
-        u8 *p = rec_q[rec_qt].p;
-        int len = rec_q[rec_qt].len;
-        if (len > (int)rec_half) len = (int)rec_half;
-        if (len > 0) {
-            DC_InvalidateRange(p, (len + 31) & ~31);
-            if (rec_f && fwrite(p, 1, len, rec_f) != (size_t)len) {
-                memo_say("THE CARD IS FULL");
-                if (rec_stop_frame < 0) soundMicOff();
-                rec_stop_frame = frame - 100;   // finish now
-                rec_qt = rec_qh;
-                return;
-            }
-            rec_bytes += len;
-            music_keepalive();
+    while (rec_f) {
+        u32 have = rec_w - rec_r;
+        if (have == 0 || (!all && have < REC_CHUNK)) break;
+        u32 len = have > REC_CHUNK ? REC_CHUNK : have;
+        u32 at = rec_r & (REC_RING - 1);
+        if (at + len > REC_RING) len = REC_RING - at;   // up to the end of the ring
+        if (fwrite(rec_ring + at, 1, len, rec_f) != len) {
+            memo_say("THE CARD IS FULL");
+            if (rec_stop_frame < 0) soundMicOff();
+            rec_stop_frame = frame - 100;   // finish now
+            rec_r = rec_w;
+            return;
         }
-        rec_qt = (rec_qt + 1) & 3;
-        if (rec_bytes % (MEMO_RATE * 2 * 4) < rec_half) rec_fix_header();   // every ~4 s
+        rec_r += len;
+        rec_bytes += len;
+        music_keepalive();
+        if (rec_bytes % (MEMO_RATE * 2 * 4) < len) rec_fix_header();   // every ~4 s
     }
 }
 
-// Loudness of the last 1/30 s, read straight from the half being filled.
 static void rec_meter(void)
 {
-    u8 *w = (u8 *)rec_writing;
-    if (!w) return;
-    int done = (frame - rec_cb_frame) * MEMO_RATE / 60;   // samples in so far
-    int n = MEMO_RATE / 30;
-    int end = done;
-    if (end > (int)(rec_half / 2)) end = rec_half / 2;
-    int start = end - n;
-    if (start < 0) start = 0;
-    if (end <= start) return;
-    s16 *s = (s16 *)w;
-    uintptr_t a = (uintptr_t)(s + start) & ~(uintptr_t)31;
-    uintptr_t b = ((uintptr_t)(s + end) + 31) & ~(uintptr_t)31;   // stays inside the half
-    DC_InvalidateRange((void *)a, b - a);
-    int peak = 0;
-    for (int i = start; i < end; i++) { int v = s[i] < 0 ? -s[i] : s[i]; if (v > peak) peak = v; }
+    int peak = rec_peak;
+    rec_peak = 0;
     int lvl = peak * 100 / 20000;
     if (lvl > 100) lvl = 100;
     rec_level = lvl > rec_level ? lvl : (rec_level * 3 + lvl) / 4;
@@ -3679,27 +3677,26 @@ static void memo_record_start(void)
         if (!file_exists(rec_path)) break;
     }
     if (n >= 1000) { memo_say("TOO MANY MEMOS"); sound_beep(); return; }
-    rec_half = isDSiMode() ? 65536 : 32768;      // 2 s or 1 s of sound a half
-    if (!rec_buf) rec_buf = memalign(32, rec_half * 2);
-    if (!rec_buf) { memo_say("NOT ENOUGH MEMORY"); sound_beep(); return; }
+    if (!rec_tmp) rec_tmp = memalign(32, REC_TMP);
+    if (!rec_ring) rec_ring = malloc(REC_RING);
+    if (!rec_tmp || !rec_ring) { memo_say("NOT ENOUGH MEMORY"); sound_beep(); return; }
     rec_f = fopen(rec_path, "wb");
     if (!rec_f) { memo_say("COULDN'T MAKE THE FILE"); sound_beep(); return; }
     u8 h[44];
     wav_header(h, 0);
     fwrite(h, 1, 44, rec_f);
     rec_bytes = 0;
-    rec_qh = rec_qt = 0;
+    rec_w = rec_r = 0;
     rec_lost = 0;
     rec_level = 0;
-    memset(rec_buf, 0, rec_half * 2);
-    DC_FlushRange(rec_buf, rec_half * 2);
+    rec_peak = 0;
+    memset(rec_tmp, 0, REC_TMP);
+    DC_FlushRange(rec_tmp, REC_TMP);   // from now on only read through memUncached
     // the player and the mic don't mix: pause any music while recording
     rec_music_was = music_state() == MUSIC_PLAYING;
     if (rec_music_was) music_pause();
     if (memo_playing >= 0) { listen_stop(); memo_playing = -1; }
-    rec_writing = (u8 *)rec_buf;
-    rec_cb_frame = frame;
-    if (!soundMicRecord(rec_buf, rec_half * 2, MicFormat_12Bit, MEMO_RATE, rec_cb)) {
+    if (!soundMicRecord(rec_tmp, REC_TMP, MicFormat_12Bit, MEMO_RATE, rec_cb)) {
         fclose(rec_f);
         rec_f = NULL;
         unlink(rec_path);
@@ -3723,13 +3720,12 @@ static void memo_record_stop(void)
 // Close the file once the last part has come in.
 static void rec_finish(void)
 {
-    rec_write_queued();
+    rec_write_queued(1);
     rec_fix_header();
     int ok = rec_f && fclose(rec_f) == 0;
     rec_f = NULL;
     rec_on = 0;
     rec_stop_frame = -1;
-    rec_writing = NULL;
     rec_level = 0;
     if (rec_music_was) music_resume();
     rec_music_was = 0;
@@ -3761,7 +3757,7 @@ static int memo_tick(void)
         if (memo_playing >= 0 && music_state() == MUSIC_STOPPED) { memo_playing = -1; return find_win("VOICE MEMOS") >= 0; }
         return memo_playing >= 0 && find_win("VOICE MEMOS") >= 0 && frame % 15 == 0;
     }
-    rec_write_queued();
+    rec_write_queued(0);
     if (rec_stop_frame < 0 && (frame - rec_start_frame) / 60 >= MEMO_MAX_SECS) memo_record_stop();
     // the part-full last half arrives soon after STOP; wait a little for it
     if (rec_stop_frame >= 0 && frame - rec_stop_frame >= 10) { rec_finish(); return 1; }
