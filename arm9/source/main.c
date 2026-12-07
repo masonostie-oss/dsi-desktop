@@ -20,6 +20,7 @@
 #include "net.h"
 #include "web.h"         // generated sounds (sound.c)
 #include "poppol.h"        // PopPol helper: fact file and rules (poppol.c)
+#include "xfer.h"          // File Transfer web server (xfer.c)
 #include "tips.h"          // PopPol tips and usage counters (tips.c)
 
 #define W 256
@@ -246,6 +247,7 @@ static const IconAccent icon_accents[] = {
     { icon_paint,  0, 8, 3, 9, 1, CORAL },   // paint on the tip
     { icon_mic,    4, 1, 6, 4, 0, SILVER },  // the grille
     { icon_mic,    3, 0, 7, 0, 1, CORAL },   // the red top
+    { icon_xfer,   0, 0, 4, 10, 1, HI },     // the arrow going up
 };
 
 static u8 icon_px(const u16 *icon, int i, int j)
@@ -329,7 +331,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C21B"
+#define BUILD_TAG "C22"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -1213,6 +1215,10 @@ static void click_paint(Window *wn, int cx, int cy);
 static void paint_track(const Window *wn, int cx, int cy, int drawing);
 static int is_about(const Window *wn)    { return strcmp(wn->title, "ABOUT") == 0; }
 static int is_memos(const Window *wn)    { return strcmp(wn->title, "VOICE MEMOS") == 0; }
+static int is_xfer(const Window *wn)     { return strcmp(wn->title, "FILE TRANSFER") == 0; }
+static void draw_xfer_body(const Window *wn);
+static void click_xfer(Window *wn, int cx, int cy);
+static int xf_state = 0;           // File Transfer: 0 off, 1 waiting for Wi-Fi, 2 on, 3 failed
 static void draw_memos_body(const Window *wn);
 static void click_memos(Window *wn, int cx, int cy);
 static void memo_scan(void);
@@ -1290,6 +1296,8 @@ static void draw_window(const Window *wn, int active)
         draw_camera_body(wn);
     else if (is_memos(wn))
         draw_memos_body(wn);
+    else if (is_xfer(wn))
+        draw_xfer_body(wn);
     else
         text(x + 8, y + TITLE_H + 8, "COMING SOON", BLACK);
 }
@@ -1340,11 +1348,14 @@ static Window *open_window(const char *title)
         wn->w = 160;
         wn->h = 134;
     } else if (is_utilities(wn)) {
-        wn->w = 176;
+        wn->w = 244;
         wn->h = 60;
     } else if (is_calc(wn)) {
         wn->w = 100;
         wn->h = 112;
+    } else if (is_xfer(wn)) {
+        wn->w = 210;
+        wn->h = 118;
     } else if (is_memos(wn)) {
         wn->w = 180;
         wn->h = 126;
@@ -3461,12 +3472,12 @@ static int over_trash(int x, int y)
 // Voice Memos.
 
 #define UT_ICON_Y (TITLE_H + 10)
-#define UT_N 3
-static const char *const ut_names[UT_N] = { "CALCULATOR", "PAINT", "VOICE MEMOS" };
+#define UT_N 4
+static const char *const ut_names[UT_N] = { "CALCULATOR", "PAINT", "VOICE MEMOS", "FILE TRANSFER" };
 static void draw_utilities_body(const Window *wn)
 {
     const char *const *names = ut_names;
-    const u16 *bits[UT_N] = { icon_calc, icon_paint, icon_mic };
+    const u16 *bits[UT_N] = { icon_calc, icon_paint, icon_mic, icon_xfer };
     for (int i = 0; i < UT_N; i++) {
         int ix = wn->x + 26 + i * 56, iy = wn->y + UT_ICON_Y;
         blit_icon(bits[i], ix, iy, 0);
@@ -3899,6 +3910,151 @@ static void click_memos(Window *wn, int cx, int cy)
         memo_sel = k;
         memo_last_row = k;
         memo_last_frame = frame;
+    }
+}
+
+// ---- File Transfer
+// Turns on Wi-Fi and starts the little web server in xfer.c. The window
+// shows the address to type into a browser on a PC on the same Wi-Fi.
+// It keeps running with the window closed (arrows in the menu bar) until
+// STOP; closing the lid keeps it going too.
+
+static char xf_msg[64] = "";
+static u32 xf_seen_card = 0, xf_seen_changes = 0;
+static int xf_last_draw = 0;
+
+static void xfer_begin(void)
+{
+    if (!sd_ok) { snprintf(xf_msg, sizeof(xf_msg), "NO SD CARD"); xf_state = 3; return; }
+    xf_msg[0] = 0;
+    xf_state = 1;
+    if (net_poll() != NET_ONLINE) net_connect();
+}
+
+static void xfer_end(void)
+{
+    xfer_stop();
+    xf_state = 0;
+    snprintf(xf_msg, sizeof(xf_msg), "STOPPED");
+}
+
+static void xfer_addr(char *out, size_t n)
+{
+    u32 ip = xfer_ip();
+    snprintf(out, n, "%lu.%lu.%lu.%lu", (unsigned long)(ip & 255), (unsigned long)((ip >> 8) & 255),
+             (unsigned long)((ip >> 16) & 255), (unsigned long)(ip >> 24));
+}
+
+// Once a frame. Returns 1 when the window needs drawing again.
+static int xfer_tick(void)
+{
+    if (xf_state == 0) return 0;
+    int open = find_win("FILE TRANSFER") >= 0;
+    if (xf_state == 1) {
+        net_state_t ns = net_poll();
+        if (ns == NET_ONLINE) {
+            find_card_root();
+            if (xfer_start(card_root) == 0) { xf_state = 2; sound_tick(); }
+            else { xf_state = 3; snprintf(xf_msg, sizeof(xf_msg), "COULDN'T START THE SERVER"); }
+            return 1;
+        }
+        if (ns == NET_FAILED || ns == NET_OFF) {
+            xf_state = 3;
+            snprintf(xf_msg, sizeof(xf_msg), "%s", net_state_text());
+            return 1;
+        }
+        return open && (frame & 15) == 0;
+    }
+    if (xf_state == 2) {
+        net_state_t ns = net_poll();
+        if (ns != NET_ONLINE || !xfer_running()) {
+            xfer_stop();
+            xf_state = 3;
+            snprintf(xf_msg, sizeof(xf_msg), "WI-FI DROPPED. PRESS START AGAIN");
+            return 1;
+        }
+        const volatile xfer_info_t *in = xfer_info();
+        int redraw = 0;
+        if (in->card_changed != xf_seen_card && in->dir == XFER_IDLE) {
+            xf_seen_card = in->card_changed;
+            if (find_win("DRIVES") >= 0) { int keep = fscroll; load_dir(); fscroll = keep; }
+            memo_scanned = 0;
+            redraw = 1;
+        }
+        if (in->changes != xf_seen_changes) { xf_seen_changes = in->changes; redraw = 1; }
+        if (in->dir != XFER_IDLE && frame - xf_last_draw >= 10) redraw = 1;
+        if (redraw) xf_last_draw = frame;
+        return open && redraw;
+    }
+    return 0;
+}
+
+#define XF_BTN_W 50
+
+static void draw_xfer_body(const Window *wn)
+{
+    int x = wn->x, y = wn->y, w = wn->w;
+    int ty = y + TITLE_H + 4;
+    char line[80];
+    if (xf_state == 2) {
+        text(x + 6, ty, "ON YOUR PC OR PHONE, ON THE SAME", BLACK);
+        text(x + 6, ty + 8, "WI-FI, OPEN THIS IN A WEB BROWSER:", BLACK);
+        char a[24];
+        xfer_addr(a, sizeof(a));
+        snprintf(line, sizeof(line), "%s", a);
+        int bw = w - 12;
+        rect(x + 6, ty + 18, bw, 20, colour_ui() ? HI : BLACK);
+        text_s(x + 6 + (bw - text_w_s(line, 2)) / 2, ty + 21, line, WHITE, 2);
+        const volatile xfer_info_t *in = xfer_info();
+        int sy = ty + 44;
+        if (in->dir != XFER_IDLE) {
+            char nm[40];
+            clip_copy(nm, sizeof(nm), (const char *)in->name, 26);
+            for (char *c = nm; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+            snprintf(line, sizeof(line), "%s %s", in->dir == XFER_RECEIVING ? "GETTING" : "SENDING", nm);
+            text(x + 6, sy, line, BLACK);
+            int pw = w - 12;
+            frame_rect(x + 6, sy + 9, pw, 7, BLACK);
+            u32 pct = in->total ? (u32)((u64)in->done * 100 / in->total) : 0;
+            rect(x + 7, sy + 10, (int)((pw - 2) * pct / 100), 5, colour_ui() ? MINT : BLACK);
+        } else {
+            char last[40];
+            clip_copy(last, sizeof(last), (const char *)in->last, 34);
+            for (char *c = last; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+            text(x + 6, sy, in->clients ? last : "WAITING FOR YOUR PC...", BLACK);
+            snprintf(line, sizeof(line), "%lu IN, %lu OUT", (unsigned long)in->files_in, (unsigned long)in->files_out);
+            text(x + 6, sy + 9, line, BLACK);
+        }
+    } else if (xf_state == 1) {
+        text(x + 6, ty, "TURNING WI-FI ON...", BLACK);
+        text(x + 6, ty + 10, net_state_text(), BLACK);
+    } else {
+        text(x + 6, ty, "SEND FILES BETWEEN A PC AND THIS", BLACK);
+        text(x + 6, ty + 8, "SD CARD OVER WI-FI. PRESS START,", BLACK);
+        text(x + 6, ty + 16, "THEN TYPE THE ADDRESS IT SHOWS", BLACK);
+        text(x + 6, ty + 24, "INTO A BROWSER ON YOUR PC.", BLACK);
+        text(x + 6, ty + 36, "NOTHING ON THE CARD IS REPLACED", BLACK);
+        text(x + 6, ty + 44, "OR DELETED FROM THE PC.", BLACK);
+        if (xf_msg[0]) {
+            char m[64];
+            clip_copy(m, sizeof(m), xf_msg, (w - 12) / 4);
+            text(x + 6, ty + 56, m, BLACK);
+        }
+    }
+    int by = y + wn->h - NB_Y_FROM_BOTTOM;
+    rect(x, by - 3, w, 1, BLACK);
+    draw_button(x + 6, by, XF_BTN_W, xf_state == 0 || xf_state == 3 ? "START" : "STOP");
+    if (xf_state == 3) {
+        text(x + XF_BTN_W + 12, by + 2, "SET UP WI-FI IN SETTINGS", BLACK);
+    }
+}
+
+static void click_xfer(Window *wn, int cx, int cy)
+{
+    int by = wn->y + wn->h - NB_Y_FROM_BOTTOM;
+    if (in_rect(cx, cy, wn->x + 6, by, XF_BTN_W, NB_H)) {
+        if (xf_state == 0 || xf_state == 3) xfer_begin();
+        else xfer_end();
     }
 }
 
@@ -6336,7 +6492,7 @@ enum {
     MA_MUSIC_STOP, MA_GET_INFO, MA_SORT, MA_OPEN_NOTE, MA_SAVE_NEW_NOTE, MA_UNDO_NOTE,
     MA_CUT_TEXT, MA_COPY_TEXT, MA_PASTE_TEXT, MA_SELECT_ALL, MA_UNDO_DRAWING,
     MA_EMPTY_TRASH, MA_TRASH, MA_SCREENSHOT, MA_RESTART,
-    MA_MEMOS, MA_MEMO_REC, MA_MEMO_PLAY, MA_MEMO_RENAME, MA_MEMO_TRASH,
+    MA_XFER, MA_MEMOS, MA_MEMO_REC, MA_MEMO_PLAY, MA_MEMO_RENAME, MA_MEMO_TRASH,
 };
 
 typedef struct { const char *label; u8 action; } MenuItem;
@@ -6353,6 +6509,7 @@ static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_N
                                      { "WEB", MA_WEB }, { "POPPOL", MA_POPPOL },
                                      { "UTILITIES", MA_UTILITIES }, { "CALCULATOR", MA_CALC },
                                      { "PAINT", MA_PAINT }, { "VOICE MEMOS", MA_MEMOS },
+                                     { "FILE TRANSFER", MA_XFER },
                                      { "CAMERA", MA_CAMERA },
                                      { "TRASH", MA_TRASH }, { "SETTINGS", MA_SETTINGS } };
 static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
@@ -6792,6 +6949,7 @@ static void menu_do(int action)
         case MA_SCREENSHOT: shot_pending = 1; break;
         case MA_RESTART:    restart_desktop(); break;
         case MA_MEMOS:      open_window("VOICE MEMOS"); break;
+        case MA_XFER:       open_window("FILE TRANSFER"); break;
         case MA_MEMO_REC:   memo_record_toggle(); break;
         case MA_MEMO_PLAY:  memo_play_toggle(); break;
         case MA_MEMO_RENAME: memo_rename(); break;
@@ -7166,7 +7324,7 @@ static const char *pp_title(const char *t)
 {
     static const char *const titles[] = { "DRIVES", "NOTEBOOK", "ARCADE", "SETTINGS", "TIME",
                                           "LISTEN", "UTILITIES", "CALCULATOR", "PAINT",
-                                          "TRASH", "ABOUT", "VOICE MEMOS" };
+                                          "TRASH", "ABOUT", "VOICE MEMOS", "FILE TRANSFER" };
     for (unsigned i = 0; i < sizeof(titles) / sizeof(titles[0]); i++)
         if (strcmp(titles[i], t) == 0) return titles[i];
     return NULL;
@@ -7558,6 +7716,11 @@ static void draw_menu_clock(void)
         rect(x + 2, 2, 5, 4, BLACK);
         rect(x + 1, 6, 7, 1, BLACK);
         rect(x + 4, 7, 1, 1, BLACK);
+    }
+    if (xf_state == 2) {                      // arrows: File Transfer is on
+        x -= 9;
+        rect(x + 2, 1, 1, 7, BLACK); rect(x + 1, 2, 3, 1, BLACK);
+        rect(x + 5, 1, 1, 7, BLACK); rect(x + 4, 6, 3, 1, BLACK);
     }
     if (music_state() == MUSIC_PLAYING) {     // a small note: music is on
         x -= 9;
@@ -8943,6 +9106,8 @@ static void click(int cx, int cy, int *sel)
             click_paint(wn, cx, cy);
         } else if (is_memos(wn)) {
             click_memos(wn, cx, cy);
+        } else if (is_xfer(wn)) {
+            click_xfer(wn, cx, cy);
         }
         return;
     }
@@ -8989,7 +9154,7 @@ typedef struct {
 // the apps, in the order shown before anything has been used
 static const char *const sp_apps[] = {
     "DRIVES", "NOTEBOOK", "ARCADE", "WEB", "LISTEN", "TIME",
-    "CALCULATOR", "PAINT", "POPPOL", "SETTINGS", "UTILITIES", "VOICE MEMOS",
+    "CALCULATOR", "PAINT", "POPPOL", "SETTINGS", "UTILITIES", "VOICE MEMOS", "FILE TRANSFER",
 };
 #define SP_NAPPS ((int)(sizeof(sp_apps) / sizeof(sp_apps[0])))
 
@@ -9169,7 +9334,7 @@ static const u16 *sp_icon_of(const char *name)
         { "DRIVES", icon_hdd }, { "NOTEBOOK", icon_notes }, { "ARCADE", icon_arcade },
         { "WEB", icon_globe }, { "LISTEN", icon_listen }, { "TIME", icon_clock },
         { "CALCULATOR", icon_calc }, { "PAINT", icon_paint }, { "SETTINGS", icon_gear },
-        { "UTILITIES", icon_tools }, { "VOICE MEMOS", icon_mic },
+        { "UTILITIES", icon_tools }, { "VOICE MEMOS", icon_mic }, { "FILE TRANSFER", icon_xfer },
     };
     for (int i = 0; i < (int)(sizeof(map) / sizeof(map[0])); i++)
         if (strcmp(map[i].name, name) == 0) return map[i].bits;
@@ -9361,7 +9526,7 @@ static void screens_dark(int dark)
 
 static int keep_running(void)
 {
-    return music_state() == MUSIC_PLAYING || tmr_state == 1 || ring_kind != RING_NONE || rec_on;
+    return music_state() == MUSIC_PLAYING || tmr_state == 1 || ring_kind != RING_NONE || rec_on || xf_state == 2;
 }
 
 // Once a frame, right after scanKeys(). Returns 1 when this frame's input
@@ -9412,7 +9577,7 @@ static int power_tick(u32 held, u32 down)
     }
 
     // Wi-Fi with nothing using it
-    if (wifi_idle_off && net_state() != NET_OFF && find_win("WEB") < 0 &&
+    if (wifi_idle_off && net_state() != NET_OFF && find_win("WEB") < 0 && xf_state == 0 &&
         find_win("SETTINGS") < 0 && !net_fetch_busy() &&
         sync_state == 0) {
         if (++net_idle >= 2 * 60 * 60) {
@@ -9615,6 +9780,7 @@ int main(int argc, char **argv)
         // ---- Listen keeps playing whatever window is in front
         if (listen_tick() && nwins && find_win("LISTEN") >= 0) redraw_top = 1;
         if (memo_tick()) redraw_top = 1;
+        if (xfer_tick()) redraw_top = 1;
 
         // ---- CAMERA has both screens to itself
         if (cam_pending) {
