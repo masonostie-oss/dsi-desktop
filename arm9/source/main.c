@@ -320,7 +320,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C20"
+#define BUILD_TAG "C20B"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -378,13 +378,13 @@ static void draw_link_status(void)
 
     // The latest status message (SAVED, STAGED OK, errors...) is also shown in
     // the menu bar, so it is visible whichever window is open.
+    // It sits right of PopPol's icon and covers the clock while it shows.
     if (frame < status_until) {
-        char shown[16];
-        size_t n = strlen(status_msg);
-        if (n > sizeof(shown) - 1) n = sizeof(shown) - 1;
-        memcpy(shown, status_msg, n);
-        shown[n] = 0;
-        text(120, 3, shown, BLACK);
+        int x0 = 137, x1 = W - BATT_W - 6;
+        char shown[32];
+        clip_copy(shown, sizeof(shown), status_msg, (x1 - x0) / 4);
+        rect(x0 - 1, 0, x1 - x0 + 2, MENU_H - 1, WHITE);
+        text(x1 - text_w(shown), 3, shown, BLACK);
     }
 }
 
@@ -655,6 +655,14 @@ static int is_camera(const Window *wn) { return strcmp(wn->title, "CAMERA") == 0
 static void draw_camera_body(const Window *wn);
 static void click_camera(Window *wn, int cx, int cy);
 static int cam_pending, cam_view;
+static int name_is_bmp(const char *n);
+static void open_picture(const char *dir, const char *name);
+static void clip_take(int cut);
+static void clip_paste(void);
+static void new_folder(void);
+static int copy_tick(void);
+static void finder_open_sel(void);
+static void album_in_pictures(void);
 static void draw_poppol_body(const Window *wn);   // PopPol section, near the menus
 static void click_poppol(Window *wn, int cx, int cy);
 static void pp_type(char c);
@@ -3207,6 +3215,7 @@ static int paint_size = 1;         // 1 or 3 pixels
 static int paint_down = 0;         // a stroke is in progress
 static int paint_lx, paint_ly;     // last stroke point (canvas coords)
 static char paint_msg[24] = "";
+static char paint_file[PATH_LEN] = "";   // the drawing that's open, "" = a new one
 static int paint_msg_until = 0;
 
 static int paint_ensure(void)
@@ -3272,14 +3281,18 @@ static void put32(FILE *f, u32 v)      { put16(f, v & 0xFFFF); put16(f, v >> 16)
 static void paint_save(void)
 {
     if (!sd_ok || !paint_ensure()) { set_paint_msg("NO SD CARD"); return; }
-    char dir[64], path[96];
-    find_card_root();
-    snprintf(dir, sizeof(dir), "%sPictures", card_root);
-    mkdir(dir, 0777);
-    int n;
-    for (n = 1; n < 1000; n++) {
-        snprintf(path, sizeof(path), "%s/DRAW%d.BMP", dir, n);
-        if (!file_exists(path)) break;
+    char dir[64], path[PATH_LEN];
+    int n = 0;
+    if (paint_file[0]) {                      // save over the drawing that was opened
+        snprintf(path, sizeof(path), "%s", paint_file);
+    } else {
+        find_card_root();
+        snprintf(dir, sizeof(dir), "%sPictures", card_root);
+        mkdir(dir, 0777);
+        for (n = 1; n < 1000; n++) {
+            snprintf(path, sizeof(path), "%s/DRAW%d.BMP", dir, n);
+            if (!file_exists(path)) break;
+        }
     }
     FILE *f = fopen(path, "wb");
     if (!f) { set_paint_msg("SAVE FAILED"); return; }
@@ -3303,7 +3316,10 @@ static void paint_save(void)
     int ok = !ferror(f);
     fclose(f);
     char msg[24];
-    snprintf(msg, sizeof(msg), ok ? "SAVED DRAW%d" : "SAVE FAILED", n);
+    if (!ok) snprintf(msg, sizeof(msg), "SAVE FAILED");
+    else if (n) snprintf(msg, sizeof(msg), "SAVED DRAW%d", n);
+    else snprintf(msg, sizeof(msg), "SAVED");
+    if (ok && !paint_file[0]) snprintf(paint_file, sizeof(paint_file), "%s", path);   // SAVE again updates it
     set_paint_msg(msg);
 }
 
@@ -3350,8 +3366,9 @@ static void paint_action(int i)
             break;
         case PB_ERASE: paint_tool = 1; break;
         case PB_SIZE:  paint_size = (paint_size == 1) ? 3 : 1; break;
-        case PB_CLEAR:
+        case PB_CLEAR:                        // a fresh drawing: SAVE makes a new file
             if (paint_ensure()) memset(paint_buf, 0, PAINT_W * PAINT_H);
+            paint_file[0] = 0;
             sound_trash();
             break;
         case PB_SAVE:  paint_save(); break;
@@ -5384,6 +5401,9 @@ enum {
     MA_LISTEN, MA_MUSIC_PAUSE, MA_MUSIC_NEXT, MA_TIME, MA_POPPOL, MA_WEB,
     MA_RENAME_NOTE, MA_RENAME_FILE, MA_SAVE_DRAWING, MA_CLEAR_DRAWING,
     MA_ADD_BOOKMARK, MA_WEB_HOME, MA_LEAVE, MA_UTILITIES, MA_NONE,
+    MA_CUT, MA_COPY, MA_PASTE, MA_NEW_FOLDER, MA_DELETE, MA_OPEN_FILE,
+    MA_OPEN_DRAWING, MA_NEW_DRAWING, MA_SAVE_NEW_DRAWING, MA_CAMERA, MA_ALBUM,
+    MA_MUSIC_STOP,
 };
 
 typedef struct { const char *label; u8 action; } MenuItem;
@@ -5404,13 +5424,20 @@ static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "
 
 static const MenuItem mf_note[]   = { { "NEW NOTE", MA_NEW_NOTE }, { "SAVE NOTE", MA_SAVE_NOTE },
                                       { "RENAME NOTE...", MA_RENAME_NOTE }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mf_paint[]  = { { "SAVE DRAWING", MA_SAVE_DRAWING }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mf_drives[] = { { "RENAME FILE...", MA_RENAME_FILE }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mf_paint[]  = { { "NEW DRAWING", MA_NEW_DRAWING }, { "OPEN DRAWING...", MA_OPEN_DRAWING },
+                                      { "SAVE DRAWING", MA_SAVE_DRAWING }, { "SAVE AS NEW", MA_SAVE_NEW_DRAWING },
+                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mf_drives[] = { { "OPEN", MA_OPEN_FILE }, { "NEW FOLDER", MA_NEW_FOLDER },
+                                      { "RENAME...", MA_RENAME_FILE }, { "DELETE...", MA_DELETE },
+                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem me_drives[] = { { "CUT", MA_CUT }, { "COPY", MA_COPY }, { "PASTE", MA_PASTE } };
+static const MenuItem mf_camera[] = { { "TAKE PHOTOS", MA_CAMERA }, { "ALBUM", MA_ALBUM },
+                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem mf_web[]    = { { "ADD BOOKMARK", MA_ADD_BOOKMARK }, { "HOME PAGE", MA_WEB_HOME },
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem mf_arcade[] = { { "REFRESH GAMES", MA_REFRESH }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem mf_listen[] = { { "PLAY/PAUSE", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
-                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
+                                      { "STOP", MA_MUSIC_STOP }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem mf_other[]  = { { "NEW NOTE", MA_NEW_NOTE }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem me_note[]   = { { "INSERT DATE AND TIME", MA_INSERT_DATE }, { "CLEAR NOTE", MA_CLEAR_NOTE } };
 static const MenuItem me_paint[]  = { { "CLEAR DRAWING", MA_CLEAR_DRAWING } };
@@ -5432,7 +5459,8 @@ static void menus_refresh(void)
     Window *fw = front_win();
     if (fw && is_notes(fw))       { SETM(1, mf_note);   SETM(2, me_note); }
     else if (fw && is_paint(fw))  { SETM(1, mf_paint);  SETM(2, me_paint); }
-    else if (fw && is_finder(fw)) { SETM(1, mf_drives); SETM(2, me_none); }
+    else if (fw && is_finder(fw)) { SETM(1, mf_drives); SETM(2, me_drives); }
+    else if (fw && is_camera(fw)) { SETM(1, mf_camera); SETM(2, me_none); }
     else if (fw && is_web(fw))    { SETM(1, mf_web);    SETM(2, me_none); }
     else if (fw && is_arcade(fw)) { SETM(1, mf_arcade); SETM(2, me_none); }
     else if (fw && is_listen(fw)) { SETM(1, mf_listen); SETM(2, me_none); }
@@ -5594,7 +5622,7 @@ static void rename_note(void)
 static void rename_selected(void)
 {
     int f = find_win("DRIVES");
-    if (f < 0 || fsel < 0 || fsel >= nents || ents[fsel].dir) {
+    if (f < 0 || fsel < 0 || fsel >= nents || !strcmp(ents[fsel].name, "..")) {
         set_finder_msg("PICK A FILE FIRST");
         sound_beep();
         return;
@@ -5744,6 +5772,33 @@ static void menu_do(int action)
         case MA_UTILITIES:   open_window("UTILITIES"); break;
         case MA_RENAME_NOTE: rename_note(); break;
         case MA_RENAME_FILE: rename_selected(); break;
+        case MA_CUT:         clip_take(1); break;
+        case MA_COPY:        clip_take(0); break;
+        case MA_PASTE:       clip_paste(); break;
+        case MA_NEW_FOLDER:  new_folder(); break;
+        case MA_DELETE:
+            if (fsel >= 0 && fsel < nents && strcmp(ents[fsel].name, "..")) ask_delete(fsel);
+            else { set_finder_msg("PICK A FILE FIRST"); sound_beep(); }
+            break;
+        case MA_OPEN_FILE:
+            if (fsel >= 0 && fsel < nents) finder_open_sel();
+            else { set_finder_msg("PICK A FILE FIRST"); sound_beep(); }
+            break;
+        case MA_NEW_DRAWING:  paint_action(PB_CLEAR); open_window("PAINT"); break;
+        case MA_SAVE_NEW_DRAWING: paint_file[0] = 0; paint_save(); break;
+        case MA_OPEN_DRAWING: {
+            char d[64];
+            find_card_root();
+            snprintf(d, sizeof(d), "%sPictures", card_root);
+            mkdir(d, 0777);
+            if (chdir(d) == 0) load_dir();
+            open_window("DRIVES");
+            set_finder_msg("DOUBLE-CLICK A DRAWING");
+            break;
+        }
+        case MA_CAMERA: cam_view = 0; cam_pending = 1; break;
+        case MA_ALBUM:  cam_view = 1; cam_pending = 1; album_in_pictures(); break;
+        case MA_MUSIC_STOP: music_stop(); break;
         case MA_SAVE_DRAWING: paint_save(); break;
         case MA_CLEAR_DRAWING: paint_action(PB_CLEAR); break;
         case MA_ADD_BOOKMARK: web_add_bookmark(); break;
@@ -6906,6 +6961,17 @@ static int cam_msg_until = 0;
 #define ALB_MAX 128
 static char (*alb_names)[40] = NULL;
 static int alb_n = 0, alb_i = 0;
+static char alb_dir[PATH_LEN] = "";           // "" = <card>/Pictures
+static char alb_want[40] = "";                // show this one first
+
+static void album_in_pictures(void) { alb_dir[0] = 0; }
+
+static void alb_dir_path(char *out, size_t n)
+{
+    if (alb_dir[0]) { snprintf(out, n, "%s", alb_dir); return; }
+    find_card_root();
+    snprintf(out, n, "%sPictures", card_root);
+}
 
 static void cam_say(const char *m)
 {
@@ -6915,16 +6981,48 @@ static void cam_say(const char *m)
 
 static int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
+// Wait for the camera's DMA, but never for ever: if no picture arrives in
+// half a second the DMA is stopped by hand. (C20 waited for ever here, and
+// after a photo the camera sometimes sent nothing more: that was the freeze.)
 static void cam_wait(void)
 {
-    while (ndmaBusy(CAM_NDMA)) swiWaitForVBlank();
+    for (int i = 0; i < 30 && ndmaBusy(CAM_NDMA); i++) swiWaitForVBlank();
+    if (ndmaBusy(CAM_NDMA)) REG_NDMA_CR(CAM_NDMA) = 0;
     cameraStopTransfer();
 }
 
+// Cut the cameras' power and start them again from scratch, the same way
+// opening CAMERA does. Used after every photo and whenever the live view
+// stops coming.
+static void cam_restart(void)
+{
+    if (ndmaBusy(CAM_NDMA)) REG_NDMA_CR(CAM_NDMA) = 0;
+    REG_CAM_CNT &= ~0x8F00;
+    REG_CAM_CNT |= CAM_CNT_TRANSFER_FLUSH;
+    REG_SCFG_CLK &= ~SCFG_CLK_CAMERA_EXT;
+    swiDelay(30);
+    REG_CAM_MCNT = 0;
+    REG_SCFG_CLK &= ~SCFG_CLK_CAMERA_IF;
+    swiDelay(30);
+    cam_ready = cameraInit() && cameraSelect((CameraDevice)cam_dev);
+    if (!cam_ready) cam_say("THE CAMERA STOPPED: PRESS B");
+}
+
+static int cam_xfer_frame = 0, cam_restarts = 0;
+
 static void cam_preview(void)
 {
-    if (cam_ready && cam_view == 0 && (!ndmaBusy(CAM_NDMA) || !cameraTransferActive()))
-        cameraStartTransfer(cam_fb, MCUREG_APT_SEQ_CMD_PREVIEW, CAM_NDMA);
+    if (!cam_ready || cam_view != 0) return;
+    if (!ndmaBusy(CAM_NDMA) || !cameraTransferActive()) {
+        if (cameraStartTransfer(cam_fb, MCUREG_APT_SEQ_CMD_PREVIEW, CAM_NDMA)) {
+            cam_xfer_frame = frame;
+            cam_restarts = 0;
+        }
+    } else if (frame - cam_xfer_frame > 45) {         // the live view stopped
+        if (++cam_restarts > 3) { cam_wait(); cam_ready = 0; cam_say("THE CAMERA STOPPED: PRESS B"); return; }
+        cam_restart();
+        cam_xfer_frame = frame;
+    }
 }
 
 static void alb_scan(void)
@@ -6932,9 +7030,8 @@ static void alb_scan(void)
     alb_n = 0;
     if (!alb_names) alb_names = malloc(ALB_MAX * sizeof(*alb_names));
     if (!alb_names || !sd_ok) return;
-    char d[64];
-    find_card_root();
-    snprintf(d, sizeof(d), "%sPictures", card_root);
+    char d[PATH_LEN];
+    alb_dir_path(d, sizeof(d));
     DIR *dir = opendir(d);
     if (!dir) return;
     struct dirent *e;
@@ -6949,6 +7046,11 @@ static void alb_scan(void)
         snprintf(alb_names[i], sizeof(alb_names[0]), "%s", e->d_name);
     }
     closedir(dir);
+    if (alb_want[0]) {
+        for (int i = 0; i < alb_n; i++)
+            if (!strcasecmp(alb_names[i], alb_want)) alb_i = i;
+        alb_want[0] = 0;
+    }
 }
 
 // Show picture alb_i on the top screen, shrunk to fit.
@@ -6956,9 +7058,9 @@ static void alb_show(void)
 {
     for (int i = 0; i < W * H; i++) cam_fb[i] = BIT(15);          // black
     if (alb_n <= 0) return;
-    char p[128];
-    find_card_root();
-    snprintf(p, sizeof(p), "%sPictures/%s", card_root, alb_names[alb_i]);
+    char d[PATH_LEN], p[PATH_LEN + 48];
+    alb_dir_path(d, sizeof(d));
+    snprintf(p, sizeof(p), "%s/%s", d, alb_names[alb_i]);
     Bmp bm;
     if (!bmp_open(&bm, p)) { cam_say("CAN'T SHOW THIS ONE"); return; }
     u32 sx = ((u32)bm.w << 16) / W, sy = ((u32)bm.h << 16) / H;
@@ -7011,6 +7113,7 @@ static void cam_enter(void)
 static void cam_leave(void)
 {
     if (cam_ready) { cam_wait(); cameraDeinit(); }
+    else if (REG_CAM_MCNT) { REG_CAM_MCNT = 0; REG_SCFG_CLK &= ~(SCFG_CLK_CAMERA_IF | SCFG_CLK_CAMERA_EXT); }
     cam_ready = 0;
     cam_on = 0;
     swiWaitForVBlank();
@@ -7035,8 +7138,20 @@ static void cam_snap(void)
     if (!yuv) { cam_say("NOT ENOUGH MEMORY"); return; }
     cam_wait();
     DC_InvalidateRange(yuv, 640 * 480 * 2);      // no stale cache lines over the photo
-    cameraStartTransfer(yuv, MCUREG_APT_SEQ_CMD_CAPTURE, CAM_NDMA);
-    while (ndmaBusy(CAM_NDMA)) swiWaitForVBlank();
+    if (!cameraStartTransfer(yuv, MCUREG_APT_SEQ_CMD_CAPTURE, CAM_NDMA)) {
+        free(yuv);
+        cam_restart();
+        cam_say("NO PHOTO: TRY AGAIN");
+        return;
+    }
+    for (int i = 0; i < 120 && ndmaBusy(CAM_NDMA); i++) swiWaitForVBlank();
+    if (ndmaBusy(CAM_NDMA)) {                    // the photo never came
+        REG_NDMA_CR(CAM_NDMA) = 0;
+        free(yuv);
+        cam_restart();
+        cam_say("NO PHOTO: TRY AGAIN");
+        return;
+    }
     cameraStopTransfer();
     DC_InvalidateRange(yuv, 640 * 480 * 2);
     sound_tick();
@@ -7089,6 +7204,8 @@ static void cam_snap(void)
     snprintf(m, sizeof(m), ok ? "SAVED PHOTO%03d.BMP" : "SAVE FAILED", n);
     cam_say(m);
     for (int i = 0; i < 40; i++) swiWaitForVBlank();   // let the photo be seen
+    cam_restart();                                   // back to the live view, from scratch
+    cam_xfer_frame = frame;
 }
 
 // ---- the bottom screen while CAMERA is up
@@ -7187,7 +7304,9 @@ static void cam_action(int i)
     } else if (alb_n) {
         if (i == 0) { alb_i = (alb_i + alb_n - 1) % alb_n; alb_show(); }
         else if (i == 1) { alb_i = (alb_i + 1) % alb_n; alb_show(); }
-        else {
+        else if (alb_dir[0]) {
+            cam_say("ONLY PICTURES CAN BE WALLPAPER");
+        } else {
             if (wall_load(alb_names[alb_i])) {
                 wall = WP_PICTURE;
                 snprintf(wall_pic, sizeof(wall_pic), "%s", alb_names[alb_i]);
@@ -7233,6 +7352,235 @@ static int cam_frame(u32 down, int tx, int ty)
     return changed;
 }
 
+// ---------------------------------------------------------------- opening pictures
+// A drawing (a BMP the size of Paint's canvas) opens in Paint; SAVE then
+// writes back to the same file. Anything else opens in the camera's ALBUM.
+static int paint_open(const char *path)
+{
+    Bmp bm;
+    if (!bmp_open(&bm, path)) return 0;
+    if (bm.w != PAINT_W || bm.h != PAINT_H || !paint_ensure()) { bmp_close(&bm); return 0; }
+    static const u32 pc[4] = { 0xFFFFFF, 0x000000, 0xFF0000, 0x0031FF };
+    static const u8 pi[4] = { WHITE, BLACK, RED, BLUE };
+    for (int y = 0; y < PAINT_H; y++) {
+        if (!bmp_seek_row(&bm, y)) break;
+        for (int x = 0; x < PAINT_W; x++) {
+            u32 c = bmp_rgb(&bm, x);
+            int best = 0, bd = 1 << 30;
+            for (int k = 0; k < 4; k++) {
+                int dr = (int)((c >> 16) & 255) - (int)((pc[k] >> 16) & 255);
+                int dg = (int)((c >> 8) & 255) - (int)((pc[k] >> 8) & 255);
+                int db = (int)(c & 255) - (int)(pc[k] & 255);
+                int d = dr * dr + dg * dg + db * db;
+                if (d < bd) { bd = d; best = k; }
+            }
+            paint_buf[y * PAINT_W + x] = pi[best];
+        }
+    }
+    bmp_close(&bm);
+    snprintf(paint_file, sizeof(paint_file), "%s", path);
+    open_window("PAINT");
+    char m[24];
+    clip_copy(m, sizeof(m), file_name_of(path), 16);
+    char mm[32];
+    snprintf(mm, sizeof(mm), "OPENED %s", m);
+    set_paint_msg(mm);
+    return 1;
+}
+
+static void open_picture(const char *dir, const char *name)
+{
+    char p[PATH_LEN];
+    size_t dl = strlen(dir);
+    snprintf(p, sizeof(p), "%s%s%s", dir, (dl && dir[dl - 1] == '/') ? "" : "/", name);
+    if (paint_open(p)) return;
+    if (!isDSiMode()) { set_finder_msg("DRAWINGS ONLY IN DS MODE"); sound_beep(); return; }
+    snprintf(alb_dir, sizeof(alb_dir), "%.*s", (int)(dl && dir[dl - 1] == '/' ? dl - 1 : dl), dir);
+    snprintf(alb_want, sizeof(alb_want), "%s", name);
+    cam_view = 1;
+    cam_pending = 1;
+}
+
+// ---------------------------------------------------------------- Drives: cut, copy, paste
+// EDIT > CUT or COPY remembers the selected file or folder; PASTE puts it in
+// the folder Drives is showing. A cut moves it (a rename, so it is quick);
+// a copy is done a piece every frame, so big files don't freeze anything.
+static char clip_path[PATH_LEN] = "";
+static int clip_cut = 0;
+
+typedef struct { char from[PATH_LEN], to[PATH_LEN]; } CopyJob;
+static CopyJob *cj = NULL;
+static int cj_n = 0, cj_i = 0, cj_max = 0, cj_files = 0;
+static FILE *cj_in = NULL, *cj_out = NULL;
+static u8 *cj_buf = NULL;
+static u32 cj_done = 0, cj_size = 0;
+
+static int path_is_dir(const char *p)
+{
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static void clip_take(int cut)
+{
+    if (fsel < 0 || fsel >= nents || !strcmp(ents[fsel].name, "..")) {
+        set_finder_msg("PICK A FILE FIRST");
+        sound_beep();
+        return;
+    }
+    path_in_cwd(clip_path, sizeof(clip_path), ents[fsel].name);
+    clip_cut = cut;
+    char m[40], nm[24];
+    clip_copy(nm, sizeof(nm), ents[fsel].name, 18);
+    snprintf(m, sizeof(m), "%s %s", cut ? "CUT" : "COPIED", nm);
+    set_finder_msg(m);
+}
+
+// A free name for <name> in <dir>: NAME.EXT, NAME COPY.EXT, NAME COPY 2.EXT...
+static void free_name(char *out, size_t n, const char *dir, const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    int base = dot && dot != name ? (int)(dot - name) : (int)strlen(name);
+    const char *ext = dot && dot != name ? dot : "";
+    size_t dl = strlen(dir);
+    const char *sep = (dl && dir[dl - 1] == '/') ? "" : "/";
+    snprintf(out, n, "%s%s%s", dir, sep, name);
+    for (int k = 1; k < 100 && file_exists(out); k++) {
+        if (k == 1) snprintf(out, n, "%s%s%.*s COPY%s", dir, sep, base, name, ext);
+        else snprintf(out, n, "%s%s%.*s COPY %d%s", dir, sep, base, name, k, ext);
+    }
+}
+
+static int cj_add(const char *from, const char *to)
+{
+    if (cj_n >= cj_max) return 0;
+    snprintf(cj[cj_n].from, PATH_LEN, "%s", from);
+    snprintf(cj[cj_n].to, PATH_LEN, "%s", to);
+    cj_n++;
+    return 1;
+}
+
+// List everything under a folder; folders are made right away.
+static int cj_walk(const char *from, const char *to, int depth)
+{
+    if (depth > 8 || mkdir(to, 0777) != 0) return 0;
+    DIR *d = opendir(from);
+    if (!d) return 0;
+    struct dirent *e;
+    int ok = 1;
+    while (ok && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char f[PATH_LEN], t[PATH_LEN];
+        snprintf(f, sizeof(f), "%s/%s", from, e->d_name);
+        snprintf(t, sizeof(t), "%s/%s", to, e->d_name);
+        if (e->d_type == DT_DIR) ok = cj_walk(f, t, depth + 1);
+        else ok = cj_add(f, t);
+        music_keepalive();
+    }
+    closedir(d);
+    return ok;
+}
+
+static int copy_busy(void) { return cj_n > 0; }
+
+static void clip_paste(void)
+{
+    if (!clip_path[0]) { set_finder_msg("CUT OR COPY SOMETHING FIRST"); sound_beep(); return; }
+    if (copy_busy()) { set_finder_msg("STILL COPYING"); sound_beep(); return; }
+    if (!file_exists(clip_path)) { clip_path[0] = 0; set_finder_msg("IT ISN'T THERE ANY MORE"); sound_beep(); return; }
+    const char *name = file_name_of(clip_path);
+    char to[PATH_LEN];
+    size_t sl = strlen(clip_path) - strlen(name);      // the folder it came from, with its '/'
+    int same_dir = strlen(cwd_str) + 1 >= sl && !strncmp(clip_path, cwd_str, sl - 1) &&
+                   (cwd_str[sl - 1] == 0 || (cwd_str[sl - 1] == '/' && cwd_str[sl] == 0));
+    if (clip_cut && same_dir) { set_finder_msg("IT'S ALREADY HERE"); return; }
+    free_name(to, sizeof(to), cwd_str, name);
+    int isdir = path_is_dir(clip_path);
+    size_t cl = strlen(clip_path);
+    if (isdir && !strncmp(to, clip_path, cl) && to[cl] == '/') {
+        set_finder_msg("CAN'T PUT A FOLDER IN ITSELF");
+        sound_beep();
+        return;
+    }
+    if (clip_cut) {
+        if (rename(clip_path, to) != 0) { set_finder_msg("COULDN'T MOVE IT"); sound_beep(); return; }
+        if (note_path[0] && !strcmp(note_path, clip_path)) snprintf(note_path, sizeof(note_path), "%s", to);
+        if (paint_file[0] && !strcmp(paint_file, clip_path)) snprintf(paint_file, sizeof(paint_file), "%s", to);
+        clip_path[0] = 0;
+        load_dir();
+        set_finder_msg("MOVED");
+        sound_tick();
+        return;
+    }
+    cj_max = isDSiMode() ? 512 : 64;
+    if (!cj) cj = malloc(cj_max * sizeof(CopyJob));
+    if (!cj_buf) cj_buf = malloc(32 * 1024);
+    if (!cj || !cj_buf) { set_finder_msg("NOT ENOUGH MEMORY"); sound_beep(); return; }
+    cj_n = cj_i = cj_files = 0;
+    int ok = isdir ? cj_walk(clip_path, to, 0) : cj_add(clip_path, to);
+    if (!ok && !cj_n) { set_finder_msg("COULDN'T COPY IT"); sound_beep(); return; }
+    if (!ok) set_finder_msg("TOO MANY FILES: COPYING SOME");
+    if (isdir) load_dir();
+}
+
+// One step of a copy (32 KB). Returns 1 when Drives should redraw.
+static int copy_tick(void)
+{
+    if (!cj_n) return 0;
+    if (!cj_in) {
+        if (cj_i >= cj_n) {
+            cj_n = 0;
+            load_dir();
+            set_finder_msg(cj_files ? "COPIED" : "COPY FAILED");
+            if (cj_files) sound_tick(); else sound_beep();
+            return 1;
+        }
+        cj_in = fopen(cj[cj_i].from, "rb");
+        cj_out = cj_in ? fopen(cj[cj_i].to, "wb") : NULL;
+        if (!cj_in || !cj_out) {
+            if (cj_in) fclose(cj_in);
+            cj_in = NULL;
+            cj_i++;
+            return 0;
+        }
+        fseek(cj_in, 0, SEEK_END);
+        cj_size = (u32)ftell(cj_in);
+        fseek(cj_in, 0, SEEK_SET);
+        cj_done = 0;
+    }
+    size_t got = fread(cj_buf, 1, 32 * 1024, cj_in);
+    int bad = got && fwrite(cj_buf, 1, got, cj_out) != got;
+    cj_done += (u32)got;
+    if (got < 32 * 1024 || bad) {
+        fclose(cj_in);
+        if (fclose(cj_out) != 0) bad = 1;
+        cj_in = cj_out = NULL;
+        if (bad) unlink(cj[cj_i].to);        // only our own half-made copy
+        else cj_files++;
+        cj_i++;
+    }
+    if ((frame & 15) == 0) {
+        char m[40];
+        int pct = cj_size ? (int)((u64)cj_done * 100 / cj_size) : 100;
+        if (cj_n > 1) snprintf(m, sizeof(m), "COPYING %d OF %d", cj_i + 1 > cj_n ? cj_n : cj_i + 1, cj_n);
+        else snprintf(m, sizeof(m), "COPYING %d%%", pct);
+        set_finder_msg(m);
+        return 1;
+    }
+    return 0;
+}
+
+static void new_folder(void)
+{
+    char to[PATH_LEN];
+    free_name(to, sizeof(to), cwd_str, "NEW FOLDER");
+    if (mkdir(to, 0777) != 0) { set_finder_msg("COULDN'T MAKE IT"); sound_beep(); return; }
+    load_dir();
+    for (int i = 0; i < nents; i++)
+        if (!strcmp(ents[i].name, file_name_of(to))) fsel = i;
+    set_finder_msg("FILE > RENAME TO NAME IT");
+}
+
 // The CAMERA window on the desktop, shown after leaving the camera.
 static void draw_camera_body(const Window *wn)
 {
@@ -7247,7 +7595,7 @@ static void click_camera(Window *wn, int cx, int cy)
 {
     int x = wn->x, y = wn->y;
     if (in_rect(cx, cy, x + 8, y + TITLE_H + 30, 56, NB_H)) { cam_view = 0; cam_pending = 1; }
-    else if (in_rect(cx, cy, x + 70, y + TITLE_H + 30, 56, NB_H)) { cam_view = 1; cam_pending = 1; }
+    else if (in_rect(cx, cy, x + 70, y + TITLE_H + 30, 56, NB_H)) { cam_view = 1; cam_pending = 1; alb_dir[0] = 0; }
 }
 
 static void render_top(int cx, int cy, int sel)
@@ -7304,21 +7652,8 @@ static void click_finder(Window *wn, int cx, int cy)
         int idx = fscroll + (cy - ly) / ROW_H;
         if (idx >= nents) return;
         if (idx == last_row && frame - last_row_frame < 25) {
-            char name[NAME_MAX_LEN];
-            strcpy(name, ents[idx].name);
-            last_row = -1;
-            if (ents[idx].dir)
-                enter_dir(name);
-            else if (is_txt(name))
-                open_text_file(name);  // may change wins[], so return now
-            else if (is_nds(name))
-                show_nds_info(name);
-            else if (is_wav(name)) {
-                char path[PATH_LEN];
-                path_in_cwd(path, sizeof(path), name);
-                listen_play_path(path, name);
-                open_window("LISTEN");
-            }
+            fsel = idx;
+            finder_open_sel();
             return;
         }
         fsel = idx;
@@ -7329,6 +7664,39 @@ static void click_finder(Window *wn, int cx, int cy)
             fdrag_active = 0;
             fdrag_sx = cx;
             fdrag_sy = cy;
+        }
+    }
+}
+
+// Open the selected row: folders open, files open in their app.
+static void finder_open_sel(void)
+{
+    int idx = fsel;
+    if (idx < 0 || idx >= nents) return;
+    {
+        {
+            char name[NAME_MAX_LEN];
+            strcpy(name, ents[idx].name);
+            last_row = -1;
+            if (ents[idx].dir)
+                enter_dir(name);
+            else if (is_txt(name))
+                open_text_file(name);  // may change wins[], so return now
+            else if (is_nds(name))
+                show_nds_info(name);
+            else if (name_is_bmp(name))
+                open_picture(cwd_str, name);
+            else if (is_wav(name)) {
+                char path[PATH_LEN];
+                path_in_cwd(path, sizeof(path), name);
+                listen_play_path(path, name);
+                open_window("LISTEN");
+            }
+            else {
+                set_finder_msg("NOTHING OPENS THIS KIND");
+                sound_beep();
+            }
+            return;
         }
     }
 }
@@ -8078,6 +8446,9 @@ int main(int argc, char **argv)
             int hv = (ww && is_web(ww) && win_at(cx, cy) == nwins - 1) ? web_link_at(ww, cx, cy) : 0;
             if (hv != web_hover) { web_hover = hv; redraw_top = 1; }
         }
+
+        // ---- Drives copies a piece at a time
+        if (copy_tick() && find_win("DRIVES") >= 0) redraw_top = 1;
 
         // ---- Listen keeps playing whatever window is in front
         if (listen_tick() && nwins && find_win("LISTEN") >= 0) redraw_top = 1;
