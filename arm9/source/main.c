@@ -333,7 +333,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C25"
+#define BUILD_TAG "C25b"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -3952,6 +3952,10 @@ static void rec_fix_header(void)
 }
 
 // From the FIFO interrupt: copy the finished half into the ring.
+#define MEMO_GAIN 4                    // the DSi mic is quiet: about +12 dB
+static s32 rec_dc = 0;                 // running DC offset, x 256
+static int rec_dc_new = 1;             // take the first sample as the offset
+
 static void rec_cb(void *buf, int len)
 {
     if (!rec_ring || len <= 0) return;
@@ -3961,7 +3965,14 @@ static void rec_cb(void *buf, int len)
     u32 w = rec_w;
     if (w + len - rec_r > REC_RING) { rec_lost = 1; return; }
     for (int i = 0; i < n; i++) {
-        s16 v = src[i];
+        // take out the mic's DC offset, then boost x MEMO_GAIN (clamped)
+        int raw = src[i];
+        if (rec_dc_new) { rec_dc = raw << 8; rec_dc_new = 0; }
+        rec_dc += ((raw << 8) - rec_dc) >> 9;
+        int g = (raw - (rec_dc >> 8)) * MEMO_GAIN;
+        if (g > 32767) g = 32767;
+        if (g < -32768) g = -32768;
+        s16 v = (s16)g;
         int a = v < 0 ? -v : v;
         if (a > peak) peak = a;
         u32 at = (w + i * 2) & (REC_RING - 1);
@@ -4032,6 +4043,7 @@ static void memo_record_start(void)
     rec_lost = 0;
     rec_level = 0;
     rec_peak = 0;
+    rec_dc_new = 1;
     memset(rec_tmp, 0, REC_TMP);
     DC_FlushRange(rec_tmp, REC_TMP);   // from now on only read through memUncached
     // the player and the mic don't mix: pause any music while recording
