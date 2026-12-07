@@ -114,6 +114,8 @@ int main(int argc, char *argv[])
 
     installSoundFIFO();
     installSystemFIFO(); // Sleep mode, storage, firmware...
+    if (isDSiMode())
+        installCameraFIFO(); // the DSi cameras (CAMERA app)
     installWifiFIFO();   // the Web app and internet clock
     fifoSetValue32Handler(IPC_CH, ipc_handler, NULL);
     fifoSetDatamsgHandler(TIME_CH, time_handler, NULL);

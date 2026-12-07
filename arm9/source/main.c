@@ -45,6 +45,7 @@
 #define MINT   11  // zoom light, full battery
 #define SILVER 12  // light grey-blue fills
 #define NROLES 13
+#define CUBE0  40  // photo colours (see theme_apply)
 
 static u8 back_top[W * H] ALIGN(32);
 static u8 back_bot[W * H] ALIGN(32);
@@ -91,8 +92,6 @@ static int wall = 0;
 static char wall_pic[48] = "";
 static u8 *wall_buf = NULL;            // the picture's own pixel indexes
 static int wall_w, wall_h;
-static u32 wall_pal[256];
-static u8 wall_map[256];
 static u8 *wall_cache = NULL;
 static int wall_cache_ok = 0;
 
@@ -100,15 +99,20 @@ static void wall_invalidate(void) { wall_cache_ok = 0; }
 static void wall_next(void);
 static const char *wall_name(void);
 static int wall_load(const char *name);
-static void wall_remap(void);
 
+static int sd_ok;
 static void theme_apply(void)
 {
     for (int i = 0; i < NROLES; i++) {
         if (i == ACCENT) continue;
         BG_PALETTE[i] = BG_PALETTE_SUB[i] = rgb15_of(theme_rgb[theme][i]);
     }
-    wall_remap();
+    // 6 x 6 x 6 colour cube for photos (top screen only), entries 40..255
+    for (int r = 0; r < 6; r++)
+        for (int g = 0; g < 6; g++)
+            for (int b = 0; b < 6; b++)
+                BG_PALETTE[CUBE0 + r * 36 + g * 6 + b] = RGB15(r * 31 / 5, g * 31 / 5, b * 31 / 5);
+    if (wall == WP_PICTURE && wall_pic[0] && sd_ok) wall_load(wall_pic);   // re-match its colours
     wall_invalidate();
 }
 
@@ -316,7 +320,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C19B"
+#define BUILD_TAG "C20"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -647,6 +651,10 @@ static int is_listen(const Window *wn) { return strcmp(wn->title, "LISTEN") == 0
 static int is_time(const Window *wn)   { return strcmp(wn->title, "TIME") == 0; }
 static int is_poppol(const Window *wn) { return strcmp(wn->title, "POPPOL") == 0; }
 static int is_web(const Window *wn)    { return strcmp(wn->title, "WEB") == 0; }
+static int is_camera(const Window *wn) { return strcmp(wn->title, "CAMERA") == 0; }
+static void draw_camera_body(const Window *wn);
+static void click_camera(Window *wn, int cx, int cy);
+static int cam_pending, cam_view;
 static void draw_poppol_body(const Window *wn);   // PopPol section, near the menus
 static void click_poppol(Window *wn, int cx, int cy);
 static void pp_type(char c);
@@ -981,6 +989,8 @@ static void draw_window(const Window *wn, int active)
         draw_paint_body(wn);
     else if (strcmp(wn->title, "TRASH") == 0)
         draw_trash_body(wn);
+    else if (is_camera(wn))
+        draw_camera_body(wn);
     else
         text(x + 8, y + TITLE_H + 8, "COMING SOON", BLACK);
 }
@@ -1046,6 +1056,11 @@ static Window *open_window(const char *title)
     } else if (is_notes(wn)) {
         wn->w = 150;
         wn->h = 100;
+    } else if (is_camera(wn)) {
+        wn->w = 140;
+        wn->h = 58;
+        cam_view = 0;
+        cam_pending = 1;           // opening it goes straight to the camera
     } else {
         wn->w = 130;
         wn->h = 90;
@@ -6569,87 +6584,175 @@ static void draw_tip(void)
 // shown). Colours are matched to the theme's. The backdrop is drawn once
 // into wall_cache and copied each frame.
 
-static void wall_remap(void)
-{
-    static const u8 roles[] = { WHITE, BLACK, RED, BLUE, YELLOW, DESK, DESK2, HI, GOLD, CORAL, MINT, SILVER };
-    for (int i = 0; i < 256; i++) {
-        int r = (wall_pal[i] >> 16) & 255, g = (wall_pal[i] >> 8) & 255, b = wall_pal[i] & 255;
-        int best = 0, bd = 1 << 30;
-        for (unsigned k = 0; k < sizeof(roles); k++) {
-            if (!colour_ui() && roles[k] > YELLOW) continue;
-            u32 c = theme_rgb[theme][roles[k]];
-            int dr = r - (int)((c >> 16) & 255), dg = g - (int)((c >> 8) & 255), db = b - (int)(c & 255);
-            int d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
-            if (d < bd) { bd = d; best = roles[k]; }
-        }
-        wall_map[i] = (u8)best;
-    }
-}
+// ---- a small BMP reader (uncompressed 1, 4, 8, 24 or 32-bit), shared by
+// the wallpaper and the camera's album
+typedef struct {
+    FILE *f;
+    int w, h, bpp, flip, ncol;
+    u32 off, row;
+    u32 pal[256];
+    u8 *line;
+    int cur;                     // which row is in line, or -1
+} Bmp;
 
 static u32 le32(const u8 *b) { return b[0] | (b[1] << 8) | (b[2] << 16) | ((u32)b[3] << 24); }
 
-// Load a picture from <card>/Pictures. 0 if it isn't a BMP we can show.
+static void bmp_close(Bmp *b)
+{
+    if (b->f) fclose(b->f);
+    free(b->line);
+    b->f = NULL;
+    b->line = NULL;
+}
+
+static int bmp_open(Bmp *b, const char *path)
+{
+    memset(b, 0, sizeof(*b));
+    b->cur = -1;
+    b->f = fopen(path, "rb");
+    if (!b->f) return 0;
+    u8 h[54];
+    if (fread(h, 1, 54, b->f) != 54 || h[0] != 'B' || h[1] != 'M') { bmp_close(b); return 0; }
+    u32 hsz = le32(h + 14), comp = le32(h + 30), used = le32(h + 46);
+    b->off = le32(h + 10);
+    b->w = (int)le32(h + 18);
+    int ht = (int)le32(h + 22);
+    b->bpp = h[28] | (h[29] << 8);
+    b->flip = ht > 0;
+    b->h = ht < 0 ? -ht : ht;
+    int bpp = b->bpp;
+    if (!((comp == 0 && (bpp == 1 || bpp == 4 || bpp == 8 || bpp == 24 || bpp == 32)) ||
+          (comp == 3 && bpp == 32)) ||
+        b->w <= 0 || b->w > 4096 || b->h <= 0 || b->h > 4096) { bmp_close(b); return 0; }
+    if (bpp <= 8) {
+        b->ncol = used ? (int)used : 1 << bpp;
+        if (b->ncol > 256) b->ncol = 256;
+        fseek(b->f, 14 + hsz, SEEK_SET);
+        for (int i = 0; i < b->ncol; i++) {
+            u8 q[4];
+            if (fread(q, 1, 4, b->f) != 4) break;
+            b->pal[i] = ((u32)q[2] << 16) | (q[1] << 8) | q[0];
+        }
+    }
+    b->row = (u32)((b->w * bpp + 31) / 32 * 4);
+    b->line = malloc(b->row);
+    if (!b->line) { bmp_close(b); return 0; }
+    return 1;
+}
+
+// Make row y (0 = top) current. 0 on a read error.
+static int bmp_seek_row(Bmp *b, int y)
+{
+    if (y == b->cur) return 1;
+    int fr = b->flip ? b->h - 1 - y : y;
+    if (fseek(b->f, b->off + (u32)fr * b->row, SEEK_SET) || fread(b->line, 1, b->row, b->f) != b->row)
+        return 0;
+    b->cur = y;
+    return 1;
+}
+
+static u32 bmp_rgb(const Bmp *b, int x)   // 0xRRGGBB of pixel x in the current row
+{
+    const u8 *l = b->line;
+    switch (b->bpp) {
+        case 32: return ((u32)l[x * 4 + 2] << 16) | (l[x * 4 + 1] << 8) | l[x * 4];
+        case 24: return ((u32)l[x * 3 + 2] << 16) | (l[x * 3 + 1] << 8) | l[x * 3];
+        case 8:  return b->pal[l[x]];
+        case 4:  return b->pal[(l[x >> 1] >> ((x & 1) ? 0 : 4)) & 15];
+        default: return b->pal[(l[x >> 3] >> (7 - (x & 7))) & 1];
+    }
+}
+
+// Few colours (drawings): the nearest theme colour. Photos: the colour cube
+// with an ordered dither, or black and white dots in OWL MONO.
+static const u8 bayer4[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+
+static u8 nearest_role(u32 c)
+{
+    static const u8 roles[] = { WHITE, BLACK, RED, BLUE, YELLOW, DESK, DESK2, HI, GOLD, CORAL, MINT, SILVER };
+    int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    int best = 0, bd = 1 << 30;
+    for (unsigned k = 0; k < sizeof(roles); k++) {
+        if (!colour_ui() && roles[k] > YELLOW) continue;
+        u32 t = theme_rgb[theme][roles[k]];
+        int dr = r - (int)((t >> 16) & 255), dg = g - (int)((t >> 8) & 255), db = b - (int)(t & 255);
+        int d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+        if (d < bd) { bd = d; best = roles[k]; }
+    }
+    return (u8)best;
+}
+
+static u8 photo_px(u32 c, int x, int y)
+{
+    int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    int t = bayer4[y & 3][x & 3];
+    if (!colour_ui()) {
+        int l = (r * 3 + g * 6 + b) / 10;
+        return (l >> 4) > t ? WHITE : BLACK;
+    }
+    int q[3] = { r, g, b };
+    for (int i = 0; i < 3; i++) {
+        q[i] = (q[i] * 5 + t * 16) / 255;
+        if (q[i] > 5) q[i] = 5;
+    }
+    return (u8)(CUBE0 + q[0] * 36 + q[1] * 6 + q[2]);
+}
+
+// Load a picture from <card>/Pictures into wall_buf as screen colours.
+// Small pictures are shown as they are; bigger ones are shrunk to fill the
+// desktop, and whatever sticks out is cut off.
 static int wall_load(const char *name)
 {
     char p[128];
     find_card_root();
     snprintf(p, sizeof(p), "%sPictures/%s", card_root, name);
-    FILE *f = fopen(p, "rb");
-    if (!f) return 0;
-    u8 h[54];
-    int ok = 0;
-    if (fread(h, 1, 54, f) == 54 && h[0] == 'B' && h[1] == 'M') {
-        u32 off = le32(h + 10), hsz = le32(h + 14);
-        int w = (int)le32(h + 18), ht = (int)le32(h + 22);
-        int bpp = h[28] | (h[29] << 8);
-        u32 comp = le32(h + 30), used = le32(h + 46);
-        int flip = ht > 0;
-        if (ht < 0) ht = -ht;
-        if (comp == 0 && (bpp == 1 || bpp == 4 || bpp == 8) && w > 0 && w <= 2048 && ht > 0 && ht <= 2048) {
-            int ncol = used ? (int)used : 1 << bpp;
-            if (ncol > 256) ncol = 256;
-            memset(wall_pal, 0, sizeof(wall_pal));
-            fseek(f, 14 + hsz, SEEK_SET);
-            for (int i = 0; i < ncol; i++) {
-                u8 q[4];
-                if (fread(q, 1, 4, f) != 4) break;
-                wall_pal[i] = ((u32)q[2] << 16) | (q[1] << 8) | q[0];
-            }
-            int sw = w < W ? w : W, sh = ht < H - MENU_H ? ht : H - MENU_H;
-            int ox = (w - sw) / 2, oy = (ht - sh) / 2;
-            u32 row = (u32)((w * bpp + 31) / 32 * 4);
-            u8 *line = malloc(row);
-            u8 *buf = malloc(sw * sh);
-            if (line && buf) {
-                ok = 1;
-                for (int y = 0; y < sh && ok; y++) {
-                    int fy = oy + y;
-                    int fr = flip ? ht - 1 - fy : fy;
-                    if (fseek(f, off + (u32)fr * row, SEEK_SET) || fread(line, 1, row, f) != row) { ok = 0; break; }
-                    for (int x = 0; x < sw; x++) {
-                        int fx = ox + x;
-                        u8 v;
-                        if (bpp == 8) v = line[fx];
-                        else if (bpp == 4) v = (line[fx >> 1] >> ((fx & 1) ? 0 : 4)) & 15;
-                        else v = (line[fx >> 3] >> (7 - (fx & 7))) & 1;
-                        buf[y * sw + x] = v;
-                    }
-                }
-            }
-            free(line);
-            if (ok) {
-                free(wall_buf);
-                wall_buf = buf;
-                wall_w = sw;
-                wall_h = sh;
-                wall_remap();
+    Bmp bm;
+    if (!bmp_open(&bm, p)) return 0;
+    const int DW = W, DH = H - MENU_H;
+    int sw, sh;
+    u32 step;                                   // source pixels per screen pixel, 16.16
+    if (bm.w <= DW && bm.h <= DH) {
+        sw = bm.w; sh = bm.h; step = 1 << 16;
+    } else {
+        u32 sx = ((u32)bm.w << 16) / DW, sy = ((u32)bm.h << 16) / DH;
+        step = sx < sy ? sx : sy;
+        if (step < (1 << 16)) step = 1 << 16;
+        sw = (int)(((u32)bm.w << 16) / step); if (sw > DW) sw = DW;
+        sh = (int)(((u32)bm.h << 16) / step); if (sh > DH) sh = DH;
+    }
+    int ox = (int)((((u32)bm.w << 16) - (u32)sw * step) >> 17);
+    int oy = (int)((((u32)bm.h << 16) - (u32)sh * step) >> 17);
+    int few = bm.bpp <= 8 && bm.ncol <= 16;
+    u8 map[16];
+    if (few) for (int i = 0; i < bm.ncol; i++) map[i] = nearest_role(bm.pal[i]);
+    u8 *buf = malloc(sw * sh);
+    int ok = buf != NULL;
+    for (int y = 0; y < sh && ok; y++) {
+        int fy = oy + (int)(((u32)y * step) >> 16);
+        if (fy >= bm.h) fy = bm.h - 1;
+        if (!bmp_seek_row(&bm, fy)) { ok = 0; break; }
+        for (int x = 0; x < sw; x++) {
+            int fx = ox + (int)(((u32)x * step) >> 16);
+            if (fx >= bm.w) fx = bm.w - 1;
+            u8 v;
+            if (few) {
+                int ix = bm.bpp == 8 ? bm.line[fx] : bm.bpp == 4 ? (bm.line[fx >> 1] >> ((fx & 1) ? 0 : 4)) & 15
+                       : (bm.line[fx >> 3] >> (7 - (fx & 7))) & 1;
+                v = ix < bm.ncol ? map[ix] : WHITE;
             } else {
-                free(buf);
+                v = photo_px(bmp_rgb(&bm, fx), x, y);
             }
+            buf[y * sw + x] = v;
         }
     }
-    fclose(f);
-    return ok;
+    bmp_close(&bm);
+    if (!ok) { free(buf); return 0; }
+    free(wall_buf);
+    wall_buf = buf;
+    wall_w = sw;
+    wall_h = sh;
+    wall_invalidate();
+    return 1;
 }
 
 static int name_is_bmp(const char *n)
@@ -6767,7 +6870,7 @@ static void build_wallpaper(void)
         int ox = (W - wall_w) / 2, oy = MENU_H + (H - MENU_H - wall_h) / 2;
         for (int y = 0; y < wall_h; y++)
             for (int x = 0; x < wall_w; x++)
-                px(ox + x, oy + y, wall_map[wall_buf[y * wall_w + x]]);
+                px(ox + x, oy + y, wall_buf[y * wall_w + x]);
         if (wall_w < W || wall_h < H - MENU_H) frame_rect(ox - 1, oy - 1, wall_w + 2, wall_h + 2, BLACK);
     }
     dst = save;
@@ -6784,6 +6887,367 @@ static void draw_wallpaper(void)
     }
     if (!wall_cache_ok) build_wallpaper();
     memcpy(back_top, wall_cache, W * H);
+}
+
+// ---------------------------------------------------------------- camera
+// CAMERA takes over both screens: the top one becomes a 16-bit picture of
+// what the camera sees, the bottom one holds the buttons. Photos are saved
+// as 640 x 480 24-bit BMPs in <card>/Pictures (PHOTO001.BMP...), which any
+// computer opens and the wallpaper picker can use. ALBUM shows every BMP in
+// Pictures, drawings too. DSi mode only.
+#define CAM_NDMA 1
+static int cam_on = 0, cam_pending = 0;
+static int cam_view = 0;               // 0 camera, 1 album
+static int cam_dev = CAMERA_OUTER;
+static int cam_ready = 0;              // cameraInit() worked
+static u16 *cam_fb = NULL;             // the top screen while CAMERA is up
+static char cam_msg[40] = "";
+static int cam_msg_until = 0;
+#define ALB_MAX 128
+static char (*alb_names)[40] = NULL;
+static int alb_n = 0, alb_i = 0;
+
+static void cam_say(const char *m)
+{
+    snprintf(cam_msg, sizeof(cam_msg), "%s", m);
+    cam_msg_until = frame + 240;
+}
+
+static int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+static void cam_wait(void)
+{
+    while (ndmaBusy(CAM_NDMA)) swiWaitForVBlank();
+    cameraStopTransfer();
+}
+
+static void cam_preview(void)
+{
+    if (cam_ready && cam_view == 0 && (!ndmaBusy(CAM_NDMA) || !cameraTransferActive()))
+        cameraStartTransfer(cam_fb, MCUREG_APT_SEQ_CMD_PREVIEW, CAM_NDMA);
+}
+
+static void alb_scan(void)
+{
+    alb_n = 0;
+    if (!alb_names) alb_names = malloc(ALB_MAX * sizeof(*alb_names));
+    if (!alb_names || !sd_ok) return;
+    char d[64];
+    find_card_root();
+    snprintf(d, sizeof(d), "%sPictures", card_root);
+    DIR *dir = opendir(d);
+    if (!dir) return;
+    struct dirent *e;
+    while ((e = readdir(dir)) && alb_n < ALB_MAX) {
+        if (!name_is_bmp(e->d_name) || strlen(e->d_name) >= sizeof(alb_names[0])) continue;
+        // keep them sorted by name as they come in
+        int i = alb_n++;
+        while (i > 0 && strcasecmp(alb_names[i - 1], e->d_name) > 0) {
+            memcpy(alb_names[i], alb_names[i - 1], sizeof(alb_names[0]));
+            i--;
+        }
+        snprintf(alb_names[i], sizeof(alb_names[0]), "%s", e->d_name);
+    }
+    closedir(dir);
+}
+
+// Show picture alb_i on the top screen, shrunk to fit.
+static void alb_show(void)
+{
+    for (int i = 0; i < W * H; i++) cam_fb[i] = BIT(15);          // black
+    if (alb_n <= 0) return;
+    char p[128];
+    find_card_root();
+    snprintf(p, sizeof(p), "%sPictures/%s", card_root, alb_names[alb_i]);
+    Bmp bm;
+    if (!bmp_open(&bm, p)) { cam_say("CAN'T SHOW THIS ONE"); return; }
+    u32 sx = ((u32)bm.w << 16) / W, sy = ((u32)bm.h << 16) / H;
+    u32 step = sx > sy ? sx : sy;
+    if (step < (1 << 16)) step = 1 << 16;                         // never enlarge
+    int sw = (int)(((u32)bm.w << 16) / step), sh = (int)(((u32)bm.h << 16) / step);
+    if (sw > W) sw = W;
+    if (sh > H) sh = H;
+    int ox = (W - sw) / 2, oy = (H - sh) / 2;
+    for (int y = 0; y < sh; y++) {
+        if (!bmp_seek_row(&bm, (int)(((u32)y * step) >> 16))) break;
+        for (int x = 0; x < sw; x++) {
+            u32 c = bmp_rgb(&bm, (int)(((u32)x * step) >> 16));
+            cam_fb[(oy + y) * W + ox + x] =
+                RGB15(((c >> 16) & 255) >> 3, ((c >> 8) & 255) >> 3, (c & 255) >> 3) | BIT(15);
+        }
+    }
+    bmp_close(&bm);
+}
+
+static void cam_set_view(int v)
+{
+    if (cam_ready) cam_wait();
+    cam_view = v;
+    if (v == 1) {
+        alb_scan();
+        if (alb_i >= alb_n) alb_i = alb_n - 1;
+        if (alb_i < 0) alb_i = 0;
+        alb_show();
+        if (!alb_n) cam_say("NO PICTURES YET");
+    } else if (!cam_ready) {
+        for (int i = 0; i < W * H; i++) cam_fb[i] = BIT(15);
+    }
+}
+
+static void cam_enter(void)
+{
+    if (!isDSiMode()) { set_status("CAMERA: DSI MODE ONLY"); sound_beep(); return; }
+    swiWaitForVBlank();
+    int bg = bgInit(3, BgType_Bmp16, BgSize_B16_256x256, 0, 0);
+    cam_fb = (u16 *)bgGetGfxPtr(bg);
+    for (int i = 0; i < W * H; i++) cam_fb[i] = BIT(15);
+    cam_on = 1;
+    cam_msg[0] = 0;
+    cam_ready = cameraInit() && cameraSelect((CameraDevice)cam_dev);
+    if (!cam_ready) cam_say("THE CAMERA DIDN'T START");
+    cam_set_view(cam_view);
+}
+
+static void cam_leave(void)
+{
+    if (cam_ready) { cam_wait(); cameraDeinit(); }
+    cam_ready = 0;
+    cam_on = 0;
+    swiWaitForVBlank();
+    bgInit(3, BgType_Bmp8, BgSize_B8_256x256, 0, 0);
+}
+
+static void cam_switch(void)
+{
+    if (!cam_ready) return;
+    cam_wait();
+    cam_dev = cam_dev == CAMERA_INNER ? CAMERA_OUTER : CAMERA_INNER;
+    if (!cameraSelect((CameraDevice)cam_dev)) cam_say("COULDN'T SWITCH");
+}
+
+
+// Take a 640 x 480 photo and save it. The top screen shows it while saving.
+static void cam_snap(void)
+{
+    if (!cam_ready) return;
+    if (!sd_ok) { cam_say("NO SD CARD"); return; }
+    u16 *yuv = malloc(640 * 480 * 2);
+    if (!yuv) { cam_say("NOT ENOUGH MEMORY"); return; }
+    cam_wait();
+    DC_InvalidateRange(yuv, 640 * 480 * 2);      // no stale cache lines over the photo
+    cameraStartTransfer(yuv, MCUREG_APT_SEQ_CMD_CAPTURE, CAM_NDMA);
+    while (ndmaBusy(CAM_NDMA)) swiWaitForVBlank();
+    cameraStopTransfer();
+    DC_InvalidateRange(yuv, 640 * 480 * 2);
+    sound_tick();
+
+    char dir[64], path[96];
+    find_card_root();
+    snprintf(dir, sizeof(dir), "%sPictures", card_root);
+    mkdir(dir, 0777);
+    int n;
+    for (n = 1; n < 1000; n++) {
+        snprintf(path, sizeof(path), "%s/PHOTO%03d.BMP", dir, n);
+        if (!file_exists(path)) break;
+    }
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(yuv); cam_say("SAVE FAILED"); return; }
+    u32 row = 640 * 3, data = row * 480;
+    fputc('B', f); fputc('M', f);
+    put32(f, 54 + data); put32(f, 0); put32(f, 54);
+    put32(f, 40); put32(f, 640); put32(f, 480);
+    put16(f, 1); put16(f, 24); put32(f, 0); put32(f, data);
+    put32(f, 2835); put32(f, 2835); put32(f, 0); put32(f, 0);
+    u8 *line = malloc(row);
+    int ok = line != NULL;
+    for (int y = 479; y >= 0 && ok; y--) {          // BMP rows go bottom to top
+        const u8 *v = (const u8 *)(yuv + y * 640);
+        for (int x = 0; x < 640; x += 2, v += 4) {
+            int Y1 = v[0], Cb = v[1] - 128, Y2 = v[2], Cr = v[3] - 128;
+            int dr = Cr + (Cr >> 2) + (Cr >> 3) + (Cr >> 5);
+            int dg = -((Cb >> 2) + (Cb >> 4) + (Cb >> 5)) - ((Cr >> 1) + (Cr >> 3) + (Cr >> 4) + (Cr >> 5));
+            int db = Cb + (Cb >> 1) + (Cb >> 2) + (Cb >> 6);
+            u8 *o = line + x * 3;
+            o[0] = (u8)clamp255(Y1 + db); o[1] = (u8)clamp255(Y1 + dg); o[2] = (u8)clamp255(Y1 + dr);
+            o[3] = (u8)clamp255(Y2 + db); o[4] = (u8)clamp255(Y2 + dg); o[5] = (u8)clamp255(Y2 + dr);
+        }
+        if (fwrite(line, 1, row, f) != row) ok = 0;
+        // the top screen shows the photo at 256 x 192 (every 2.5th pixel)
+        if ((y * 2) % 5 < 2) {
+            int sy = y * 2 / 5;
+            if (sy < H)
+                for (int sx = 0; sx < W; sx++) {
+                    const u8 *q = line + (sx * 5 / 2) * 3;
+                    cam_fb[sy * W + sx] = RGB15(q[2] >> 3, q[1] >> 3, q[0] >> 3) | BIT(15);
+                }
+        }
+    }
+    free(line);
+    free(yuv);
+    if (fclose(f) != 0) ok = 0;
+    char m[40];
+    snprintf(m, sizeof(m), ok ? "SAVED PHOTO%03d.BMP" : "SAVE FAILED", n);
+    cam_say(m);
+    for (int i = 0; i < 40; i++) swiWaitForVBlank();   // let the photo be seen
+}
+
+// ---- the bottom screen while CAMERA is up
+#define CAM_TABS 3
+#define CB_Y  40                  // big button row
+#define CB_H  44
+static void cam_buttons(const char **lbl, int *x, int *w, int *n)
+{
+    if (cam_view == 0) {
+        static const char *l[3] = { "SNAP", "SWITCH", "ALBUM" };
+        static int xs[3] = { 8, 166, 166 }, ws[3] = { 150, 82, 82 };
+        for (int i = 0; i < 3; i++) { lbl[i] = l[i]; x[i] = xs[i]; w[i] = ws[i]; }
+    } else {
+        static const char *l[3] = { "< PREV", "NEXT >", "WALLPAPER" };
+        static int xs[3] = { 8, 132, 8 }, ws[3] = { 116, 116, 240 };
+        for (int i = 0; i < 3; i++) { lbl[i] = l[i]; x[i] = xs[i]; w[i] = ws[i]; }
+    }
+    *n = 3;
+}
+
+static void cam_button_rect(int i, int *bx, int *by, int *bw, int *bh)
+{
+    const char *l[3];
+    int x[3], w[3], n;
+    cam_buttons(l, x, w, &n);
+    *bx = x[i];
+    *bw = w[i];
+    if (cam_view == 0) {
+        *by = i == 2 ? CB_Y + CB_H / 2 + 2 : CB_Y;
+        *bh = i == 0 ? CB_H : CB_H / 2 - 2;
+    } else {
+        *by = i == 2 ? CB_Y + CB_H + 6 : CB_Y;
+        *bh = i == 2 ? 24 : CB_H;
+    }
+}
+
+static void big_button(int x, int y, int w, int h, const char *label, int sc);
+
+static void render_cam_bottom(void)
+{
+    dst = back_bot;
+    rect(0, 0, W, H, WHITE);
+    static const char *const names[CAM_TABS] = { "CAMERA", "ALBUM", "DESKTOP" };
+    rect(0, TAB_H - 1, W, 1, BLACK);
+    for (int t = 0; t < CAM_TABS; t++) {
+        int x0 = t * W / CAM_TABS, x1 = (t + 1) * W / CAM_TABS;
+        int on = (t == cam_view);
+        rect(x0, 0, x1 - x0, TAB_H - 1, on ? (colour_ui() ? HI : BLACK) : WHITE);
+        if (t) rect(x0, 0, 1, TAB_H, BLACK);
+        text((x0 + x1) / 2 - text_w(names[t]) / 2, 3, names[t], on ? WHITE : BLACK);
+    }
+    char buf[64];
+    if (cam_view == 0) {
+        snprintf(buf, sizeof(buf), "%s CAMERA", cam_dev == CAMERA_INNER ? "INSIDE" : "OUTSIDE");
+        text(8, TAB_H + 10, cam_ready ? buf : "NO CAMERA", BLACK);
+    } else {
+        if (alb_n) snprintf(buf, sizeof(buf), "%s   %d OF %d", alb_names[alb_i], alb_i + 1, alb_n);
+        else snprintf(buf, sizeof(buf), "NOTHING IN PICTURES YET");
+        text(8, TAB_H + 10, buf, BLACK);
+    }
+    for (int i = 0; i < 3; i++) {
+        const char *l[3];
+        int x[3], w[3], n, bx, by, bw, bh;
+        cam_buttons(l, x, w, &n);
+        cam_button_rect(i, &bx, &by, &bw, &bh);
+        if (cam_view == 0 && i == 0 && colour_ui()) {     // the shutter is the big coral one
+            rect(bx, by, bw, bh, BLACK);
+            rect(bx + 1, by + 1, bw - 2, bh - 2, CORAL);
+            text_s(bx + (bw - text_w_s("SNAP", 3)) / 2, by + (bh - 15) / 2, "SNAP", WHITE, 3);
+        } else {
+            big_button(bx, by, bw, bh, l[i], cam_view == 0 && i == 0 ? 3 : 2);
+        }
+    }
+    int hy = 150;
+    if (cam_view == 0) {
+        text(8, hy, "A, L OR R: SNAP     X: SWITCH CAMERA", BLACK);
+        text(8, hy + 9, "Y: ALBUM     B: BACK TO THE DESKTOP", BLACK);
+    } else {
+        text(8, hy, "LEFT / RIGHT: OTHER PICTURES", BLACK);
+        text(8, hy + 9, "Y: CAMERA     B: BACK TO THE DESKTOP", BLACK);
+    }
+    if (frame < cam_msg_until) {
+        rect(0, 172, W, 20, colour_ui() ? GOLD : BLACK);
+        text(W / 2 - text_w(cam_msg) / 2, 179, cam_msg, colour_ui() ? BLACK : WHITE);
+    } else {
+        text(8, 180, "PHOTOS GO IN PICTURES ON THE SD CARD.", BLACK);
+    }
+}
+
+static void cam_action(int i)
+{
+    if (cam_view == 0) {
+        if (i == 0) cam_snap();
+        else if (i == 1) cam_switch();
+        else cam_set_view(1);
+    } else if (alb_n) {
+        if (i == 0) { alb_i = (alb_i + alb_n - 1) % alb_n; alb_show(); }
+        else if (i == 1) { alb_i = (alb_i + 1) % alb_n; alb_show(); }
+        else {
+            if (wall_load(alb_names[alb_i])) {
+                wall = WP_PICTURE;
+                snprintf(wall_pic, sizeof(wall_pic), "%s", alb_names[alb_i]);
+                settings_save();
+                cam_say("SET AS THE WALLPAPER");
+            } else {
+                cam_say("CAN'T USE THIS ONE");
+            }
+        }
+    }
+}
+
+// One frame of CAMERA. Returns 1 when the bottom screen needs redrawing.
+static int cam_frame(u32 down, int tx, int ty)
+{
+    int changed = 0;
+    if (tx >= 0) {
+        if (ty < TAB_H) {
+            int t = tx * CAM_TABS / W;
+            if (t == 2) { cam_leave(); return 1; }
+            if (t != cam_view) cam_set_view(t);
+        } else {
+            for (int i = 0; i < 3; i++) {
+                int bx, by, bw, bh;
+                cam_button_rect(i, &bx, &by, &bw, &bh);
+                if (in_rect(tx, ty, bx, by, bw, bh)) { sound_tick(); cam_action(i); break; }
+            }
+        }
+        changed = 1;
+    }
+    if (down & KEY_B) { cam_leave(); return 1; }
+    if (down & KEY_Y) { cam_set_view(!cam_view); changed = 1; }
+    if (cam_view == 0) {
+        if (down & (KEY_A | KEY_L | KEY_R)) { cam_snap(); changed = 1; }
+        if (down & KEY_X) { cam_switch(); changed = 1; }
+        cam_preview();
+    } else {
+        if (down & KEY_LEFT) { cam_action(0); changed = 1; }
+        if (down & KEY_RIGHT) { cam_action(1); changed = 1; }
+        if (down & KEY_A) { cam_action(2); changed = 1; }
+    }
+    if (frame == cam_msg_until) changed = 1;
+    return changed;
+}
+
+// The CAMERA window on the desktop, shown after leaving the camera.
+static void draw_camera_body(const Window *wn)
+{
+    int x = wn->x, y = wn->y;
+    text(x + 8, y + TITLE_H + 8, isDSiMode() ? "TAKE PHOTOS OR LOOK AT THEM." : "NEEDS DSI MODE.", BLACK);
+    text(x + 8, y + TITLE_H + 17, "THEY ARE SAVED IN PICTURES.", BLACK);
+    draw_button(x + 8, y + TITLE_H + 30, 56, "CAMERA");
+    draw_button(x + 70, y + TITLE_H + 30, 56, "ALBUM");
+}
+
+static void click_camera(Window *wn, int cx, int cy)
+{
+    int x = wn->x, y = wn->y;
+    if (in_rect(cx, cy, x + 8, y + TITLE_H + 30, 56, NB_H)) { cam_view = 0; cam_pending = 1; }
+    else if (in_rect(cx, cy, x + 70, y + TITLE_H + 30, 56, NB_H)) { cam_view = 1; cam_pending = 1; }
 }
 
 static void render_top(int cx, int cy, int sel)
@@ -6941,6 +7405,8 @@ static void click(int cx, int cy, int *sel)
             click_time(wn, cx, cy);
         } else if (is_web(wn)) {
             click_web(wn, cx, cy);
+        } else if (is_camera(wn)) {
+            click_camera(wn, cx, cy);
         } else if (is_poppol(wn)) {
             click_poppol(wn, cx, cy);
         } else if (is_settings(wn)) {
@@ -7551,13 +8017,13 @@ int main(int argc, char **argv)
                 sel_frames = 0;
             }
         }
-        if (down & KEY_START)                  // ask first: Rescue menu, Shut down or Cancel
+        if ((down & KEY_START) && !cam_on)     // ask first: Rescue menu, Shut down or Cancel
             dlg_kind = (dlg_kind == DLGK_LEAVE) ? DLGK_NONE : DLGK_LEAVE;
         // X stages the inspected .nds; once it is staged, X or R launches it
         // (X as well because some worn R buttons don't always register).
-        int want_launch = (down & KEY_R) || ((down & KEY_X) && nds_staged) || arcade_go;
+        int want_launch = !cam_on && ((down & KEY_R) || ((down & KEY_X) && nds_staged) || arcade_go);
         arcade_go = 0;
-        if ((down & KEY_X) && !want_launch) {
+        if ((down & KEY_X) && !want_launch && !cam_on) {
             const char *e = stage_nds();
             set_status(e ? e : "READY: X OR R");
             if (e) sound_beep();
@@ -7615,6 +8081,38 @@ int main(int argc, char **argv)
 
         // ---- Listen keeps playing whatever window is in front
         if (listen_tick() && nwins && find_win("LISTEN") >= 0) redraw_top = 1;
+
+        // ---- CAMERA has both screens to itself
+        if (cam_pending) {
+            cam_pending = 0;
+            cam_enter();
+            redraw_top = redraw_bot = 1;
+        }
+        if (cam_on && ring_kind != RING_NONE) cam_leave();      // an alarm wins
+        if (cam_on) {
+            int tx = -1, ty = -1;
+            if (down & KEY_TOUCH) {
+                touchPosition t;
+                touchRead(&t);
+                tx = t.px;
+                ty = t.py;
+            }
+            if (cam_frame(down, tx, ty)) redraw_bot = 1;
+            if (cam_on) {
+                if (redraw_bot) {
+                    render_cam_bottom();
+                    DC_FlushRange(back_bot, W * H);
+                }
+                cursor_place(cx, cy, 0);
+                cothread_yield_irq(IRQ_VBLANK);
+                oamUpdate(&oamMain);
+                if (redraw_bot) dmaCopy(back_bot, fb_bot, W * H);
+                redraw_top = redraw_bot = 0;
+                continue;
+            }
+            down = 0;                         // that press closed the camera
+            redraw_top = redraw_bot = 1;
+        }
 
         // ---- stylus
         int pressed_key = -1;
