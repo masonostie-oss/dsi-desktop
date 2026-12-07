@@ -35,6 +35,16 @@
 #define BLUE 3
 #define YELLOW 4   // PopPol only
 #define ACCENT 5   // the owner's favourite colour (About only)
+// Theme colours (Settings > LOOK). Text and thin frames stay WHITE/BLACK;
+// these only fill icons, badges, tabs, keys and the desktop backdrop.
+#define DESK   6   // desktop dots and wallpapers
+#define DESK2  7   // a light tint of DESK
+#define HI     8   // main accent: the chosen tab, icon details
+#define GOLD   9   // ENTER / ASK / =, PopPol
+#define CORAL  10  // close light, DEL / CLEAR, low battery
+#define MINT   11  // zoom light, full battery
+#define SILVER 12  // light grey-blue fills
+#define NROLES 13
 
 static u8 back_top[W * H] ALIGN(32);
 static u8 back_bot[W * H] ALIGN(32);
@@ -52,6 +62,66 @@ static void rect(int x, int y, int w, int h, u8 c)
         for (int i = 0; i < w; i++)
             px(x + i, y + j, c);
 }
+
+// ---------------------------------------------------------------- themes
+enum { TH_CLASSIC, TH_RETRO, TH_CYBER, TH_MONO, TH_N };
+static int theme = TH_CLASSIC;
+static int btn_lights = 1;         // 1 = traffic lights, 0 = the classic close box
+static const char *const theme_names[TH_N] = { "CLASSIC MAC", "DSI RETRO", "CYBER TERMINAL", "OWL MONO" };
+// 0xRRGGBB for each colour role, WHITE..SILVER (ACCENT is the profile's own)
+static const u32 theme_rgb[TH_N][NROLES] = {
+    // paper     ink       red       blue      yellow    -         desk      desk2     hi        gold      coral     mint      silver
+    { 0xF5F2EB, 0x1A1A1A, 0xFF0000, 0x0031FF, 0xF5C211, 0, 0x4A6D8C, 0xD5DEE6, 0x2B6CB0, 0xF5C211, 0xD64545, 0x2F855A, 0xC9CED6 },
+    { 0xFFFFFF, 0x000000, 0xFF0000, 0x0031FF, 0xFFD100, 0, 0x00A8E8, 0xCCEEFA, 0x00A8E8, 0xFFD100, 0xE63946, 0x4CB648, 0xCBD5DC },
+    { 0xF4F6F8, 0x111315, 0xFF0000, 0x0031FF, 0xFFB000, 0, 0x008080, 0xCFE5E5, 0x008080, 0xFFB000, 0xD9534F, 0x3A9D5D, 0xC4CBD1 },
+    { 0xFFFFFF, 0x000000, 0xFF0000, 0x0031FF, 0xF8D850, 0, 0x000000, 0x000000, 0x000000, 0xFFFFFF, 0x000000, 0x000000, 0xFFFFFF },
+};
+
+static inline int colour_ui(void) { return theme != TH_MONO; }
+
+static u16 rgb15_of(u32 c)
+{
+    return RGB15(((c >> 16) & 255) >> 3, ((c >> 8) & 255) >> 3, (c & 255) >> 3);
+}
+
+#define WP_BUILTIN 5
+#define WP_PICTURE WP_BUILTIN
+static const char *const wp_names[WP_BUILTIN] = { "DOTS", "GRID", "HILLS", "WAVES", "POPPOL" };
+static int wall = 0;
+static char wall_pic[48] = "";
+static u8 *wall_buf = NULL;            // the picture's own pixel indexes
+static int wall_w, wall_h;
+static u32 wall_pal[256];
+static u8 wall_map[256];
+static u8 *wall_cache = NULL;
+static int wall_cache_ok = 0;
+
+static void wall_invalidate(void) { wall_cache_ok = 0; }
+static void wall_next(void);
+static const char *wall_name(void);
+static int wall_load(const char *name);
+static void wall_remap(void);
+
+static void theme_apply(void)
+{
+    for (int i = 0; i < NROLES; i++) {
+        if (i == ACCENT) continue;
+        BG_PALETTE[i] = BG_PALETTE_SUB[i] = rgb15_of(theme_rgb[theme][i]);
+    }
+    wall_remap();
+    wall_invalidate();
+}
+
+// Buttons that do something big get a colour of their own: ENTER, ASK and =
+// in gold, DEL and CLEAR in coral. Everything else stays paper.
+static u8 key_fill(const char *label)
+{
+    if (!colour_ui() || !label) return WHITE;
+    if (!strcmp(label, "ENTER") || !strcmp(label, "ASK") || !strcmp(label, "=")) return GOLD;
+    if (!strcmp(label, "DEL") || !strcmp(label, "CLEAR")) return CORAL;
+    return WHITE;
+}
+static u8 key_ink(u8 fill) { return fill == CORAL ? WHITE : BLACK; }
 
 static void frame_rect(int x, int y, int w, int h, u8 c)
 {
@@ -143,12 +213,47 @@ static void clip_copy(char *out, size_t outsz, const char *s, int max_chars)
 }
 
 // ---------------------------------------------------------------- icons
+// One colour detail per icon: either the white pixels inside a box are filled,
+// or the black pixels inside it are recoloured. Outlines stay black.
+typedef struct { const u16 *bits; u8 x0, y0, x1, y1, black, c; } IconAccent;
+static const IconAccent icon_accents[] = {
+    { icon_hdd,    1, 2, 9, 4, 0, SILVER },  // a silver drive...
+    { icon_hdd,    8, 7, 8, 7, 1, MINT },    // ...with a green light
+    { icon_trash,  3, 3, 7, 9, 0, SILVER },
+    { icon_notes,  3, 5, 6, 9, 1, HI },      // blue writing
+    { icon_camera, 4, 5, 6, 7, 0, HI },      // the lens
+    { icon_listen, 1, 6, 9, 9, 1, HI },      // the notes
+    { icon_clock,  4, 2, 7, 5, 1, CORAL },   // the hands
+    { icon_globe,  1, 5, 9, 6, 0, HI },      // the sea band
+    { icon_arcade, 7, 3, 7, 3, 1, CORAL },   // red and blue buttons
+    { icon_arcade, 7, 5, 7, 5, 1, CORAL },
+    { icon_arcade, 6, 4, 6, 4, 1, HI },
+    { icon_arcade, 8, 4, 8, 4, 1, HI },
+    { icon_gear,   3, 3, 7, 7, 0, GOLD },
+    { icon_tools,  6, 0, 10, 3, 1, CORAL },
+    { icon_calc,   3, 2, 7, 2, 1, MINT },    // the display
+    { icon_paint,  0, 8, 3, 9, 1, CORAL },   // paint on the tip
+};
+
+static u8 icon_px(const u16 *icon, int i, int j)
+{
+    int bit = (icon[j] >> (ICON_W - 1 - i)) & 1;
+    if (colour_ui())
+        for (unsigned k = 0; k < sizeof(icon_accents) / sizeof(icon_accents[0]); k++) {
+            const IconAccent *a = &icon_accents[k];
+            if (a->bits == icon && i >= a->x0 && i <= a->x1 && j >= a->y0 && j <= a->y1 &&
+                bit == a->black)
+                return a->c;
+        }
+    return bit ? BLACK : WHITE;
+}
+
 static void blit_icon(const u16 *icon, int x, int y, int invert)
 {
     for (int j = 0; j < ICON_H; j++)
         for (int i = 0; i < ICON_W; i++) {
-            int bit = (icon[j] >> (ICON_W - 1 - i)) & 1;
-            px(x + i, y + j, (u8)(bit ^ invert));
+            if (invert) px(x + i, y + j, (u8)(((icon[j] >> (ICON_W - 1 - i)) & 1) ^ 1));
+            else px(x + i, y + j, icon_px(icon, i, j));
         }
 }
 
@@ -211,7 +316,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C19"
+#define BUILD_TAG "C19B"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -250,8 +355,9 @@ static void draw_battery(int x, int y)
     int bars = battery_bars();
     frame_rect(x, y, 13, 7, BLACK);
     rect(x + 13, y + 2, 2, 3, BLACK);
+    u8 bc = !colour_ui() ? BLACK : bars >= 3 ? MINT : bars == 2 ? GOLD : CORAL;
     for (int i = 0; i < bars; i++)
-        rect(x + 2 + i * 2 + i / 2 * 0, y + 2, 2, 3, BLACK);
+        rect(x + 2 + i * 2 + i / 2 * 0, y + 2, 2, 3, bc);
     if (bars < 4) rect(x + 2 + bars * 2, y + 2, 9 - bars * 2, 3, WHITE);
     if (battery_charging()) {       // a small bolt over the bars
         rect(x + 6, y + 1, 2, 2, BLACK);
@@ -560,6 +666,13 @@ static void bring_to_front(int i)
     wins[nwins - 1] = t;
 }
 
+static void send_to_back(int i)
+{
+    Window t = wins[i];
+    for (; i > 0; i--) wins[i] = wins[i - 1];
+    wins[0] = t;
+}
+
 static void close_win(int i)
 {
     for (; i < nwins - 1; i++) wins[i] = wins[i + 1];
@@ -705,9 +818,10 @@ static void notes_clamp_scroll(const Window *wn)
 
 static void draw_button(int x, int y, int w, const char *label)
 {
+    u8 f = key_fill(label);
     rect(x, y, w, NB_H, BLACK);
-    rect(x + 1, y + 1, w - 2, NB_H - 2, WHITE);
-    text(x + (w - text_w(label)) / 2, y + 2, label, BLACK);
+    rect(x + 1, y + 1, w - 2, NB_H - 2, f);
+    text(x + (w - text_w(label)) / 2, y + 2, label, key_ink(f));
 }
 
 static const char *file_name_of(const char *path)
@@ -809,19 +923,37 @@ static void draw_window(const Window *wn, int active)
     frame_rect(x, y, w, h, BLACK);
     rect(x, y + TITLE_H - 1, w, 1, BLACK);
 
-    // only the front window gets stripes and a close box, like the Mac
+    // only the front window gets stripes and live buttons, like the Mac
     if (active) {
         for (int s = 2; s <= 8; s += 2)
             rect(x + 1, y + s, w - 2, 1, BLACK);
-        rect(x + 5, y + 1, 9, 9, WHITE);
-        rect(x + 6, y + 2, 7, 7, BLACK);
-        rect(x + 7, y + 3, 5, 5, WHITE);
+        if (!btn_lights) {
+            rect(x + 5, y + 1, 9, 9, WHITE);
+            rect(x + 6, y + 2, 7, 7, BLACK);
+            rect(x + 7, y + 3, 5, 5, colour_ui() ? CORAL : WHITE);
+        }
     }
 
     int tw = text_w(wn->title);
     int tx = x + (w - tw) / 2;
+    if (btn_lights && tx < x + 36) tx = x + 36;
     rect(tx - 3, y + 1, tw + 6, 9, WHITE);
     text(tx, y + 3, wn->title, BLACK);
+
+    if (btn_lights) {
+        // close, send back, centre. A back window shows empty rings.
+        static const u8 lit[3] = { CORAL, GOLD, MINT };
+        rect(x + 3, y + 1, 30, 9, WHITE);
+        for (int b = 0; b < 3; b++) {
+            int lx = x + 5 + b * 9, ly = y + 2;
+            u8 fill = !active ? WHITE : colour_ui() ? lit[b] : (b == 0 ? BLACK : WHITE);
+            rect(lx + 2, ly, 3, 7, BLACK);
+            rect(lx, ly + 2, 7, 3, BLACK);
+            rect(lx + 1, ly + 1, 5, 5, BLACK);
+            rect(lx + 2, ly + 1, 3, 5, fill);
+            rect(lx + 1, ly + 2, 5, 3, fill);
+        }
+    }
 
     if (is_notes(wn))
         draw_notes_body(wn);
@@ -2761,8 +2893,9 @@ static void press_key(const Key *k)
 static void draw_key(const Key *k, int pressed)
 {
     int on = pressed || (k->c == KC_SHIFT && shift_state);
+    u8 f = on ? BLACK : key_fill(k->label);
     rect(k->x, k->y, k->w, k->h, BLACK);
-    rect(k->x + 1, k->y + 1, k->w - 2, k->h - 2, on ? BLACK : WHITE);
+    rect(k->x + 1, k->y + 1, k->w - 2, k->h - 2, f);
 
     char b[2] = { shift_state ? k->sc : k->c, 0 };
     const char *label = k->label ? k->label : b;
@@ -2770,7 +2903,7 @@ static void draw_key(const Key *k, int pressed)
     int tw = text_w_s(label, k->scale);
     int th = 5 * k->scale;
     text_s(k->x + (k->w - tw) / 2, k->y + (k->h - th) / 2, label,
-           on ? WHITE : BLACK, k->scale);
+           on ? WHITE : key_ink(f), k->scale);
 }
 
 // ---------------------------------------------------------------- modes
@@ -2788,7 +2921,7 @@ static void draw_tabs(int mode)
     for (int t = 0; t < NTABS; t++) {
         int x0 = t * W / NTABS, x1 = (t + 1) * W / NTABS;
         int on = (mode == t);
-        rect(x0, 0, x1 - x0, TAB_H - 1, on ? BLACK : WHITE);
+        rect(x0, 0, x1 - x0, TAB_H - 1, on ? (colour_ui() ? HI : BLACK) : WHITE);
         if (t) rect(x0, 0, 1, TAB_H, BLACK);
         text((x0 + x1) / 2 - text_w(names[t]) / 2, 3, names[t], on ? WHITE : BLACK);
     }
@@ -3023,13 +3156,14 @@ static void draw_calculator_body(const Window *wn)
             int kw = (r == 4 && c == 0) ? CK_W * 2 + 2 : CK_W;
             int kh = (r == 3 && c == 3) ? CK_H * 2 + 2 : CK_H;
             int kx = x + CK_X + c * (CK_W + 2), ky = y + CK_Y + r * (CK_H + 2);
-            rect(kx, ky, kw, kh, BLACK);
-            rect(kx + 1, ky + 1, kw - 2, kh - 2, WHITE);
             char lbl[4] = { k, 0 };
             const char *l = lbl;
             if (k == '\b') l = "DEL";
             if (k == '*') l = "X";
-            text(kx + (kw - text_w(l)) / 2, ky + (kh - 5) / 2, l, BLACK);
+            u8 f = key_fill(k == 'C' ? "CLEAR" : l);
+            rect(kx, ky, kw, kh, BLACK);
+            rect(kx + 1, ky + 1, kw - 2, kh - 2, f);
+            text(kx + (kw - text_w(l)) / 2, ky + (kh - 5) / 2, l, key_ink(f));
         }
 }
 
@@ -3216,10 +3350,11 @@ static void draw_pb(int i, int x, int y, int w, int h)
         rect(x, y, w, h, BLACK);
         rect(x + 1, y + 1, w - 2, h - 2, pb_color[i]);
     } else {
-        rect(x, y, w, h, BLACK);
-        rect(x + 1, y + 1, w - 2, h - 2, WHITE);
         const char *l = pb_label(i);
-        text(x + (w - text_w(l)) / 2, y + (h - 5) / 2, l, BLACK);
+        u8 f = key_fill(l);
+        rect(x, y, w, h, BLACK);
+        rect(x + 1, y + 1, w - 2, h - 2, f);
+        text(x + (w - text_w(l)) / 2, y + (h - 5) / 2, l, key_ink(f));
     }
     if (pb_selected(i)) frame_rect(x - 2, y - 2, w + 4, h + 4, BLACK);
 }
@@ -3347,9 +3482,16 @@ static void settings_load(void)
     settings_path(p, sizeof(p));
     FILE *f = fopen(p, "rb");
     if (f) {
-        char line[40];
+        char line[96];
         while (fgets(line, sizeof(line), f)) {
             int v;
+            if (sscanf(line, "THEME=%d", &v) == 1 && v >= 0 && v < TH_N) theme = v;
+            if (sscanf(line, "BUTTONS=%d", &v) == 1) btn_lights = v ? 1 : 0;
+            if (sscanf(line, "WALL=%d", &v) == 1 && v >= 0 && v <= WP_PICTURE) wall = v;
+            if (!strncmp(line, "WALLPIC=", 8)) {
+                clip_copy(wall_pic, sizeof(wall_pic), line + 8, (int)sizeof(wall_pic) - 1);
+                wall_pic[strcspn(wall_pic, "\r\n")] = 0;
+            }
             if (sscanf(line, "VOLUME=%d", &v) == 1 && v >= 0 && v <= 4) set_volume = v;
             if (sscanf(line, "BRIGHTNESS=%d", &v) == 1 && v >= 1 && v <= 5) set_bright = v;
             if (sscanf(line, "CLOCK24=%d", &v) == 1) clock24 = v ? 1 : 0;
@@ -3383,6 +3525,8 @@ static void settings_save(void)
     fprintf(f, "DIM=%d\nWIFIIDLE=%d\nUISOUNDS=%d\nCHIME=%d\n", dim_secs, wifi_idle_off,
             ui_sounds, startup_chime);
     if (tz_known) fprintf(f, "TZ=%d\n", tz_min);
+    fprintf(f, "THEME=%d\nBUTTONS=%d\nWALL=%d\n", theme, btn_lights, wall);
+    if (wall == WP_PICTURE) fprintf(f, "WALLPIC=%s\n", wall_pic);
     for (int i = 0; i < NALARMS; i++)
         fprintf(f, "ALARM%d=%02d:%02d,%d\n", i + 1, alarms[i].h, alarms[i].m, alarms[i].on);
     fclose(f);
@@ -3461,7 +3605,7 @@ static void draw_win_tabs(const Window *wn, const char *const *names, int n, int
     for (int i = 0; i < n; i++) {
         int x0 = x + i * w / n, x1 = x + (i + 1) * w / n;
         int on = (i == sel);
-        rect(x0, y, x1 - x0, WT_TAB_H, on ? BLACK : WHITE);
+        rect(x0, y, x1 - x0, WT_TAB_H, on ? (colour_ui() ? HI : BLACK) : WHITE);
         if (i > 0) rect(x0, y, 1, WT_TAB_H, BLACK);
         text((x0 + x1) / 2 - text_w(names[i]) / 2, y + 3, names[i], on ? WHITE : BLACK);
     }
@@ -3575,8 +3719,8 @@ static int level_click(int bx, int by, int n, int *level, int lo, int cx, int cy
 // ---- Settings: six tabs, like the DSi's own System Settings. Whole-DSi
 // options live here; options for one app live in that app. The clock itself
 // is set in Time (Settings links to it).
-enum { SET_DISPLAY, SET_SOUND, SET_CLOCK, SET_WIFI, SET_POPPOL, SET_SYSTEM, SET_NTABS };
-static const char *const set_tab_names[SET_NTABS] = { "DISPLAY", "SOUND", "CLOCK", "WI-FI",
+enum { SET_DISPLAY, SET_LOOK, SET_SOUND, SET_CLOCK, SET_WIFI, SET_POPPOL, SET_SYSTEM, SET_NTABS };
+static const char *const set_tab_names[SET_NTABS] = { "DISPLAY", "LOOK", "SOUND", "CLOCK", "WI-FI",
                                                       "POPPOL", "SYSTEM" };
 static int set_tab = SET_DISPLAY;
 
@@ -3760,6 +3904,20 @@ static void draw_settings_body(const Window *wn)
         text(x + 8, y + SR(3) + 2, "DIMMING AND WI-FI OFF SAVE BATTERY.", BLACK);
         draw_settings_battery(x, y + SR(4) + 4);
         break;
+    case SET_LOOK: {
+        st_row(x, y + SR(0), "THEME", theme_names[theme]);
+        st_row(x, y + SR(1), "WINDOW BUTTONS", btn_lights ? "TRAFFIC LIGHTS" : "CLASSIC BOX");
+        char wn_[20];
+        clip_copy(wn_, sizeof(wn_), wall_name(), 15);
+        st_row(x, y + SR(2), "WALLPAPER", wn_);
+        text(x + 8, y + SR(3) + 2, "TAP FOR THE NEXT. DRAWINGS COME LAST.", BLACK);
+        static const u8 sw[8] = { WHITE, BLACK, DESK, DESK2, HI, GOLD, CORAL, MINT };
+        for (int i = 0; i < 8 && colour_ui(); i++) {
+            frame_rect(x + 8 + i * 12, y + SR(4), 10, 9, BLACK);
+            rect(x + 9 + i * 12, y + SR(4) + 1, 8, 7, sw[i]);
+        }
+        break;
+    }
     case SET_SOUND:
         draw_level_bar(x + ST_BAR_X, y + SR(0), 4, set_volume, "VOLUME");
         if (set_volume == 0) text(x + ST_BAR_X + 4 * 12 + 14, y + SR(0) + 2, "OFF", BLACK);
@@ -3834,6 +3992,19 @@ static void click_settings(Window *wn, int cx, int cy)
             settings_save();
         } else if (st_row_hit(wn, 2, cx, cy)) {
             wifi_idle_off = !wifi_idle_off;
+            settings_save();
+        }
+        break;
+    case SET_LOOK:
+        if (st_row_hit(wn, 0, cx, cy)) {
+            theme = (theme + 1) % TH_N;
+            theme_apply();
+            settings_save();
+        } else if (st_row_hit(wn, 1, cx, cy)) {
+            btn_lights = !btn_lights;
+            settings_save();
+        } else if (st_row_hit(wn, 2, cx, cy)) {
+            wall_next();
             settings_save();
         }
         break;
@@ -5285,7 +5456,10 @@ static void draw_menu_titles(void)
         if (on) rect(x, 0, w, MENU_H - 1, BLACK);
         if (menus[m].title)
             text(x + 2, 3, menus[m].title, on ? WHITE : BLACK);
-        else {
+        else if (colour_ui() && !on) {      // a little striped badge
+            static const u8 stripe[5] = { MINT, GOLD, CORAL, HI, DESK };
+            for (int r = 0; r < 5; r++) rect(x + 3, 3 + r, 5, 1, stripe[r]);
+        } else {
             rect(x + 3, 3, 5, 5, on ? WHITE : BLACK);
         }
     }
@@ -6218,11 +6392,12 @@ static void click_poppol(Window *wn, int cx, int cy)
 
 static void big_button(int x, int y, int w, int h, const char *label, int sc)
 {
+    u8 f = key_fill(label);
     rect(x, y, w, h, BLACK);
-    rect(x + 1, y + 1, w - 2, h - 2, WHITE);
+    rect(x + 1, y + 1, w - 2, h - 2, f);
     int tw = text_w_s(label, sc);
     if (tw > w - 6 && sc > 1) { sc = 1; tw = text_w_s(label, 1); }
-    text_s(x + (w - tw) / 2, y + (h - 5 * sc) / 2, label, BLACK, sc);
+    text_s(x + (w - tw) / 2, y + (h - 5 * sc) / 2, label, key_ink(f), sc);
 }
 
 static void render_pop_tab(void)
@@ -6388,13 +6563,234 @@ static void draw_tip(void)
     for (int i = 0; i < n; i++) text(bx + 5, by + 5 + i * 8, lines[i], BLACK);
 }
 
+// ---------------------------------------------------------------- wallpaper
+// Built in: DOTS (the classic), GRID, HILLS, WAVES, POPPOL. After those come
+// the pictures in <card>/Pictures (BMP, 1/4/8-bit, any size: the middle is
+// shown). Colours are matched to the theme's. The backdrop is drawn once
+// into wall_cache and copied each frame.
+
+static void wall_remap(void)
+{
+    static const u8 roles[] = { WHITE, BLACK, RED, BLUE, YELLOW, DESK, DESK2, HI, GOLD, CORAL, MINT, SILVER };
+    for (int i = 0; i < 256; i++) {
+        int r = (wall_pal[i] >> 16) & 255, g = (wall_pal[i] >> 8) & 255, b = wall_pal[i] & 255;
+        int best = 0, bd = 1 << 30;
+        for (unsigned k = 0; k < sizeof(roles); k++) {
+            if (!colour_ui() && roles[k] > YELLOW) continue;
+            u32 c = theme_rgb[theme][roles[k]];
+            int dr = r - (int)((c >> 16) & 255), dg = g - (int)((c >> 8) & 255), db = b - (int)(c & 255);
+            int d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+            if (d < bd) { bd = d; best = roles[k]; }
+        }
+        wall_map[i] = (u8)best;
+    }
+}
+
+static u32 le32(const u8 *b) { return b[0] | (b[1] << 8) | (b[2] << 16) | ((u32)b[3] << 24); }
+
+// Load a picture from <card>/Pictures. 0 if it isn't a BMP we can show.
+static int wall_load(const char *name)
+{
+    char p[128];
+    find_card_root();
+    snprintf(p, sizeof(p), "%sPictures/%s", card_root, name);
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    u8 h[54];
+    int ok = 0;
+    if (fread(h, 1, 54, f) == 54 && h[0] == 'B' && h[1] == 'M') {
+        u32 off = le32(h + 10), hsz = le32(h + 14);
+        int w = (int)le32(h + 18), ht = (int)le32(h + 22);
+        int bpp = h[28] | (h[29] << 8);
+        u32 comp = le32(h + 30), used = le32(h + 46);
+        int flip = ht > 0;
+        if (ht < 0) ht = -ht;
+        if (comp == 0 && (bpp == 1 || bpp == 4 || bpp == 8) && w > 0 && w <= 2048 && ht > 0 && ht <= 2048) {
+            int ncol = used ? (int)used : 1 << bpp;
+            if (ncol > 256) ncol = 256;
+            memset(wall_pal, 0, sizeof(wall_pal));
+            fseek(f, 14 + hsz, SEEK_SET);
+            for (int i = 0; i < ncol; i++) {
+                u8 q[4];
+                if (fread(q, 1, 4, f) != 4) break;
+                wall_pal[i] = ((u32)q[2] << 16) | (q[1] << 8) | q[0];
+            }
+            int sw = w < W ? w : W, sh = ht < H - MENU_H ? ht : H - MENU_H;
+            int ox = (w - sw) / 2, oy = (ht - sh) / 2;
+            u32 row = (u32)((w * bpp + 31) / 32 * 4);
+            u8 *line = malloc(row);
+            u8 *buf = malloc(sw * sh);
+            if (line && buf) {
+                ok = 1;
+                for (int y = 0; y < sh && ok; y++) {
+                    int fy = oy + y;
+                    int fr = flip ? ht - 1 - fy : fy;
+                    if (fseek(f, off + (u32)fr * row, SEEK_SET) || fread(line, 1, row, f) != row) { ok = 0; break; }
+                    for (int x = 0; x < sw; x++) {
+                        int fx = ox + x;
+                        u8 v;
+                        if (bpp == 8) v = line[fx];
+                        else if (bpp == 4) v = (line[fx >> 1] >> ((fx & 1) ? 0 : 4)) & 15;
+                        else v = (line[fx >> 3] >> (7 - (fx & 7))) & 1;
+                        buf[y * sw + x] = v;
+                    }
+                }
+            }
+            free(line);
+            if (ok) {
+                free(wall_buf);
+                wall_buf = buf;
+                wall_w = sw;
+                wall_h = sh;
+                wall_remap();
+            } else {
+                free(buf);
+            }
+        }
+    }
+    fclose(f);
+    return ok;
+}
+
+static int name_is_bmp(const char *n)
+{
+    size_t l = strlen(n);
+    return l > 4 && n[0] != '.' && !strcasecmp(n + l - 4, ".bmp");
+}
+
+// Step to the next wallpaper: the built-in ones, then each picture by name.
+static void wall_next(void)
+{
+    if (wall < WP_BUILTIN - 1) { wall++; wall_invalidate(); return; }
+    const char *after = (wall == WP_PICTURE) ? wall_pic : "";
+    for (int tries = 0; tries < 64; tries++) {
+        char best[48] = "";
+        if (sd_ok) {
+            char d[96];
+            find_card_root();
+            snprintf(d, sizeof(d), "%sPictures", card_root);
+            DIR *dir = opendir(d);
+            if (dir) {
+                struct dirent *e;
+                while ((e = readdir(dir))) {
+                    if (!name_is_bmp(e->d_name) || strlen(e->d_name) >= sizeof(best)) continue;
+                    if (strcasecmp(e->d_name, after) <= 0) continue;
+                    if (!best[0] || strcasecmp(e->d_name, best) < 0) strcpy(best, e->d_name);
+                }
+                closedir(dir);
+            }
+        }
+        if (!best[0]) { wall = 0; wall_pic[0] = 0; wall_invalidate(); return; }
+        if (wall_load(best)) {
+            wall = WP_PICTURE;
+            snprintf(wall_pic, sizeof(wall_pic), "%s", best);
+            wall_invalidate();
+            return;
+        }
+        static char skip[48];
+        snprintf(skip, sizeof(skip), "%s", best);
+        after = skip;                  // can't show this one: try the next
+    }
+    wall = 0;
+    wall_invalidate();
+}
+
+static const char *wall_name(void)
+{
+    return wall == WP_PICTURE ? wall_pic : wp_names[wall];
+}
+
+// A light fill: the theme's tint, or sparse dots in OWL MONO.
+static inline u8 light_px(int x, int y)
+{
+    if (colour_ui()) return DESK2;
+    return ((x & 1) && (y & 1)) ? BLACK : WHITE;
+}
+static inline u8 dots_px(int x, int y) { return ((x & 1) && (y & 1)) ? DESK : WHITE; }
+
+static void draw_pp_face(int x, int y, int face, int sc);
+
+static void build_wallpaper(void)
+{
+    static s8 wave[W];
+    static int wave_ok = 0;
+    if (!wave_ok) {
+        // a cheap sine: a parabola per half-period, 64 pixels long
+        for (int x = 0; x < W; x++) {
+            int t = x & 63, s = t < 32 ? 1 : -1, u = t & 31;
+            wave[x] = (s8)(s * (u * (32 - u)) / 32);   // 0..8
+        }
+        wave_ok = 1;
+    }
+    u8 *save = dst;
+    dst = wall_cache;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            u8 c;
+            switch (wall) {
+            case 1:   // GRID
+                c = ((x & 7) == 0 || (y & 7) == 0) ? light_px(x, y) : WHITE;
+                if ((x & 31) == 0 && (y & 31) == 0) c = DESK;
+                break;
+            case 2: { // HILLS
+                int back = 116 + wave[(x / 2 + 20) & (W - 1)] * 2;
+                int front = 148 + wave[(x + 40) & (W - 1)];
+                if (y >= front) c = colour_ui() ? DESK : (((x + y) & 1) ? BLACK : WHITE);
+                else if (y >= back) c = light_px(x, y);
+                else c = ((x & 3) == 0 && (y & 3) == 0) ? light_px(x, y) == WHITE ? BLACK : DESK2 : WHITE;
+                if (!colour_ui() && y < back) c = ((x & 3) == 0 && (y & 3) == 0) ? BLACK : WHITE;
+                break;
+            }
+            case 3: { // WAVES
+                int band = ((y + wave[x] + 96) / 12) % 3;
+                c = band == 0 ? WHITE : band == 1 ? light_px(x, y)
+                  : colour_ui() ? DESK : (((x + y) & 1) ? BLACK : WHITE);
+                break;
+            }
+            default:  // DOTS, POPPOL and around a picture
+                c = dots_px(x, y);
+                break;
+            }
+            wall_cache[y * W + x] = c;
+        }
+    if (wall == 2) {           // the sun
+        int sx = 128, sy = 52, r = 14;
+        for (int j = -r - 1; j <= r + 1; j++)
+            for (int i = -r - 1; i <= r + 1; i++) {
+                int d = i * i + j * j;
+                if (d <= r * r) px(sx + i, sy + j, colour_ui() ? GOLD : WHITE);
+                else if (d <= (r + 1) * (r + 1)) px(sx + i, sy + j, BLACK);
+            }
+    } else if (wall == 4) {
+        draw_pp_face(W / 2 - 36, H - 84, 0, 3);
+    } else if (wall == WP_PICTURE && wall_buf) {
+        int ox = (W - wall_w) / 2, oy = MENU_H + (H - MENU_H - wall_h) / 2;
+        for (int y = 0; y < wall_h; y++)
+            for (int x = 0; x < wall_w; x++)
+                px(ox + x, oy + y, wall_map[wall_buf[y * wall_w + x]]);
+        if (wall_w < W || wall_h < H - MENU_H) frame_rect(ox - 1, oy - 1, wall_w + 2, wall_h + 2, BLACK);
+    }
+    dst = save;
+    wall_cache_ok = 1;
+}
+
+static void draw_wallpaper(void)
+{
+    if (!wall_cache) wall_cache = malloc(W * H);
+    if (!wall_cache) {            // no memory: the plain dots
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) back_top[y * W + x] = dots_px(x, y);
+        return;
+    }
+    if (!wall_cache_ok) build_wallpaper();
+    memcpy(back_top, wall_cache, W * H);
+}
+
 static void render_top(int cx, int cy, int sel)
 {
     dst = back_top;
 
-    for (int y = 0; y < H; y++)
-        for (int x = 0; x < W; x++)
-            back_top[y * W + x] = ((x & 1) && (y & 1)) ? BLACK : WHITE;
+    draw_wallpaper();
 
     rect(0, 0, W, MENU_H - 1, WHITE);
     rect(0, MENU_H - 1, W, 1, BLACK);
@@ -6518,7 +6914,16 @@ static void click(int cx, int cy, int *sel)
         bring_to_front(wi);
         Window *wn = front_win();
         // a back window has no close box drawn, so a click there only raises it
-        if (was_front && in_rect(cx, cy, wn->x + 5, wn->y + 1, 9, 9)) {
+        if (was_front && btn_lights && cy < wn->y + TITLE_H && cx >= wn->x + 4 && cx < wn->x + 32) {
+            int b = (cx - (wn->x + 4)) / 9;
+            if (b == 0) close_win(nwins - 1);
+            else if (b == 1) send_to_back(nwins - 1);
+            else {
+                wn->x = (W - wn->w) / 2;
+                wn->y = MENU_H + (H - MENU_H - wn->h) / 2;
+                if (wn->y < MENU_H) wn->y = MENU_H;
+            }
+        } else if (was_front && !btn_lights && in_rect(cx, cy, wn->x + 5, wn->y + 1, 9, 9)) {
             close_win(nwins - 1);
         } else if (cy < wn->y + TITLE_H) {
             dragging = 1;
@@ -6783,8 +7188,10 @@ static void blit_icon_2x(const u16 *icon, int x, int y)
 {
     for (int j = 0; j < ICON_H; j++)
         for (int i = 0; i < ICON_W; i++)
-            if ((icon[j] >> (ICON_W - 1 - i)) & 1)
-                rect(x + i * 2, y + j * 2, 2, 2, BLACK);
+        {
+            u8 c = icon_px(icon, i, j);
+            if (c != WHITE) rect(x + i * 2, y + j * 2, 2, 2, c);
+        }
 }
 
 // a game card, 22 x 22, the size of a doubled icon
@@ -7040,22 +7447,13 @@ int main(int argc, char **argv)
     vramSetBankA(VRAM_A_MAIN_BG);
     int bg_top = bgInit(3, BgType_Bmp8, BgSize_B8_256x256, 0, 0);
     u8 *fb_top = (u8 *)bgGetGfxPtr(bg_top);
-    BG_PALETTE[WHITE] = RGB15(31, 31, 31);
-    BG_PALETTE[BLACK] = RGB15(0, 0, 0);
-    BG_PALETTE[RED] = RGB15(31, 0, 0);
-    BG_PALETTE[BLUE] = RGB15(0, 6, 31);
-    BG_PALETTE[YELLOW] = RGB15(31, 27, 10);
 
     // bottom screen
     videoSetModeSub(MODE_5_2D);
     vramSetBankC(VRAM_C_SUB_BG);
     int bg_bot = bgInitSub(3, BgType_Bmp8, BgSize_B8_256x256, 0, 0);
     u8 *fb_bot = (u8 *)bgGetGfxPtr(bg_bot);
-    BG_PALETTE_SUB[WHITE] = RGB15(31, 31, 31);
-    BG_PALETTE_SUB[BLACK] = RGB15(0, 0, 0);
-    BG_PALETTE_SUB[RED] = RGB15(31, 0, 0);
-    BG_PALETTE_SUB[BLUE] = RGB15(0, 6, 31);
-    BG_PALETTE_SUB[YELLOW] = RGB15(31, 27, 10);
+    theme_apply();
 
     sd_ok = fatInitDefault();
     if (sd_ok && getcwd(root_path, sizeof(root_path) - 2)) {
@@ -7070,6 +7468,8 @@ int main(int argc, char **argv)
     cursor_init();
     sound_init();
     settings_load();
+    if (wall == WP_PICTURE && !(sd_ok && wall_pic[0] && wall_load(wall_pic))) wall = 0;
+    theme_apply();
     {
         char wp[64];
         find_card_root();
