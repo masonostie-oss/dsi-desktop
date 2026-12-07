@@ -10,7 +10,8 @@
 // and music keeps playing while a page loads.
 //
 // Wi-Fi uses the connections saved in the console's own settings (on a DSi,
-// the DSi settings too, which can be WPA2).
+// the DSi settings too, which can be WPA2), and networks added in the
+// desktop's Settings > Wi-Fi, which are kept on the SD card.
 
 #include <errno.h>
 #include <netdb.h>
@@ -37,41 +38,292 @@ static char state_msg[40] = "WI-FI OFF";
 
 net_state_t net_state(void) { return state; }
 
-void net_connect(void)
+// ---- networks the desktop remembers itself (Settings > Wi-Fi), kept on the
+// SD card as "name<TAB>password" lines, newest first. The console's own saved
+// networks are used as well. Nothing is ever written to the console.
+static struct { char ssid[33]; char key[NET_KEY_MAX + 1]; } saved[NET_SAVED_MAX];
+static int nsaved = 0;
+static char saved_path[96];
+
+void net_saved_load(const char *path)
 {
-    if (state == NET_CONNECTING || state == NET_ONLINE) return;
+    snprintf(saved_path, sizeof(saved_path), "%s", path ? path : "");
+    nsaved = 0;
+    if (!saved_path[0]) return;
+    FILE *f = fopen(saved_path, "rb");
+    if (!f) return;
+    char line[128];
+    while (nsaved < NET_SAVED_MAX && fgets(line, sizeof(line), f)) {
+        if (line[0] == '#') continue;
+        line[strcspn(line, "\r\n")] = 0;
+        char *tab = strchr(line, '\t');
+        if (!tab || tab == line) continue;
+        *tab = 0;
+        snprintf(saved[nsaved].ssid, sizeof(saved[nsaved].ssid), "%.32s", line);
+        snprintf(saved[nsaved].key, sizeof(saved[nsaved].key), "%.64s", tab + 1);
+        nsaved++;
+    }
+    fclose(f);
+}
+
+static void saved_write(void)
+{
+    if (!saved_path[0]) return;
+    FILE *f = fopen(saved_path, "wb");
+    if (!f) return;
+    fputs("# Wi-Fi networks added in dsi-desktop's Settings: name<TAB>password\n", f);
+    for (int i = 0; i < nsaved; i++) fprintf(f, "%s\t%s\n", saved[i].ssid, saved[i].key);
+    fclose(f);
+}
+
+static int saved_find(const char *ssid)
+{
+    for (int i = 0; i < nsaved; i++)
+        if (strcmp(saved[i].ssid, ssid) == 0) return i;
+    return -1;
+}
+
+static void saved_add(const char *ssid, const char *key)
+{
+    int i = saved_find(ssid);
+    if (i < 0) i = nsaved < NET_SAVED_MAX ? nsaved++ : NET_SAVED_MAX - 1;
+    for (; i > 0; i--) saved[i] = saved[i - 1];     // newest first
+    snprintf(saved[0].ssid, sizeof(saved[0].ssid), "%s", ssid);
+    snprintf(saved[0].key, sizeof(saved[0].key), "%s", key ? key : "");
+    saved_write();
+}
+
+void net_forget(const char *ssid)
+{
+    int i = saved_find(ssid);
+    if (i < 0) return;
+    for (; i < nsaved - 1; i++) saved[i] = saved[i + 1];
+    nsaved--;
+    saved_write();
+}
+
+int net_is_saved(const char *ssid) { return saved_find(ssid) >= 0; }
+
+// ---- connecting
+// 1: scanning for a remembered network, 2: joining one
+static int phase = 0, phase_frames = 0;
+static int join_new = 0;                 // typed in Settings: remember once it works
+static char join_ssid[33], join_key[NET_KEY_MAX + 1];
+
+static int wifi_start(void)
+{
     if (!wifi_inited) {
         if (!Wifi_InitDefault(INIT_ONLY | WIFI_ATTEMPT_DSI_MODE)) {
             state = NET_FAILED;
             snprintf(state_msg, sizeof(state_msg), "WI-FI WON'T START");
-            return;
+            return 0;
         }
         wifi_inited = 1;
     }
     Wifi_EnableWifi();
-    if (Wifi_GetData(WIFIGETDATA_NUMWFCAPS, 0, NULL) <= 0) {
-        state = NET_FAILED;
-        snprintf(state_msg, sizeof(state_msg), "NO SAVED WI-FI");
+    return 1;
+}
+
+static int is_hex(const char *k, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (!((k[i] >= '0' && k[i] <= '9') || ((k[i] | 32) >= 'a' && (k[i] | 32) <= 'f'))) return 0;
+    return 1;
+}
+
+// Connect to this access point with this password ("" for none). A WEP key
+// typed as 10 or 26 hex digits is turned into its 5 or 13 bytes.
+static void join_ap(Wifi_AccessPoint *ap, const char *key)
+{
+    size_t n = strlen(key);
+    u8 wep[16];
+    Wifi_SetIP(0, 0, 0, 0, 0);
+    if (n == 0) {
+        Wifi_ConnectSecureAP(ap, NULL, 0);
+    } else if (ap->security_type == AP_SECURITY_WEP && (n == 10 || n == 26) && is_hex(key, n)) {
+        for (size_t i = 0; i < n / 2; i++) {
+            char hx[3] = { key[2 * i], key[2 * i + 1], 0 };
+            wep[i] = (u8)strtol(hx, NULL, 16);
+        }
+        Wifi_ConnectSecureAP(ap, wep, n / 2);
+    } else {
+        Wifi_ConnectSecureAP(ap, key, n);
+    }
+    snprintf(join_ssid, sizeof(join_ssid), "%s", ap->ssid);
+    phase = 2;
+    state = NET_CONNECTING;
+    snprintf(state_msg, sizeof(state_msg), "JOINING %.24s", ap->ssid);
+}
+
+// The strongest access point in range with this name, or -1.
+static int find_ap(const char *ssid, Wifi_AccessPoint *out)
+{
+    int n = Wifi_GetNumAP(), best = -1;
+    Wifi_AccessPoint ap;
+    for (int i = 0; i < n; i++) {
+        if (Wifi_GetAPData(i, &ap) != WIFI_RETURN_OK) continue;
+        if (!(ap.flags & WFLAG_APDATA_ACTIVE) || strcmp(ap.ssid, ssid) != 0) continue;
+        if (best < 0 || ap.rssi > out->rssi) { *out = ap; best = i; }
+    }
+    return best;
+}
+
+void net_connect(void)
+{
+    if (state == NET_CONNECTING || state == NET_ONLINE) return;
+    if (!wifi_start()) return;
+    join_new = 0;
+    if (nsaved == 0) {
+        // only the console's own networks: let DSWiFi pick one, as before
+        if (Wifi_GetData(WIFIGETDATA_NUMWFCAPS, 0, NULL) <= 0) {
+            state = NET_FAILED;
+            snprintf(state_msg, sizeof(state_msg), "NO SAVED WI-FI");
+            return;
+        }
+        Wifi_SetIP(0, 0, 0, 0, 0);
+        Wifi_AutoConnect();
+        phase = 2;
+        state = NET_CONNECTING;
+        snprintf(state_msg, sizeof(state_msg), "CONNECTING");
         return;
     }
-    Wifi_SetIP(0, 0, 0, 0, 0);      // the saved settings or DHCP decide
-    Wifi_AutoConnect();
+    Wifi_ScanMode();                     // look for one we know
+    phase = 1;
+    phase_frames = 0;
     state = NET_CONNECTING;
-    snprintf(state_msg, sizeof(state_msg), "CONNECTING");
+    snprintf(state_msg, sizeof(state_msg), "LOOKING FOR WI-FI");
+}
+
+void net_scan_start(void)
+{
+    if (!wifi_start()) return;
+    if (state == NET_ONLINE || state == NET_CONNECTING) Wifi_DisconnectAP();
+    net_fetch_cancel();
+    Wifi_ScanMode();
+    phase = 0;
+    join_new = 0;
+    state = NET_SCANNING;
+    snprintf(state_msg, sizeof(state_msg), "SCANNING");
+}
+
+void net_join(const char *ssid, const char *key)
+{
+    if (!wifi_start()) return;
+    if (state == NET_ONLINE || (state == NET_CONNECTING && phase == 2)) Wifi_DisconnectAP();
+    Wifi_AccessPoint ap;
+    if (find_ap(ssid, &ap) < 0) {
+        state = NET_FAILED;
+        snprintf(state_msg, sizeof(state_msg), "NOT IN RANGE");
+        return;
+    }
+    if (key) {
+        join_new = 1;
+        snprintf(join_key, sizeof(join_key), "%s", key);
+        join_ap(&ap, key);
+    } else if (saved_find(ssid) >= 0) {
+        join_new = 0;
+        join_ap(&ap, saved[saved_find(ssid)].key);
+    } else {
+        join_new = 0;                    // one the console already knows
+        Wifi_SetIP(0, 0, 0, 0, 0);
+        Wifi_ConnectWfcAP(&ap);
+        snprintf(join_ssid, sizeof(join_ssid), "%s", ssid);
+        phase = 2;
+        state = NET_CONNECTING;
+        snprintf(state_msg, sizeof(state_msg), "JOINING %.24s", ssid);
+    }
+}
+
+const char *net_joined_name(void) { return state == NET_ONLINE ? join_ssid : ""; }
+
+int net_scan_list(net_ap_t *out, int max)
+{
+    if (!wifi_inited) return 0;
+    int n = Wifi_GetNumAP(), k = 0;
+    Wifi_AccessPoint ap;
+    for (int i = 0; i < n; i++) {
+        if (Wifi_GetAPData(i, &ap) != WIFI_RETURN_OK) continue;
+        if (!(ap.flags & WFLAG_APDATA_ACTIVE) || ap.ssid_len == 0) continue;
+        if (ap.flags & WFLAG_APDATA_NINTENDO_TAG) continue;     // other DS consoles
+        int j;
+        for (j = 0; j < k; j++)
+            if (strcmp(out[j].ssid, ap.ssid) == 0) break;
+        if (j < k) {                     // the same network on another access point
+            if (ap.rssi > out[j].rssi) out[j].rssi = ap.rssi;
+            continue;
+        }
+        if (k >= max) continue;
+        snprintf(out[k].ssid, sizeof(out[k].ssid), "%s", ap.ssid);
+        out[k].rssi = ap.rssi;
+        out[k].security = (u8)ap.security_type;
+        out[k].saved = saved_find(ap.ssid) >= 0;
+        out[k].in_console = (ap.flags & WFLAG_APDATA_CONFIG_IN_WFC) != 0;
+        k++;
+    }
+    for (int i = 1; i < k; i++)          // strongest first
+        for (int j = i; j > 0 && out[j].rssi > out[j - 1].rssi; j--) {
+            net_ap_t t = out[j]; out[j] = out[j - 1]; out[j - 1] = t;
+        }
+    return k;
+}
+
+// Every half second while scanning for a remembered network: the first
+// remembered one in range wins, then any the console knows. After 8 seconds
+// with neither, the console's own choice (if it has any saved).
+static void scan_for_known(void)
+{
+    phase_frames++;
+    if (phase_frames % 30 != 0) return;
+    Wifi_AccessPoint ap;
+    for (int i = 0; i < nsaved; i++)
+        if (find_ap(saved[i].ssid, &ap) >= 0) { join_ap(&ap, saved[i].key); return; }
+    int n = Wifi_GetNumAP();
+    for (int i = 0; i < n; i++) {
+        if (Wifi_GetAPData(i, &ap) != WIFI_RETURN_OK) continue;
+        if ((ap.flags & WFLAG_APDATA_ACTIVE) && (ap.flags & WFLAG_APDATA_CONFIG_IN_WFC)) {
+            Wifi_SetIP(0, 0, 0, 0, 0);
+            Wifi_ConnectWfcAP(&ap);
+            snprintf(join_ssid, sizeof(join_ssid), "%s", ap.ssid);
+            phase = 2;
+            snprintf(state_msg, sizeof(state_msg), "JOINING %.24s", ap.ssid);
+            return;
+        }
+    }
+    if (phase_frames >= 8 * 60) {
+        if (Wifi_GetData(WIFIGETDATA_NUMWFCAPS, 0, NULL) > 0) {
+            Wifi_SetIP(0, 0, 0, 0, 0);
+            Wifi_AutoConnect();
+            join_ssid[0] = 0;
+            phase = 2;
+            snprintf(state_msg, sizeof(state_msg), "CONNECTING");
+        } else {
+            state = NET_FAILED;
+            snprintf(state_msg, sizeof(state_msg), "NO KNOWN WI-FI NEARBY");
+        }
+    }
 }
 
 net_state_t net_poll(void)
 {
     if (state != NET_CONNECTING && state != NET_ONLINE) return state;
+    if (phase == 1) {
+        scan_for_known();
+        return state;
+    }
     int st = Wifi_AssocStatus();     // also moves the connection along
     if (st == ASSOCSTATUS_ASSOCIATED) {
         if (state != NET_ONLINE) {
             state = NET_ONLINE;
             snprintf(state_msg, sizeof(state_msg), "ONLINE");
+            if (join_new) {              // it worked: remember it
+                saved_add(join_ssid, join_key);
+                join_new = 0;
+            }
         }
     } else if (st == ASSOCSTATUS_CANNOTCONNECT) {
         state = NET_FAILED;
-        snprintf(state_msg, sizeof(state_msg), "CAN'T CONNECT");
+        snprintf(state_msg, sizeof(state_msg), join_new ? "CAN'T JOIN. WRONG PASSWORD?" : "CAN'T CONNECT");
+        join_new = 0;
     } else if (state == NET_ONLINE) {
         state = NET_CONNECTING;      // dropped: DSWiFi tries again
         snprintf(state_msg, sizeof(state_msg), "RECONNECTING");
@@ -95,6 +347,8 @@ void net_off(void)
     if (state == NET_ONLINE || state == NET_CONNECTING) Wifi_DisconnectAP();
     Wifi_DisableWifi();
     state = NET_OFF;
+    phase = 0;
+    join_new = 0;
     snprintf(state_msg, sizeof(state_msg), "WI-FI OFF");
 }
 
