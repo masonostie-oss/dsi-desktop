@@ -20,7 +20,7 @@ COMPDB		?= 0
 SOURCEDIRS	:= arm9/source
 INCLUDEDIRS	:=
 GFXDIRS		:=
-BINDIRS		:= build/loader
+BINDIRS		:= build/loader arm9/data
 AUDIODIRS	:=
 
 # Defines passed to all files

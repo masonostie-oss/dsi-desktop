@@ -16,6 +16,8 @@
 #define PP_TEXT_MAX 320
 #define PP_LINE_MAX 48
 #define PP_NSUGGEST 3
+#define PP_SURE_SCORE 720   // the rules answer at or above this score
+#define PP_BRAIN_BELOW 850  // below this, the brain (if loaded) reads the question too
 
 typedef enum {
     PP_SAY,       // just an answer: text
@@ -63,6 +65,11 @@ void pp_refresh_names(void);
 // Answers one typed question. An entry with several say: lines answers
 // with one of them at random (stories, jokes).
 void pp_ask(const char *question, pp_reply_t *out);
+
+// Answers with a given entry (the brain picked it): its do: (to confirm)
+// or a say: line, with slots filled from the question. Returns 0 if there's
+// no such entry or it can't answer this question (e.g. no game named).
+int pp_answer_id(const char *question, const char *id, pp_reply_t *out);
 
 // Fixes typos in place against PopPol's word list (exported for tests).
 void pp_fix_typos(char *words);

@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------- built-in facts
 // Written to facts.txt the first time, so it can be edited in Notebook.
 static const char default_facts[] =
-"# PopPol facts (v3). Edit me in Notebook!\n"
+"# PopPol facts (v4). Edit me in Notebook!\n"
 "# Each entry starts with @name. ask: lines are ways people ask, split by |.\n"
 "# say: is the exact answer. do: is an action PopPol asks about first.\n"
 "# {app} is any app name, {game} is any game in Arcade.\n"
@@ -46,11 +46,11 @@ static const char default_facts[] =
 "\n"
 "@save-note\n"
 "ask: save a note | save my note | how to save | where are notes saved\n"
-"say: Press SAVE at the bottom of Notebook, or pick FILE then SAVE NOTE. Notes go on the SD card as note1.txt, note2.txt and so on.\n"
+"say: Press SAVE at the bottom of Notebook, or pick FILE then SAVE NOTE. New notes go in the Documents folder as note1.txt, note2.txt and so on.\n"
 "\n"
 "@delete-file\n"
 "ask: delete a note | delete a file | remove a file | throw away a note | trash a file | how do i delete\n"
-"say: Open Drives, hold L on the file and drag it onto the Trash, then press DELETE. It can't be undone.\n"
+"say: Pick the file in Drives, then FILE and MOVE TO TRASH. It waits in Trash until you pick SPECIAL then EMPTY TRASH.\n"
 "\n"
 "@cursor\n"
 "ask: move the cursor | move the pointer | cursor | mouse | trackpad | how do i click\n"
@@ -58,7 +58,7 @@ static const char default_facts[] =
 "\n"
 "@keyboard\n"
 "ask: how do i type | keyboard | capital letters | caps lock\n"
-"say: Tap KEYS on the bottom screen to type. SHIFT once gives one capital, twice gives caps lock.\n"
+"say: Tap KEYS on the bottom screen to type. SHIFT once gives one capital, twice gives caps lock. 123 shows numbers, then #+= shows more symbols.\n"
 "\n"
 "@select\n"
 "ask: what does select do | select button | switch keyboard and trackpad\n"
@@ -66,11 +66,11 @@ static const char default_facts[] =
 "\n"
 "@music-help\n"
 "ask: how do i add music | add songs | where do songs go | no songs found | music not showing\n"
-"say: Copy .wav songs into a folder called music on the SD card, then open Listen and press REFRESH. Music keeps playing in other apps.\n"
+"say: Copy .wav songs into the Music folder on the SD card, then open Listen and press REFRESH. Music keeps playing in other apps.\n"
 "\n"
 "@games-help\n"
 "ask: how do i add games | add a game | where do games go | no games found\n"
-"say: Put .nds files in roms/nds, nds, games or the top of the SD card, then open Arcade and press REFRESH.\n"
+"say: Put .nds games in roms/nds or roms/dsi and .gba games in roms/gba, then open Arcade and press REFRESH.\n"
 "\n"
 "@play-help\n"
 "ask: play a game | want to play a game | play something | how do i play a game | how do i use arcade\n"
@@ -94,27 +94,27 @@ static const char default_facts[] =
 "\n"
 "@set-clock\n"
 "ask: set the clock | change the time | clock is wrong | change the date\n"
-"say: Open Settings to set the clock and the date.\n"
+"say: Open Time and tap CLOCK. Set it with - and +, or tap SYNC to get the time from the internet.\n"
 "\n"
 "@brightness\n"
 "ask: brightness | screen brightness | brighter screen | turn the screen down | dim the screen\n"
-"say: Open Settings and tap the BRIGHTNESS bar.\n"
+"say: Open Settings, tap DISPLAY, then tap the BRIGHTNESS bar.\n"
 "\n"
 "@volume\n"
 "ask: volume | too loud | too quiet | turn it up | turn it down\n"
-"say: Open Settings and tap the VOLUME bar. The DSi's own volume buttons work too.\n"
+"say: Open Settings, tap SOUND, then tap the VOLUME bar. The DSi's own volume buttons work too.\n"
 "\n"
 "@paint-help\n"
 "ask: how do i draw | save a drawing | change the color | change colour\n"
-"say: Open Paint from Utilities. Hold L to draw with the cursor, or tap PAD and draw with the stylus. Drawings save as DRAW1, DRAW2 and so on.\n"
+"say: Open Paint from Utilities. Hold L to draw, or tap PAD and draw with the stylus. Tap a colour to change it. Drawings save in Pictures as DRAW1, DRAW2 and so on.\n"
 "\n"
 "@twilight\n"
 "ask: go back to twilight | twilight menu | exit | quit | leave the desktop\n"
-"say: Press Start, or pick SPECIAL then BACK TO TWILIGHT.\n"
+"say: Press Start, then pick TWILIGHT or UNLAUNCH. SPECIAL then LEAVE DESKTOP does the same.\n"
 "\n"
 "@shut-down\n"
 "ask: turn off | shut down | power off\n"
-"say: Pick SPECIAL then SHUT DOWN, or press the power button.\n"
+"say: Press Start and pick SHUT DOWN, or press the power button.\n"
 "\n"
 "@who\n"
 "ask: who are you | your name | hello | hi | hey | whats your name\n"
@@ -140,7 +140,7 @@ static const char default_facts[] =
 "\n"
 "@wifi\n"
 "ask: wifi | connect to wifi | internet not working | no internet | how do i get online\n"
-"say: Web uses the Wi-Fi saved in your DSi's own settings. Set it up there first, then try again.\n"
+"say: Open Settings and tap WI-FI. Tap SCAN, pick your network, type the password, then tap JOIN.\n"
 "\n"
 "@spaces-help\n"
 "ask: what is spaces | how do i use spaces | my shortcuts | favorite apps | most used apps\n"
@@ -156,11 +156,11 @@ static const char default_facts[] =
 "\n"
 "@camera\n"
 "ask: camera | take a photo | take a picture | selfie\n"
-"say: Camera is coming soon. For now it just says COMING SOON.\n"
+"say: Open Camera from the VIEW menu and tap SNAP. SWITCH flips to the other camera. Photos go in Pictures.\n"
 "\n"
 "@battery\n"
 "ask: battery | how much battery | battery level | is it charging\n"
-"say: Open Settings to see the battery. I'll tell you when it gets low.\n"
+"say: The battery shows in the menu bar and in Settings. Say saver on to make it last longer.\n"
 "\n"
 "@tips-help\n"
 "ask: tips off | stop the tips | no more tips | turn off tips | tips on\n"
@@ -176,11 +176,81 @@ static const char default_facts[] =
 "\n"
 "@what-apps\n"
 "ask: what apps are there | list the apps | what can this desktop do | show me everything\n"
-"say: Drives, Notebook, Arcade, Listen, Time, Web, Settings, and Utilities with Calculator and Paint.\n"
+"say: Drives, Notebook, Arcade, Listen, Time, Web, Camera, Settings, and Utilities with Calculator, Paint, Voice Memos and File Transfer.\n"
 "\n"
 "@about-desktop\n"
 "ask: what is this | what is this desktop | what is dsi-desktop | who made this desktop\n"
 "say: This is the DSi desktop, a little computer desktop for your DSi, made by Mason.\n"
+"\n"
+"# ---- newer desktop help (v4)\n"
+"\n"
+"@voice-memos\n"
+"ask: record my voice | voice memo | record audio | make a recording | voice recorder\n"
+"say: Open Voice Memos from Utilities and tap RECORD, then STOP. Memos go in Music/Memos.\n"
+"\n"
+"@file-transfer\n"
+"ask: send files from my computer | transfer files | copy files over wifi | file transfer | upload files\n"
+"say: Open File Transfer from Utilities and tap START. Then type the address it shows into your computer's web browser.\n"
+"\n"
+"@trash-help\n"
+"ask: get a file back | undo delete | restore a file | empty the trash | where did my file go\n"
+"say: Open Trash, pick the file and tap PUT BACK. EMPTY deletes everything in Trash for good.\n"
+"\n"
+"@screenshot\n"
+"ask: take a screenshot | screenshot | capture the screen | save the screen\n"
+"say: Press L and R together. The screenshot goes in Pictures as SHOT1, SHOT2 and so on.\n"
+"\n"
+"@photos-help\n"
+"ask: see my photos | where are my photos | photo album | look at pictures\n"
+"say: Open Camera and tap ALBUM. Photos are in the Pictures folder too.\n"
+"\n"
+"@wallpaper\n"
+"ask: change the wallpaper | change the background | set a wallpaper | desktop picture\n"
+"say: Open Settings and tap LOOK, then tap WALLPAPER for the next one. Photos and drawings work too.\n"
+"\n"
+"@theme\n"
+"ask: change the theme | change the colors | dark mode | change the look\n"
+"say: Open Settings and tap LOOK, then tap THEME. There's Classic Mac, DSi Retro, Cyber Terminal and OWL Mono.\n"
+"\n"
+"@copy-paste\n"
+"ask: copy a file | move a file | paste a file | copy and paste | cut a file\n"
+"say: Pick the file in Drives, then EDIT and COPY or CUT. Open the folder you want and pick EDIT then PASTE.\n"
+"\n"
+"@new-folder\n"
+"ask: make a folder | new folder | create a folder | add a folder\n"
+"say: Open Drives, go where you want it, then pick FILE and NEW FOLDER.\n"
+"\n"
+"@rename-file\n"
+"ask: rename a file | change a file name | rename a note | rename my drawing\n"
+"say: Pick the file in Drives, then FILE and RENAME. Type the new name and press ENTER.\n"
+"\n"
+"@arcade-tiles\n"
+"ask: big game icons | tiles view | change the game view | game icons | show games as tiles\n"
+"say: Open Arcade and tap TILES. Tap LIST to go back.\n"
+"\n"
+"@game-options\n"
+"ask: game setup | game options | game won't start | game is slow | change cpu speed\n"
+"say: Pick the game in Arcade and tap INFO. You can change its CPU speed, DSi mode and language there.\n"
+"\n"
+"@battery-saver\n"
+"ask: save battery | battery saver | make the battery last | saver on | saver off\n"
+"say: Say saver on and I'll dim the screens after a minute and turn Wi-Fi off when it's not used. Saver off undoes it.\n"
+"\n"
+"@sleep\n"
+"ask: sleep mode | close the lid | put it to sleep | standby\n"
+"say: Close the lid. The screens go dark and music keeps playing.\n"
+"\n"
+"@undo\n"
+"ask: undo | i made a mistake | undo that | go back a step\n"
+"say: Pick EDIT then UNDO. It works in Notebook and Paint.\n"
+"\n"
+"@sort-files\n"
+"ask: sort files | sort by size | sort by date | file size | how big is this file\n"
+"say: In Drives, pick FILE then SORT to sort by name, size or date. GET INFO shows a file's size.\n"
+"\n"
+"@restart\n"
+"ask: restart the desktop | reload the desktop | reboot | start over\n"
+"say: Pick the black square in the menu bar, then RESTART DESKTOP.\n"
 "\n"
 "# ---- PopPol himself\n"
 "\n"
@@ -286,7 +356,7 @@ static const char default_facts[] =
 "\n"
 "@this-dsi\n"
 "ask: is this dsi modded | what dsi is this | how does this dsi start | unlaunch\n"
-"say: This DSi is modded with Unlaunch, so it starts straight into this desktop.\n"
+"say: This DSi is modded with Unlaunch, so it starts straight into this desktop. Press Start and pick UNLAUNCH to reach its menu.\n"
 "\n"
 "@mason-games\n"
 "ask: what games does mason like | mason's favorite game | does mason play games | what does mason play\n"
@@ -373,6 +443,9 @@ static const struct { const char *word; const char *title; } apps[] = {
     { "paint", "PAINT" },
     { "trash", "TRASH" },
     { "about", "ABOUT" },
+    { "web", "WEB" }, { "camera", "CAMERA" },
+    { "memos", "VOICE MEMOS" }, { "recorder", "VOICE MEMOS" },
+    { "transfer", "FILE TRANSFER" },
 };
 #define NAPPS ((int)(sizeof(apps) / sizeof(apps[0])))
 
@@ -592,24 +665,29 @@ void pp_refresh_names(void)
     }
 }
 
-// The facts.txt that C11 wrote (or facts-v2.txt from the kit), by djb2 hash.
+// The facts.txt that C11 or C16 wrote (or facts-v2.txt from the kit), by djb2 hash.
 // If the file on the SD card is still exactly one of those, nobody has edited it and the newer one can replace it.
 #define OLD_DEFAULT_HASH 0xe1e6d769u
 #define OLD_DEFAULT_LEN  4354
 #define V2_HASH          0x135b09bfu    // facts-v2.txt from the training kit
 #define V2_LEN           12532
+#define V3_HASH          0x19c777f9u    // the C16 built-in facts (v3)
+#define V3_LEN           15070
+#define V3K_HASH         0x2a6c185fu    // facts-v3.txt from the training kit
+#define V3K_LEN          15065
 
 static int file_is_old_default(FILE *f)
 {
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (n != OLD_DEFAULT_LEN && n != V2_LEN) return 0;
+    if (n != OLD_DEFAULT_LEN && n != V2_LEN && n != V3_LEN && n != V3K_LEN) return 0;
     unsigned h = 5381;
     int c;
     while ((c = fgetc(f)) != EOF) h = h * 33 + (unsigned char)c;
     fseek(f, 0, SEEK_SET);
-    return (n == OLD_DEFAULT_LEN && h == OLD_DEFAULT_HASH) || (n == V2_LEN && h == V2_HASH);
+    return (n == OLD_DEFAULT_LEN && h == OLD_DEFAULT_HASH) || (n == V2_LEN && h == V2_HASH) ||
+           (n == V3_LEN && h == V3_HASH) || (n == V3K_LEN && h == V3K_HASH);
 }
 
 int pp_init(const pp_host_t *h, const char *dir)
@@ -937,8 +1015,65 @@ static void do_action(const Entry *e, const Slots *s, pp_reply_t *r)
     }
 }
 
-#define SURE   720     // act or answer at or above this score
+#define SURE   PP_SURE_SCORE   // act or answer at or above this score
 #define MAYBE  300     // offer suggestions at or above this
+
+// The answer for one entry: its action (to confirm) or one of its say: lines.
+// Returns 0 if the entry has nothing to give for this question.
+static int answer_entry(const Entry *e, const Slots *s, int nogame, const char *question,
+                        pp_reply_t *r)
+{
+    if (nogame) {
+        r->kind = PP_SAY;
+        snprintf(r->text, sizeof(r->text),
+                 "I can't find that game in Arcade. Put its .nds in roms/nds, then press REFRESH in Arcade.");
+        return 1;
+    }
+    if (e->doo) {
+        do_action(e, s, r);
+        if (r->act != PP_DO_NONE) {
+            r->kind = PP_ACT;
+            fill(r->text, sizeof(r->text), e->confirm ? e->confirm : "Do it?", s);
+            return 1;
+        }
+    }
+    if (e->say) {
+        static unsigned pick_seed = 12345;
+        pick_seed = pick_seed * 1103515245u + 12345u + (unsigned)strlen(question);
+        const char *say = e->says[(pick_seed >> 16) % (unsigned)e->nsay];
+        r->kind = PP_SAY;
+        fill(r->text, sizeof(r->text), say, s);
+        return 1;
+    }
+    return 0;
+}
+
+int pp_answer_id(const char *question, const char *id, pp_reply_t *r)
+{
+    const Entry *e = NULL;
+    for (int i = 0; i < nentries && !e; i++)
+        if (strcmp(entries[i].id, id) == 0) e = &entries[i];
+    if (!e) return 0;
+    char q[PP_TEXT_MAX];
+    snprintf(q, sizeof(q), "%s", question);
+    pp_fix_typos(q);
+    Toks in;
+    tokenize(q, &in, 1);
+    Slots s;
+    find_slots(&in, &s);
+    // a {game} entry with no game named can't do anything useful
+    int wants_game = e->doo && strstr(e->doo, "{game}") != NULL;
+    if (wants_game && s.game < 0) return 0;
+    if (e->doo && strstr(e->doo, "{app}") && !s.app) return 0;
+    pp_reply_t t;
+    memset(&t, 0, sizeof(t));
+    t.game = -1;
+    if (!answer_entry(e, &s, 0, question, &t)) return 0;
+    snprintf(t.id, sizeof(t.id), "%s", e->id);
+    t.score = r->score;
+    *r = t;
+    return 1;
+}
 
 void pp_ask(const char *question, pp_reply_t *r)
 {
@@ -984,31 +1119,9 @@ void pp_ask(const char *question, pp_reply_t *r)
         snprintf(r->id, sizeof(r->id), "%s", entries[best_e[0]].id);
         r->score = best_s[0].score;
     }
-    if (best_e[0] >= 0 && best_s[0].score >= SURE) {
-        const Entry *e = &entries[best_e[0]];
-        if (best_s[0].nogame) {
-            r->kind = PP_SAY;
-            snprintf(r->text, sizeof(r->text),
-                     "I can't find that game in Arcade. Put its .nds in roms/nds, then press REFRESH in Arcade.");
-            return;
-        }
-        if (e->doo) {
-            do_action(e, &s, r);
-            if (r->act != PP_DO_NONE) {
-                r->kind = PP_ACT;
-                fill(r->text, sizeof(r->text), e->confirm ? e->confirm : "Do it?", &s);
-                return;
-            }
-        }
-        if (e->say) {
-            static unsigned pick_seed = 12345;
-            pick_seed = pick_seed * 1103515245u + 12345u + (unsigned)strlen(question);
-            const char *say = e->says[(pick_seed >> 16) % (unsigned)e->nsay];
-            r->kind = PP_SAY;
-            fill(r->text, sizeof(r->text), say, &s);
-            return;
-        }
-    }
+    if (best_e[0] >= 0 && best_s[0].score >= SURE &&
+        answer_entry(&entries[best_e[0]], &s, best_s[0].nogame, question, r))
+        return;
 
     r->kind = PP_UNSURE;
     if (best_e[0] >= 0 && best_s[0].score >= MAYBE) {

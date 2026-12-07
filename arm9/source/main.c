@@ -22,6 +22,8 @@
 #include "poppol.h"        // PopPol helper: fact file and rules (poppol.c)
 #include "xfer.h"          // File Transfer web server (xfer.c)
 #include "tips.h"          // PopPol tips and usage counters (tips.c)
+#include "ppm.h"           // PopPol's brain: the ternary model engine (ppm.arm.c)
+#include "poppol_brain_bin.h"  // the built-in brain (arm9/data/poppol_brain.bin)
 
 #define W 256
 #define H 192
@@ -331,7 +333,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C24"
+#define BUILD_TAG "C25"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -7360,7 +7362,7 @@ static int menu_click(int cx, int cy)
 
 #define PP_IN_MAX   60
 
-enum { PP_FACE_IDLE, PP_FACE_HAPPY, PP_FACE_UNSURE };
+enum { PP_FACE_IDLE, PP_FACE_HAPPY, PP_FACE_UNSURE, PP_FACE_THINK };
 
 static char pp_in[PP_IN_MAX + 1];       // what is being typed
 static char pp_asked[PP_IN_MAX + 1];    // the last question
@@ -7467,6 +7469,108 @@ static void pp_set_start_suggestions(void)
     pp_nsugg = PP_NSUGGEST;
 }
 
+// ---- PopPol's brain (DSi mode only). When the rules aren't sure, a small
+// ternary model reads the question and names the fact entry ("@id") that
+// answers it; the answer itself still comes from the fact file. The work is
+// spread over frames so music and the cursor keep going.
+static PModel pb_model;
+static int pb_ok = 0;                   // a brain is loaded
+static const char *pb_from = "OFF";     // "SD", "BUILT-IN" or "OFF"
+static int pb_first_id = 0;             // first "@" word
+static int pb_busy = 0;
+static int pb_ids[PPM_MAXCTX];
+static int pb_n, pb_pos, pb_op;
+static int pb_frames;                   // frames the last answer took
+static char pb_q[PP_IN_MAX + 1];
+static pp_reply_t pb_rules;             // what the rules said, if the brain can't help
+
+static int brain_take(const u8 *buf, u32 len)
+{
+    if (ppm_load(&pb_model, buf, len)) return 0;
+    pb_first_id = -1;
+    for (int i = 0; i < pb_model.V; i++)
+        if (pb_model.words[i][0] == '@') { pb_first_id = i; break; }
+    // an old talking model (PopPol Lab) has no @ words: not a router
+    if (pb_first_id < 0 || ppm_find(&pb_model, "@dont-know") < 0) return 0;
+    return 1;
+}
+
+static void brain_setup(void)
+{
+    pb_ok = 0;
+    pb_from = "OFF";
+    if (!isDSiMode()) return;           // DS mode: 4 MB and half the speed; rules only
+    if (sd_ok) {
+        // a newer brain from the training kit, if one was copied in
+        char path[64];
+        snprintf(path, sizeof(path), "%s_nds/poppol/brain.ppm", card_root);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            long n = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            u8 *b = (n > 40 && n < 2 * 1024 * 1024) ? memalign(32, n) : NULL;
+            if (b && fread(b, 1, n, f) == (size_t)n && brain_take(b, (u32)n)) {
+                pb_ok = 1;
+                pb_from = "SD";
+            } else {
+                free(b);
+            }
+            fclose(f);
+        }
+    }
+    if (!pb_ok && brain_take(poppol_brain_bin, poppol_brain_bin_size)) {
+        pb_ok = 1;
+        pb_from = "BUILT-IN";
+    }
+}
+
+static int brain_start(const char *q)
+{
+    if (!pb_ok || pb_busy) return 0;
+    snprintf(pb_q, sizeof(pb_q), "%s", q);
+    char fixed[PP_TEXT_MAX];
+    snprintf(fixed, sizeof(fixed), "%s", q);
+    pp_fix_typos(fixed);
+    pb_n = ppm_encode_question(&pb_model, fixed, pb_ids, PPM_MAXCTX - 1, NULL, 0);
+    if (pb_n < 2) return 0;
+    pb_pos = 0;
+    pb_op = 0;
+    pb_frames = 0;
+    ppm_begin(&pb_model, pb_ids[0], 0, pb_n == 1);
+    pb_busy = 1;
+    return 1;
+}
+
+// Runs the brain for about half a frame (or one step at least).
+// Returns the entry it picked once done, or -1 while still thinking.
+static int brain_tick(void)
+{
+    if (!pb_busy) return -1;
+    pb_frames++;
+    int v0 = REG_VCOUNT, ops = ppm_ops(&pb_model);
+    for (;;) {
+        ppm_op(&pb_model, pb_op);
+        if (++pb_op == ops) {
+            pb_op = 0;
+            if (++pb_pos == pb_n) {
+                pb_busy = 0;
+                const s32 *lg = ppm_logits();
+                int best = -1;
+                for (int i = pb_first_id; i < pb_model.V; i++) {
+                    if (pb_model.words[i][0] != '@') continue;
+                    if (best < 0 || lg[i] > lg[best]) best = i;
+                }
+                return best;
+            }
+            ppm_begin(&pb_model, pb_ids[pb_pos], pb_pos, pb_pos == pb_n - 1);
+        }
+        int used = REG_VCOUNT - v0;
+        if (used < 0) used += 263;
+        if (used > 140) return -1;
+    }
+}
+
 static void pp_setup(void)
 {
     char dir[40];
@@ -7475,6 +7579,7 @@ static void pp_setup(void)
         snprintf(dir, sizeof(dir), "%s_nds/poppol/", card_root);
     }
     pp_init(&pp_host, sd_ok ? dir : NULL);
+    brain_setup();
     tips_init(sd_ok ? dir : NULL, tips_var);
     pp_set_start_suggestions();
     pp_ready = 1;
@@ -7623,10 +7728,11 @@ static int pp_switch(const char *q)
 }
 
 static void tip_offer(const char *text, int delay);
+static void pp_show_reply(const char *q);
 
 static void pp_submit(const char *q)
 {
-    if (!q[0]) return;
+    if (!q[0] || pb_busy) return;
     snprintf(pp_asked, sizeof(pp_asked), "%s", q);
     if (pp_switch(q)) {
         pp_set_start_suggestions();
@@ -7636,6 +7742,36 @@ static void pp_submit(const char *q)
     prof_add("ask.count", 1);
     tip_offer(tips_event("ask"), 150);
     pp_ask(q, &pp_rep);
+    if (pp_rep.score < PP_BRAIN_BELOW && brain_start(q)) {
+        // the rules aren't sure: let the brain read it too (brain_done finishes)
+        pb_rules = pp_rep;
+        memset(&pp_rep, 0, sizeof(pp_rep));
+        pp_view = 0;
+        pp_has_reply = 1;
+        pp_shown = 0;
+        pp_pending = 0;
+        pp_face = PP_FACE_THINK;
+        pp_in[0] = 0;
+        return;
+    }
+    pp_show_reply(q);
+}
+
+// The brain picked entry `best` (a word index), or gave up (-1).
+static void brain_done(int best)
+{
+    const char *id = best >= 0 ? pb_model.words[best] + 1 : "dont-know";
+    pp_reply_t r = pb_rules;
+    if (strcmp(id, "dont-know") != 0 && pp_answer_id(pb_q, id, &r))
+        r.score = -1;                  // marks a brain answer in the info line
+    else
+        r = pb_rules;
+    pp_rep = r;
+    pp_show_reply(pb_q);
+}
+
+static void pp_show_reply(const char *q)
+{
     pp_log(q, pp_rep.text);
     pp_view = 0;
     pp_has_reply = 1;
@@ -7786,6 +7922,11 @@ static void draw_pp_face(int x, int y, int face, int sc)
                 rect(ex + 4 * sc, ey + 2 * sc, sc, sc, WHITE);
             }
             break;
+        case PP_FACE_THINK:                                     // eyes look up, a dot runs
+            rect(x + 7 * sc, y + 9 * sc, 3 * sc, 2 * sc, WHITE);
+            rect(x + 15 * sc, y + 9 * sc, 3 * sc, 2 * sc, WHITE);
+            rect(x + (5 + ((frame / 6) % 5) * 3) * sc, y + 14 * sc, 2 * sc, sc, WHITE);
+            break;
         case PP_FACE_UNSURE:                                    // one eye up
             rect(x + 6 * sc, y + 9 * sc, 3 * sc, 3 * sc, WHITE);
             rect(x + 15 * sc, y + 12 * sc, 4 * sc, 2 * sc, WHITE);
@@ -7903,13 +8044,20 @@ static void draw_poppol_body(const Window *wn)
             }
             int room = (iy - 12 - ty) / 8;
             if (room > 12) room = 12;
+            if (pb_busy) {
+                static const char *const dots[4] = { "Thinking", "Thinking.", "Thinking..", "Thinking..." };
+                text(tx, ty, dots[(frame / 10) & 3], BLACK);
+            }
             int n = pp_wrap(pp_rep.text, pp_shown, tw, lines, room);
             for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
             // what's behind the answer: which fact, how sure, how many tokens
-            if (pp_shown >= (int)strlen(pp_rep.text)) {
+            if (!pb_busy && pp_shown >= (int)strlen(pp_rep.text)) {
                 char info[64];
                 int toks = pp_tokens(pp_asked) + pp_tokens(pp_rep.text) + 3;
-                if (pp_rep.id[0])
+                if (pp_rep.id[0] && pp_rep.score < 0)
+                    snprintf(info, sizeof(info), "@%s  BRAIN %d.%dS  %d/128 TOKENS", pp_rep.id,
+                             pb_frames / 60, (pb_frames % 60) / 6, toks);
+                else if (pp_rep.id[0])
                     snprintf(info, sizeof(info), "@%s  %d%%  %d/128 TOKENS", pp_rep.id,
                              pp_rep.score / 10, toks);
                 else
@@ -10108,6 +10256,11 @@ int main(int argc, char **argv)
 
         // ---- PopPol's answer appears a few letters at a time
         if (pp_tick() && find_win("POPPOL") >= 0) redraw_top = 1;
+        if (pb_busy) {
+            int b = brain_tick();
+            if (!pb_busy) brain_done(b);
+            if (find_win("POPPOL") >= 0) redraw_top = 1;
+        }
         if (tip_tick()) redraw_top = 1;
 
         // ---- Wi-Fi: pages loading in the background, and the internet clock
