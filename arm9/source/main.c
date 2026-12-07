@@ -211,7 +211,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C18"
+#define BUILD_TAG "C19"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -1148,6 +1148,12 @@ static void arc_add(const char *dir, const char *name)
     (*scan_n)++;
 }
 
+static int is_dsi_file(const char *name)
+{
+    size_t n = strlen(name);
+    return n >= 5 && str_icmp(name + n - 4, ".dsi") == 0;
+}
+
 static int is_gba(const char *name)
 {
     size_t n = strlen(name);
@@ -1172,7 +1178,7 @@ static void arc_scan_dir(const char *dir, int depth)
             int n = snprintf(sub, sizeof(sub), "%s%s%s", dir, sep, nm);
             if (n > 0 && n < (int)sizeof(sub))
                 arc_scan_dir(sub, depth - 1);
-        } else if (scan_list == gbas ? is_gba(nm) : is_nds(nm)) {
+        } else if (scan_list == gbas ? is_gba(nm) : (is_nds(nm) || is_dsi_file(nm))) {
             arc_add(dir, nm);
         }
     }
@@ -1297,7 +1303,7 @@ static int ini_set_keys(const char *ini_path, const char *const *keys,
     in[n] = 0;
     if (n == 0) { strcpy(in, "[NDS-BOOTSTRAP]\n"); n = strlen(in); }
 
-    int done[16] = { 0 };
+    int done[32] = { 0 };
     size_t o = 0;
     const char *p = in;
     while (*p) {
@@ -1421,6 +1427,231 @@ static int arc_prepare_save(const char *rom, char *sav, size_t savsz)
     return ok;
 }
 
+// ---- per-game options (Arcade > INFO), kept in sd:/_nds/dsi-desktop-games.txt
+// as "cpu|vram|dsimode|language|path" lines. Games without a line use the
+// defaults below, the same ones TWiLight Menu++ starts from.
+typedef struct { s8 cpu, vram, dsi, lang; } GameOpts;
+static const GameOpts opts_default = { 0, 0, 1, -1 };
+
+static void opts_path(char *out, size_t n)
+{
+    find_card_root();
+    snprintf(out, n, "%s_nds/dsi-desktop-games.txt", card_root);
+}
+
+static GameOpts opts_get(const char *game)
+{
+    GameOpts o = opts_default;
+    char p[64], line[ARC_PATH_LEN + 32];
+    opts_path(p, sizeof(p));
+    FILE *f = fopen(p, "rb");
+    if (!f) return o;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        int c, v, d, l, at = 0;
+        if (sscanf(line, "%d|%d|%d|%d|%n", &c, &v, &d, &l, &at) == 4 && at > 0 &&
+            str_icmp(line + at, game) == 0) {
+            o.cpu = (s8)(c != 0); o.vram = (s8)(v != 0); o.dsi = (s8)(d != 0);
+            o.lang = (s8)(l < -1 || l > 7 ? -1 : l);
+            break;
+        }
+    }
+    fclose(f);
+    return o;
+}
+
+static void opts_set(const char *game, GameOpts o)
+{
+    char p[64], tmp[72];
+    opts_path(p, sizeof(p));
+    snprintf(tmp, sizeof(tmp), "%s.new", p);
+    FILE *in = fopen(p, "rb"), *out = fopen(tmp, "wb");
+    if (!out) { if (in) fclose(in); return; }
+    char line[ARC_PATH_LEN + 32];
+    if (in) {
+        while (fgets(line, sizeof(line), in)) {
+            int c, v, d, l, at = 0;
+            char t[ARC_PATH_LEN + 32];
+            snprintf(t, sizeof(t), "%s", line);
+            t[strcspn(t, "\r\n")] = 0;
+            if (sscanf(t, "%d|%d|%d|%d|%n", &c, &v, &d, &l, &at) == 4 && at > 0 &&
+                str_icmp(t + at, game) == 0)
+                continue;                          // replaced below
+            fputs(line, out);
+        }
+        fclose(in);
+    }
+    fprintf(out, "%d|%d|%d|%d|%s\n", o.cpu, o.vram, o.dsi, o.lang, game);
+    fclose(out);
+    remove(p);
+    rename(tmp, p);
+}
+
+static const char *const lang_names[8] = { "JAPANESE", "ENGLISH", "FRENCH", "GERMAN",
+                                           "ITALIAN", "SPANISH", "CHINESE", "KOREAN" };
+
+// ---- DSiWare from the SD card, through nds-bootstrap
+// A DSiWare game keeps its data in up to three files next to its saves:
+// .pub (public save), .prv (private save) and .bnr (banner save), the same
+// names TWiLight uses. Public and private saves are small FAT12 disks, the
+// way the DSi formats them. A missing one is made empty; an existing one is
+// never touched.
+
+static void wr16(u8 *b, int o, u32 v) { b[o] = (u8)v; b[o + 1] = (u8)(v >> 8); }
+static void wr32(u8 *b, int o, u32 v) { wr16(b, o, v); wr16(b, o + 2, v >> 16); }
+
+// An empty FAT12 file system of `size` bytes. The disk geometry is chosen so
+// that sectors = sectors_per_track * heads * heads fills as much as fits,
+// growing heads and sectors per track in turn.
+static int make_fat12_image(const char *path, u32 size)
+{
+    if (size < 0x200 * 8) return 0;
+    u32 maxsec = size / 0x200;
+    u32 spt = 1, heads = 1, total = 1;
+    for (;;) {
+        if ((spt) * (heads + 1) * (heads + 1) <= maxsec) {
+            heads++;
+            total = spt * heads * heads;
+        } else break;
+        if ((spt + 1) * heads * heads <= maxsec) {
+            spt++;
+            total = spt * heads * heads;
+        }
+    }
+    if ((spt + 1) * heads * heads <= maxsec) { spt++; total = spt * heads * heads; }
+
+    u32 spc = total > 8192 ? 8 : total > 1024 ? 4 : 1;
+    u32 root_ents = size < 0x8C000 ? 32 : 512;
+    u32 clusters = (total + spc - 1) / spc;
+    u32 fat_bytes = ((clusters + 2) * 3 + 1) / 2;
+    u32 fat_secs = (fat_bytes + 0x1FF) / 0x200;
+
+    static u8 sec[0x200];
+    memset(sec, 0, sizeof(sec));
+    sec[0] = 0xE9;                              // jump
+    memcpy(sec + 3, "MSWIN4.1", 8);
+    wr16(sec, 0x0B, 0x200);                     // bytes per sector
+    sec[0x0D] = (u8)spc;
+    wr16(sec, 0x0E, 1);                         // reserved sectors
+    sec[0x10] = 2;                              // FATs
+    wr16(sec, 0x11, root_ents);
+    wr16(sec, 0x13, total);
+    sec[0x15] = 0xF8;                           // media: fixed disk
+    wr16(sec, 0x16, fat_secs);
+    wr16(sec, 0x18, spt);
+    wr16(sec, 0x1A, heads);
+    sec[0x24] = 0x05;                           // drive number
+    sec[0x26] = 0x29;                           // extended boot signature
+    wr32(sec, 0x27, 0x12345678);                // volume id
+    memcpy(sec + 0x2B, "VOLUMELABEL", 11);
+    memcpy(sec + 0x36, "FAT12   ", 8);
+    sec[0x1FE] = 0x55;
+    sec[0x1FF] = 0xAA;
+
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    int ok = fwrite(sec, 1, 0x200, f) == 0x200;
+    memset(sec, 0, sizeof(sec));
+    for (u32 at = 0x200; at < size && ok; at += 0x200) {
+        u32 s_no = at / 0x200;
+        int fat_start = (s_no == 1 || s_no == 1 + fat_secs);
+        if (fat_start) { sec[0] = 0xF8; sec[1] = 0xFF; sec[2] = 0xFF; }
+        u32 n = size - at < 0x200 ? size - at : 0x200;
+        ok = fwrite(sec, 1, n, f) == n;
+        if (fat_start) { sec[0] = sec[1] = sec[2] = 0; }
+        if ((at & 0xFFFF) == 0) music_keepalive();
+    }
+    fclose(f);
+    return ok;
+}
+
+// <rom folder>/saves/<name><ext>
+static int dsiware_save_path(const char *rom, const char *ext, char *out, size_t n)
+{
+    const char *slash = strrchr(rom, '/');
+    if (!slash) return 0;
+    const char *base = slash + 1;
+    size_t bl = strlen(base);
+    if (bl > 4) bl -= 4;
+    char dir[ARC_PATH_LEN];
+    if (snprintf(dir, sizeof(dir), "%.*s/saves", (int)(slash - rom), rom) >= (int)sizeof(dir)) return 0;
+    mkdir(dir, 0777);
+    return snprintf(out, n, "%s/%.*s%s", dir, (int)bl, base, ext) < (int)n;
+}
+
+static const char *nbs_path(char *out, size_t n)
+{
+    find_card_root();
+    snprintf(out, n, "%s_nds/nds-bootstrap-release.nds", card_root);
+    if (!file_exists(out)) snprintf(out, n, "%s_nds/nds-bootstrap-nightly.nds", card_root);
+    return file_exists(out) ? out : NULL;
+}
+
+static void guess_own_path(void)
+{
+    if (own_path[0]) return;
+    char guess[ARC_PATH_LEN];
+    snprintf(guess, sizeof(guess), "%sdsi-desktop.nds", root_path);
+    if (file_exists(guess)) clip_copy(own_path, sizeof(own_path), guess, (int)sizeof(own_path) - 1);
+}
+
+static const char *arc_start_dsiware(const Game *g)
+{
+    char nbs[ARC_PATH_LEN], ini[ARC_PATH_LEN];
+    if (!nbs_path(nbs, sizeof(nbs))) return "NO NDS-BOOTSTRAP IN _NDS";
+    snprintf(ini, sizeof(ini), "%s_nds/nds-bootstrap.ini", card_root);
+
+    u8 h[0x240];
+    FILE *f = fopen(g->path, "rb");
+    if (!f) return "CAN'T OPEN GAME";
+    size_t got = fread(h, 1, sizeof(h), f);
+    fclose(f);
+    if (got < sizeof(h)) return "BAD DSIWARE FILE";
+    u32 pub = rd32(h, 0x238), prv = rd32(h, 0x23C);
+    int bnr_save = (h[0x1BF] & 0x04) != 0;
+
+    char pubp[ARC_PATH_LEN], prvp[ARC_PATH_LEN], bnrp[ARC_PATH_LEN];
+    if (!dsiware_save_path(g->path, ".pub", pubp, sizeof(pubp)) ||
+        !dsiware_save_path(g->path, ".prv", prvp, sizeof(prvp)) ||
+        !dsiware_save_path(g->path, ".bnr", bnrp, sizeof(bnrp)))
+        return "PATH TOO LONG";
+    if (pub && !file_exists(pubp) && !make_fat12_image(pubp, pub)) return "SAVE FILE FAILED";
+    if (prv && !file_exists(prvp) && !make_fat12_image(prvp, prv)) return "SAVE FILE FAILED";
+    if (bnr_save && !file_exists(bnrp)) {
+        FILE *b = fopen(bnrp, "wb");
+        if (!b) return "SAVE FILE FAILED";
+        static u8 zero[0x400];
+        memset(zero, 0, sizeof(zero));
+        zero[0] = 0x03; zero[1] = 0x01;          // banner version 0x0103 (DSi)
+        int ok = 1;
+        for (int i = 0; i < 0x4000 / 0x400 && ok; i++) {
+            ok = fwrite(zero, 1, sizeof(zero), b) == sizeof(zero);
+            zero[0] = zero[1] = 0;
+        }
+        fclose(b);
+        if (!ok) return "SAVE FILE FAILED";
+    }
+
+    guess_own_path();
+    GameOpts o = opts_get(g->path);
+    char lang[8];
+    snprintf(lang, sizeof(lang), "%d", o.lang);
+    const char *keys[] = { "NDS_PATH", "APP_PATH", "SAV_PATH", "PRV_PATH", "BNR_PATH",
+                           "MANUAL_PATH", "HOMEBREW_ARG", "LANGUAGE", "DSI_MODE", "BOOST_CPU",
+                           "BOOST_VRAM", "DONOR_SDK_VER", "PATCH_MPU_REGION", "PATCH_MPU_SIZE",
+                           "DSIWARE_SLOT1_MODE", "GAME_SOFT_RESET", "QUIT_PATH" };
+    const char *vals[] = { g->path, g->path, pubp, prvp, bnrp,
+                           "", "", lang, "1", "1",
+                           "1", "5", "0", "0",
+                           "0", "1", own_path };
+    int nk = own_path[0] ? 17 : 16;
+    if (!ini_set_keys(ini, keys, vals, nk)) return "INI WRITE FAILED";
+
+    launch_result_t r = launch_stage(nbs);
+    if (r != LAUNCH_OK) return launch_result_str(r);
+    return NULL;
+}
+
 static const char *arc_start_retail(const Game *g)
 {
     char nbs[ARC_PATH_LEN], ini[ARC_PATH_LEN], sav[ARC_PATH_LEN];
@@ -1443,11 +1674,16 @@ static const char *arc_start_retail(const Game *g)
         if (file_exists(guess)) clip_copy(own_path, sizeof(own_path), guess, (int)sizeof(own_path) - 1);
     }
 
+    GameOpts o = opts_get(g->path);
+    char lang[8];
+    snprintf(lang, sizeof(lang), "%d", o.lang);
     const char *keys[] = { "NDS_PATH", "SAV_PATH", "DONOR_SDK_VER",
                            "PATCH_MPU_REGION", "PATCH_MPU_SIZE", "MANUAL_PATH",
-                           "HOMEBREW_ARG", "QUIT_PATH" };
-    const char *vals[] = { g->path, sav, "0", "0", "0", "", "", own_path };
-    int nk = own_path[0] ? 8 : 7;
+                           "HOMEBREW_ARG", "LANGUAGE", "DSI_MODE", "BOOST_CPU",
+                           "BOOST_VRAM", "QUIT_PATH" };
+    const char *vals[] = { g->path, sav, "0", "0", "0", "", "", lang,
+                           o.dsi ? "1" : "0", o.cpu ? "1" : "0", o.vram ? "1" : "0", own_path };
+    int nk = own_path[0] ? 12 : 11;
     if (!ini_set_keys(ini, keys, vals, nk)) return "INI WRITE FAILED";
 
     launch_result_t r = launch_stage(nbs);
@@ -1582,7 +1818,7 @@ static void arcade_play(int i)
     if (k == ARC_KIND_GBA) {
         err = arc_start_gba(g);
     } else if (k == ARC_KIND_DSIWARE) {
-        err = "DSIWARE NOT YET";
+        err = arc_start_dsiware(g);
     } else if (k == ARC_KIND_GAME) {
         err = arc_start_retail(g);
     } else {
@@ -1635,6 +1871,132 @@ static void draw_small_cart_icon(int x, int y, int game, u8 fg, u8 bg)
     }
 }
 
+// ---- INFO: the selected game's icon, title and options
+#define ICON_PAL 16                  // top-screen palette entries 16..31
+static int arc_info = 0;             // the INFO view is showing
+static int info_idx = -1;            // which game it was read for
+static u8 info_icon[32 * 32];        // palette indexes 0..15
+static int info_has_icon = 0;
+static char info_title[3][40];
+static char info_code[5];
+static GameOpts info_opts;
+
+static void info_load(int i)
+{
+    Game *g = &arc_list()[i];
+    info_idx = i;
+    info_has_icon = 0;
+    memset(info_title, 0, sizeof(info_title));
+    clip_copy(info_title[0], sizeof(info_title[0]), g->name, 36);
+    info_code[0] = 0;
+    info_opts = opts_get(g->path);
+    FILE *f = fopen(g->path, "rb");
+    if (!f) return;
+    u8 h[0x70];
+    if (fread(h, 1, sizeof(h), f) == sizeof(h)) {
+        memcpy(info_code, h + 0x0C, 4);
+        info_code[4] = 0;
+        for (int c = 0; c < 4; c++) if (info_code[c] < 32 || info_code[c] > 126) info_code[c] = '?';
+        u32 bo = rd32(h, 0x68);
+        static u8 b[0x440];
+        if (bo && fseek(f, (long)bo, SEEK_SET) == 0 && fread(b, 1, sizeof(b), f) == sizeof(b)) {
+            // 32x32 icon: 4x4 tiles of 8x8, 4 bits a pixel, then 16 colours
+            for (int ty = 0; ty < 4; ty++)
+                for (int tx = 0; tx < 4; tx++)
+                    for (int py = 0; py < 8; py++)
+                        for (int px = 0; px < 8; px++) {
+                            u8 v = b[0x20 + (ty * 4 + tx) * 32 + py * 4 + px / 2];
+                            info_icon[(ty * 8 + py) * 32 + tx * 8 + px] = (px & 1) ? v >> 4 : v & 15;
+                        }
+            for (int c = 0; c < 16; c++)
+                BG_PALETTE[ICON_PAL + c] = b[0x220 + c * 2] | (b[0x221 + c * 2] << 8);
+            info_has_icon = 1;
+            // English title (up to three lines)
+            int line = 0, o = 0;
+            for (int c = 0; c < 128 && line < 3; c++) {
+                u16 ch = b[0x340 + c * 2] | (b[0x341 + c * 2] << 8);
+                if (!ch) break;
+                if (ch == '\n') { info_title[line][o] = 0; line++; o = 0; continue; }
+                if (o < 36) {
+                    if (ch >= 'a' && ch <= 'z') ch -= 32;
+                    info_title[line][o++] = (ch >= 32 && ch < 127) ? (char)ch : '?';
+                }
+            }
+            if (line < 3) info_title[line][o] = 0;
+        }
+    }
+    fclose(f);
+}
+
+#define AI_ROW(i) (TITLE_H + 50 + (i) * 12)
+#define AI_BTN_X 90
+#define AI_BTN_W 70
+
+static void draw_arcade_info(const Window *wn)
+{
+    int x = wn->x, y = wn->y;
+    char buf[48];
+    if (info_has_icon) {
+        for (int py = 0; py < 32; py++)
+            for (int px = 0; px < 32; px++) {
+                u8 v = info_icon[py * 32 + px];
+                rect(x + 6 + px, y + TITLE_H + 6 + py, 1, 1, v ? ICON_PAL + v : WHITE);
+            }
+    } else {
+        frame_rect(x + 6, y + TITLE_H + 6, 32, 32, BLACK);
+    }
+    for (int l = 0; l < 3; l++) text(x + 44, y + TITLE_H + 6 + l * 8, info_title[l], BLACK);
+    u8 k = arc_kind(info_idx);
+    snprintf(buf, sizeof(buf), "%s  %s", info_code[0] ? info_code : "",
+             k == ARC_KIND_DSIWARE ? "DSIWARE" : k == ARC_KIND_GAME ? "DS GAME" : "HOMEBREW");
+    text(x + 44, y + TITLE_H + 32, buf, BLACK);
+    rect(x, y + TITLE_H + 42, wn->w, 1, BLACK);
+
+    if (k == ARC_KIND_GAME) {
+        text(x + 8, y + AI_ROW(0) + 2, "CPU SPEED", BLACK);
+        draw_button(x + AI_BTN_X, y + AI_ROW(0), AI_BTN_W, info_opts.cpu ? "FAST (133 MHZ)" : "NORMAL");
+        text(x + 8, y + AI_ROW(1) + 2, "VRAM BOOST", BLACK);
+        draw_button(x + AI_BTN_X, y + AI_ROW(1), AI_BTN_W, info_opts.vram ? "ON" : "OFF");
+        text(x + 8, y + AI_ROW(2) + 2, "DSI MODE", BLACK);
+        draw_button(x + AI_BTN_X, y + AI_ROW(2), AI_BTN_W, info_opts.dsi ? "ON" : "OFF (DS ONLY)");
+    } else if (k == ARC_KIND_DSIWARE) {
+        text(x + 8, y + AI_ROW(0) + 2, "DSIWARE ALWAYS RUNS FAST, IN DSI MODE.", BLACK);
+        text(x + 8, y + AI_ROW(1) + 2, "SAVES: .PUB/.PRV IN THE SAVES FOLDER.", BLACK);
+    } else {
+        text(x + 8, y + AI_ROW(0) + 2, "HOMEBREW STARTS DIRECTLY:", BLACK);
+        text(x + 8, y + AI_ROW(1) + 2, "NO OPTIONS NEEDED.", BLACK);
+    }
+    if (k == ARC_KIND_GAME || k == ARC_KIND_DSIWARE) {
+        text(x + 8, y + AI_ROW(3) + 2, "LANGUAGE", BLACK);
+        draw_button(x + AI_BTN_X, y + AI_ROW(3), AI_BTN_W,
+                    info_opts.lang < 0 ? "SAME AS DSI" : lang_names[info_opts.lang & 7]);
+    }
+    int by = wn->y + wn->h - NB_Y_FROM_BOTTOM;
+    rect(x, by - 3, wn->w, 1, BLACK);
+    draw_button(x + 6, by, AB_PLAY_W, "PLAY");
+    draw_button(x + 6 + AB_PLAY_W + 4, by, 30, "BACK");
+}
+
+static void click_arcade_info(Window *wn, int cx, int cy)
+{
+    int x = wn->x, y = wn->y;
+    int by = wn->y + wn->h - NB_Y_FROM_BOTTOM;
+    if (in_rect(cx, cy, x + 6, by, AB_PLAY_W, NB_H)) { arc_info = 0; arcade_play(info_idx); return; }
+    if (in_rect(cx, cy, x + 6 + AB_PLAY_W + 4, by, 30, NB_H)) { arc_info = 0; return; }
+    u8 k = arc_kind(info_idx);
+    GameOpts o = info_opts;
+    if (k == ARC_KIND_GAME && in_rect(cx, cy, x + AI_BTN_X, y + AI_ROW(0), AI_BTN_W, NB_H)) o.cpu = !o.cpu;
+    else if (k == ARC_KIND_GAME && in_rect(cx, cy, x + AI_BTN_X, y + AI_ROW(1), AI_BTN_W, NB_H)) o.vram = !o.vram;
+    else if (k == ARC_KIND_GAME && in_rect(cx, cy, x + AI_BTN_X, y + AI_ROW(2), AI_BTN_W, NB_H)) o.dsi = !o.dsi;
+    else if ((k == ARC_KIND_GAME || k == ARC_KIND_DSIWARE) &&
+             in_rect(cx, cy, x + AI_BTN_X, y + AI_ROW(3), AI_BTN_W, NB_H))
+        o.lang = (s8)(o.lang >= 5 ? -1 : o.lang + 1);      // console, then JP..ES
+    else return;
+    info_opts = o;
+    opts_set(arc_list()[info_idx].path, o);
+    sound_tick();
+}
+
 static void draw_arcade_body(const Window *wn)
 {
     int x = wn->x, y = wn->y, w = wn->w;
@@ -1642,6 +2004,11 @@ static void draw_arcade_body(const Window *wn)
         text(x + 8, y + TITLE_H + 8, "NO SD CARD", BLACK);
         return;
     }
+    if (arc_info && info_idx >= 0 && info_idx < arc_count()) {
+        draw_arcade_info(wn);
+        return;
+    }
+    arc_info = 0;
     if (!arc_scanned) arcade_scan();
 
     // tabs: DS AND DSI / GBA, then the count or the latest message
@@ -1698,11 +2065,13 @@ static void draw_arcade_body(const Window *wn)
     rect(x, by - 3, w, 1, BLACK);
     draw_button(x + 6, by, AB_PLAY_W, "PLAY");
     draw_button(x + 6 + AB_PLAY_W + 4, by, 40, "REFRESH");
+    if (arc_tab == ARC_TAB_NDS) draw_button(x + 6 + AB_PLAY_W + 48, by, 26, "INFO");
 }
 
 static void click_arcade(Window *wn, int cx, int cy)
 {
     if (!sd_ok) return;
+    if (arc_info) { click_arcade_info(wn, cx, cy); return; }
     int ly = arc_list_y(wn);
     int rows = arc_rows(wn);
     int by = wn->y + wn->h - NB_Y_FROM_BOTTOM;
@@ -1725,6 +2094,9 @@ static void click_arcade(Window *wn, int cx, int cy)
     } else if (in_rect(cx, cy, wn->x + 6 + AB_PLAY_W + 4, by, 40, NB_H)) {
         arcade_scan();
         set_arc_msg("REFRESHED");
+    } else if (arc_tab == ARC_TAB_NDS && in_rect(cx, cy, wn->x + 6 + AB_PLAY_W + 48, by, 26, NB_H)) {
+        if (arc_sel >= 0 && arc_sel < arc_count()) { info_load(arc_sel); arc_info = 1; }
+        else set_arc_msg("PICK ONE FIRST");
     } else if (in_rect(cx, cy, wn->x + wn->w - 12, ly, 10, 10)) {
         arc_scroll--;
         arc_clamp_scroll(wn);
