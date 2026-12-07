@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <malloc.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <ctype.h>
@@ -243,6 +244,8 @@ static const IconAccent icon_accents[] = {
     { icon_tools,  6, 0, 10, 3, 1, CORAL },
     { icon_calc,   3, 2, 7, 2, 1, MINT },    // the display
     { icon_paint,  0, 8, 3, 9, 1, CORAL },   // paint on the tip
+    { icon_mic,    4, 1, 6, 4, 0, SILVER },  // the grille
+    { icon_mic,    3, 0, 7, 0, 1, CORAL },   // the red top
 };
 
 static u8 icon_px(const u16 *icon, int i, int j)
@@ -326,7 +329,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C20C"
+#define BUILD_TAG "C21"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -1209,6 +1212,12 @@ static void draw_paint_body(const Window *wn);
 static void click_paint(Window *wn, int cx, int cy);
 static void paint_track(const Window *wn, int cx, int cy, int drawing);
 static int is_about(const Window *wn)    { return strcmp(wn->title, "ABOUT") == 0; }
+static int is_memos(const Window *wn)    { return strcmp(wn->title, "VOICE MEMOS") == 0; }
+static void draw_memos_body(const Window *wn);
+static void click_memos(Window *wn, int cx, int cy);
+static void memo_scan(void);
+static int memo_scanned = 0;       // 0 = read the folder again before drawing
+static int rec_on = 0;             // the microphone is recording
 
 static void draw_window(const Window *wn, int active)
 {
@@ -1279,6 +1288,8 @@ static void draw_window(const Window *wn, int active)
         draw_trash_body(wn);
     else if (is_camera(wn))
         draw_camera_body(wn);
+    else if (is_memos(wn))
+        draw_memos_body(wn);
     else
         text(x + 8, y + TITLE_H + 8, "COMING SOON", BLACK);
 }
@@ -1329,11 +1340,15 @@ static Window *open_window(const char *title)
         wn->w = 160;
         wn->h = 134;
     } else if (is_utilities(wn)) {
-        wn->w = 140;
+        wn->w = 176;
         wn->h = 60;
     } else if (is_calc(wn)) {
         wn->w = 100;
         wn->h = 112;
+    } else if (is_memos(wn)) {
+        wn->w = 180;
+        wn->h = 126;
+        memo_scanned = 0;
     } else if (is_paint(wn)) {
         wn->w = 210;
         wn->h = 140;
@@ -2623,7 +2638,7 @@ static void lis_scan_dir(const char *dir, int depth)
         const char *nm = e->d_name;
         if (nm[0] == '.') continue;
         if (e->d_type == DT_DIR) {
-            if (depth <= 0 || nm[0] == '_') continue;
+            if (depth <= 0 || nm[0] == '_' || str_icmp(nm, "Memos") == 0) continue;   // voice memos stay out of the playlist
             char sub[ARC_PATH_LEN];
             size_t dl = strlen(dir);
             const char *sep = (dl > 0 && dir[dl - 1] == '/') ? "" : "/";
@@ -3442,15 +3457,18 @@ static int over_trash(int x, int y)
 }
 
 // ---------------------------------------------------------------- utilities
-// The Utilities window is a small folder holding Calculator and Paint.
+// The Utilities window is a small folder holding Calculator, Paint and
+// Voice Memos.
 
 #define UT_ICON_Y (TITLE_H + 10)
+#define UT_N 3
+static const char *const ut_names[UT_N] = { "CALCULATOR", "PAINT", "VOICE MEMOS" };
 static void draw_utilities_body(const Window *wn)
 {
-    static const char *const names[2] = { "CALCULATOR", "PAINT" };
-    const u16 *bits[2] = { icon_calc, icon_paint };
-    for (int i = 0; i < 2; i++) {
-        int ix = wn->x + 20 + i * 60, iy = wn->y + UT_ICON_Y;
+    const char *const *names = ut_names;
+    const u16 *bits[UT_N] = { icon_calc, icon_paint, icon_mic };
+    for (int i = 0; i < UT_N; i++) {
+        int ix = wn->x + 26 + i * 56, iy = wn->y + UT_ICON_Y;
         blit_icon(bits[i], ix, iy, 0);
         int w = text_w(names[i]);
         text(ix + ICON_W / 2 - w / 2, iy + ICON_H + 3, names[i], BLACK);
@@ -3461,18 +3479,430 @@ static void draw_utilities_body(const Window *wn)
 static int ut_last = -1, ut_last_frame = -1000;
 static void click_utilities(Window *wn, int cx, int cy)
 {
-    for (int i = 0; i < 2; i++) {
-        int ix = wn->x + 20 + i * 60, iy = wn->y + UT_ICON_Y;
-        if (in_rect(cx, cy, ix - 14, iy - 2, ICON_W + 28, ICON_H + 12)) {
+    for (int i = 0; i < UT_N; i++) {
+        int ix = wn->x + 26 + i * 56, iy = wn->y + UT_ICON_Y;
+        if (in_rect(cx, cy, ix - 20, iy - 2, ICON_W + 40, ICON_H + 12)) {
             if (ut_last == i && frame - ut_last_frame < 25) {
                 ut_last = -1;
-                open_window(i == 0 ? "CALCULATOR" : "PAINT");
+                open_window(ut_names[i]);
             } else {
                 ut_last = i;
                 ut_last_frame = frame;
             }
             return;
         }
+    }
+}
+
+// ---- Voice Memos
+static void ask_rename(const char *path);
+// Records the microphone to WAV files in <card>/Music/Memos (MEMO001.WAV...),
+// 16-bit mono at 16 kHz, about 2 MB a minute. The ARM7 fills a double
+// buffer and tells us each time one half is full (rec_cb, from the FIFO
+// interrupt); memo_tick() in the main loop writes the full halves to the
+// card. Memos play through Listen's player, but Listen leaves the Memos
+// folder out of its song list.
+
+#define MEMO_RATE     16384
+#define MEMO_MAX      200
+#define MEMO_NAME_LEN 40
+#define MEMO_MAX_SECS (30 * 60)        // stop by itself after half an hour
+
+typedef struct { char name[MEMO_NAME_LEN]; u32 secs; } Memo;
+static Memo *memos = NULL;
+static int nmemos = 0, memo_sel = -1, memo_scroll = 0;
+static int memo_playing = -1;          // memo index that Listen's player has
+static char memo_msg[40] = "";
+
+static s16 *rec_buf = NULL;            // the double buffer (both halves)
+static u32 rec_half = 0;               // bytes in one half
+static volatile struct { u8 *p; int len; } rec_q[4];
+static volatile int rec_qh = 0, rec_qt = 0;
+static volatile int rec_lost = 0;      // a half came back before we wrote the last
+static volatile u8 *rec_writing = NULL;   // the half the ARM7 is filling now
+static volatile int rec_cb_frame = 0;
+static FILE *rec_f = NULL;
+static u32 rec_bytes = 0;              // sample bytes written so far
+static int rec_stop_frame = -1;        // frame STOP was pressed, while finishing
+static int rec_start_frame = 0;
+static int rec_level = 0;              // 0..100 for the meter
+static int rec_music_was = 0;          // music was playing: carry on afterwards
+static char rec_path[96];
+
+static void memo_dir(char *out, size_t n)
+{
+    find_card_root();
+    snprintf(out, n, "%sMusic/Memos", card_root);
+}
+
+static void memo_path(int i, char *out, size_t n)
+{
+    char d[64];
+    memo_dir(d, sizeof(d));
+    snprintf(out, n, "%s/%s", d, memos[i].name);
+}
+
+static void memo_say(const char *s) { clip_copy(memo_msg, sizeof(memo_msg), s, (int)sizeof(memo_msg) - 1); }
+
+static void memo_scan(void)
+{
+    memo_scanned = 1;
+    nmemos = 0;
+    if (!sd_ok) return;
+    if (!memos) memos = malloc(MEMO_MAX * sizeof(Memo));
+    if (!memos) return;
+    char d[64];
+    memo_dir(d, sizeof(d));
+    DIR *dir = opendir(d);
+    if (!dir) return;
+    struct dirent *e;
+    while ((e = readdir(dir)) && nmemos < MEMO_MAX) {
+        if (e->d_name[0] == '.' || !is_wav(e->d_name) || strlen(e->d_name) >= MEMO_NAME_LEN) continue;
+        Memo *m = &memos[nmemos];
+        snprintf(m->name, sizeof(m->name), "%s", e->d_name);
+        char p[128];
+        snprintf(p, sizeof(p), "%s/%s", d, e->d_name);
+        struct stat st;
+        m->secs = (stat(p, &st) == 0 && st.st_size > 44) ? (u32)((st.st_size - 44) / (MEMO_RATE * 2)) : 0;
+        nmemos++;
+    }
+    closedir(dir);
+    // newest first: MEMO003 before MEMO002 (names the user gave sort after)
+    for (int i = 1; i < nmemos; i++) {
+        Memo t = memos[i];
+        int j = i - 1;
+        while (j >= 0 && str_icmp(memos[j].name, t.name) < 0) { memos[j + 1] = memos[j]; j--; }
+        memos[j + 1] = t;
+    }
+    if (memo_sel >= nmemos) memo_sel = nmemos - 1;
+}
+
+static void put_le32(u8 *b, u32 v) { b[0] = v; b[1] = v >> 8; b[2] = v >> 16; b[3] = v >> 24; }
+
+static void wav_header(u8 *h, u32 data_bytes)
+{
+    memcpy(h, "RIFF", 4); put_le32(h + 4, 36 + data_bytes); memcpy(h + 8, "WAVEfmt ", 8);
+    put_le32(h + 16, 16);
+    h[20] = 1; h[21] = 0;                  // PCM
+    h[22] = 1; h[23] = 0;                  // mono
+    put_le32(h + 24, MEMO_RATE);
+    put_le32(h + 28, MEMO_RATE * 2);
+    h[32] = 2; h[33] = 0;                  // block align
+    h[34] = 16; h[35] = 0;                 // bits
+    memcpy(h + 36, "data", 4); put_le32(h + 40, data_bytes);
+}
+
+// Keep the sizes in the header right as we go, so a memo cut short by the
+// power button still plays.
+static void rec_fix_header(void)
+{
+    if (!rec_f) return;
+    u8 h[44];
+    wav_header(h, rec_bytes);
+    long here = ftell(rec_f);
+    fseek(rec_f, 0, SEEK_SET);
+    fwrite(h, 1, 44, rec_f);
+    fseek(rec_f, here, SEEK_SET);
+}
+
+// From the FIFO interrupt: only queue it.
+static void rec_cb(void *buf, int len)
+{
+    int n = (rec_qh + 1) & 3;
+    if (n == rec_qt) { rec_lost = 1; return; }
+    rec_q[rec_qh].p = buf;
+    rec_q[rec_qh].len = len;
+    rec_qh = n;
+    u8 *b = (u8 *)rec_buf;
+    rec_writing = (buf == b) ? b + rec_half : b;
+    rec_cb_frame = frame;
+}
+
+static void rec_write_queued(void)
+{
+    while (rec_qt != rec_qh) {
+        u8 *p = rec_q[rec_qt].p;
+        int len = rec_q[rec_qt].len;
+        if (len > (int)rec_half) len = (int)rec_half;
+        if (len > 0) {
+            DC_InvalidateRange(p, (len + 31) & ~31);
+            if (rec_f && fwrite(p, 1, len, rec_f) != (size_t)len) {
+                memo_say("THE CARD IS FULL");
+                if (rec_stop_frame < 0) soundMicOff();
+                rec_stop_frame = frame - 100;   // finish now
+                rec_qt = rec_qh;
+                return;
+            }
+            rec_bytes += len;
+            music_keepalive();
+        }
+        rec_qt = (rec_qt + 1) & 3;
+        if (rec_bytes % (MEMO_RATE * 2 * 4) < rec_half) rec_fix_header();   // every ~4 s
+    }
+}
+
+// Loudness of the last 1/30 s, read straight from the half being filled.
+static void rec_meter(void)
+{
+    u8 *w = (u8 *)rec_writing;
+    if (!w) return;
+    int done = (frame - rec_cb_frame) * MEMO_RATE / 60;   // samples in so far
+    int n = MEMO_RATE / 30;
+    int end = done;
+    if (end > (int)(rec_half / 2)) end = rec_half / 2;
+    int start = end - n;
+    if (start < 0) start = 0;
+    if (end <= start) return;
+    s16 *s = (s16 *)w;
+    uintptr_t a = (uintptr_t)(s + start) & ~(uintptr_t)31;
+    uintptr_t b = ((uintptr_t)(s + end) + 31) & ~(uintptr_t)31;   // stays inside the half
+    DC_InvalidateRange((void *)a, b - a);
+    int peak = 0;
+    for (int i = start; i < end; i++) { int v = s[i] < 0 ? -s[i] : s[i]; if (v > peak) peak = v; }
+    int lvl = peak * 100 / 20000;
+    if (lvl > 100) lvl = 100;
+    rec_level = lvl > rec_level ? lvl : (rec_level * 3 + lvl) / 4;
+}
+
+static void memo_record_start(void)
+{
+    if (!sd_ok) { memo_say("NO SD CARD"); sound_beep(); return; }
+    char d[64];
+    find_card_root();
+    snprintf(d, sizeof(d), "%sMusic", card_root);
+    mkdir(d, 0777);
+    memo_dir(d, sizeof(d));
+    mkdir(d, 0777);
+    int n;
+    for (n = 1; n < 1000; n++) {
+        snprintf(rec_path, sizeof(rec_path), "%s/MEMO%03d.WAV", d, n);
+        if (!file_exists(rec_path)) break;
+    }
+    if (n >= 1000) { memo_say("TOO MANY MEMOS"); sound_beep(); return; }
+    rec_half = isDSiMode() ? 65536 : 32768;      // 2 s or 1 s of sound a half
+    if (!rec_buf) rec_buf = memalign(32, rec_half * 2);
+    if (!rec_buf) { memo_say("NOT ENOUGH MEMORY"); sound_beep(); return; }
+    rec_f = fopen(rec_path, "wb");
+    if (!rec_f) { memo_say("COULDN'T MAKE THE FILE"); sound_beep(); return; }
+    u8 h[44];
+    wav_header(h, 0);
+    fwrite(h, 1, 44, rec_f);
+    rec_bytes = 0;
+    rec_qh = rec_qt = 0;
+    rec_lost = 0;
+    rec_level = 0;
+    memset(rec_buf, 0, rec_half * 2);
+    DC_FlushRange(rec_buf, rec_half * 2);
+    // the player and the mic don't mix: pause any music while recording
+    rec_music_was = music_state() == MUSIC_PLAYING;
+    if (rec_music_was) music_pause();
+    if (memo_playing >= 0) { listen_stop(); memo_playing = -1; }
+    rec_writing = (u8 *)rec_buf;
+    rec_cb_frame = frame;
+    if (!soundMicRecord(rec_buf, rec_half * 2, MicFormat_12Bit, MEMO_RATE, rec_cb)) {
+        fclose(rec_f);
+        rec_f = NULL;
+        unlink(rec_path);
+        memo_say("THE MICROPHONE DIDN'T START");
+        sound_beep();
+        return;
+    }
+    rec_on = 1;
+    rec_stop_frame = -1;
+    rec_start_frame = frame;
+    memo_say("RECORDING...");
+}
+
+static void memo_record_stop(void)
+{
+    if (!rec_on || rec_stop_frame >= 0) return;
+    soundMicOff();                      // the ARM7 sends the last part half
+    rec_stop_frame = frame;
+}
+
+// Close the file once the last part has come in.
+static void rec_finish(void)
+{
+    rec_write_queued();
+    rec_fix_header();
+    int ok = rec_f && fclose(rec_f) == 0;
+    rec_f = NULL;
+    rec_on = 0;
+    rec_stop_frame = -1;
+    rec_writing = NULL;
+    rec_level = 0;
+    if (rec_music_was) music_resume();
+    rec_music_was = 0;
+    char m[128];
+    u32 secs = rec_bytes / (MEMO_RATE * 2);
+    if (!ok) snprintf(m, sizeof(m), "SAVE FAILED");
+    else snprintf(m, sizeof(m), "SAVED %s (%lu:%02lu)", file_name_of(rec_path),
+                  (unsigned long)(secs / 60), (unsigned long)(secs % 60));
+    memo_say(m);
+    set_status(m);
+    sound_tick();
+    memo_scan();
+    memo_sel = 0;
+    for (int i = 0; i < nmemos; i++)
+        if (!strcmp(memos[i].name, file_name_of(rec_path))) memo_sel = i;
+    memo_scroll = 0;
+}
+
+static void memo_record_toggle(void)
+{
+    if (rec_on) memo_record_stop();
+    else { open_window("VOICE MEMOS"); memo_record_start(); }
+}
+
+// Once a frame. Returns 1 when the window needs drawing again.
+static int memo_tick(void)
+{
+    if (!rec_on) {
+        if (memo_playing >= 0 && music_state() == MUSIC_STOPPED) { memo_playing = -1; return find_win("VOICE MEMOS") >= 0; }
+        return memo_playing >= 0 && find_win("VOICE MEMOS") >= 0 && frame % 15 == 0;
+    }
+    rec_write_queued();
+    if (rec_stop_frame < 0 && (frame - rec_start_frame) / 60 >= MEMO_MAX_SECS) memo_record_stop();
+    // the part-full last half arrives soon after STOP; wait a little for it
+    if (rec_stop_frame >= 0 && frame - rec_stop_frame >= 10) { rec_finish(); return 1; }
+    if (rec_stop_frame < 0) rec_meter();
+    return find_win("VOICE MEMOS") >= 0 && (frame & 1);
+}
+
+static void memo_play_toggle(void)
+{
+    if (rec_on) return;
+    if (memo_playing >= 0) { listen_stop(); memo_playing = -1; memo_say("STOPPED"); return; }
+    if (memo_sel < 0 || memo_sel >= nmemos) { memo_say("PICK A MEMO FIRST"); sound_beep(); return; }
+    char p[128];
+    memo_path(memo_sel, p, sizeof(p));
+    if (listen_play_path(p, memos[memo_sel].name)) { memo_playing = memo_sel; memo_say("PLAYING"); }
+    else memo_say("COULDN'T PLAY IT");
+}
+
+static void memo_rename(void)
+{
+    if (rec_on || memo_sel < 0 || memo_sel >= nmemos) { memo_say("PICK A MEMO FIRST"); sound_beep(); return; }
+    if (memo_playing == memo_sel) { listen_stop(); memo_playing = -1; }
+    char p[128];
+    memo_path(memo_sel, p, sizeof(p));
+    ask_rename(p);
+}
+
+static void memo_trash(void)
+{
+    if (rec_on || memo_sel < 0 || memo_sel >= nmemos) { memo_say("PICK A MEMO FIRST"); sound_beep(); return; }
+    if (memo_playing >= 0) { listen_stop(); memo_playing = -1; }
+    char p[128];
+    memo_path(memo_sel, p, sizeof(p));
+    if (trash_move(p)) { sound_trash(); memo_say("MOVED TO THE TRASH"); }
+    else { sound_beep(); memo_say("COULDN'T MOVE IT"); }
+    memo_scan();
+}
+
+#define MM_ROWS 7
+#define MM_BTN_Y(wn) ((wn)->y + (wn)->h - NB_Y_FROM_BOTTOM)
+static const struct { int dx, w; const char *label; } memo_btns[4] = {
+    { 6, 44, "RECORD" }, { 54, 34, "PLAY" }, { 92, 40, "RENAME" }, { 136, 38, "TRASH" },
+};
+
+static void draw_memos_body(const Window *wn)
+{
+    int x = wn->x, y = wn->y, w = wn->w;
+    if (!memo_scanned && !rec_on) memo_scan();
+    // the top strip: what is happening
+    int ty = y + TITLE_H + 3;
+    char line[48];
+    if (rec_on) {
+        u32 secs = rec_stop_frame >= 0 ? rec_bytes / (MEMO_RATE * 2) : (u32)((frame - rec_start_frame) / 60);
+        int blink = (frame / 30) & 1;
+        if (blink || rec_stop_frame >= 0) {
+            rect(x + 6, ty, 5, 5, colour_ui() ? CORAL : BLACK);
+        }
+        snprintf(line, sizeof(line), "%s %lu:%02lu", rec_stop_frame >= 0 ? "SAVING" : "REC",
+                 (unsigned long)(secs / 60), (unsigned long)(secs % 60));
+        text(x + 14, ty, line, BLACK);
+        // the level meter
+        int mx = x + 60, mw = w - 66;
+        frame_rect(mx, ty - 1, mw, 7, BLACK);
+        int fill = (mw - 2) * rec_level / 100;
+        rect(mx + 1, ty, fill, 5, colour_ui() ? (rec_level > 85 ? CORAL : MINT) : BLACK);
+    } else if (memo_playing >= 0 && memo_playing < nmemos) {
+        u32 pos = music_rate() ? music_pos() / music_rate() : 0;
+        snprintf(line, sizeof(line), "PLAYING %lu:%02lu / %lu:%02lu",
+                 (unsigned long)(pos / 60), (unsigned long)(pos % 60),
+                 (unsigned long)(memos[memo_playing].secs / 60), (unsigned long)(memos[memo_playing].secs % 60));
+        text(x + 6, ty, line, BLACK);
+        int mx = x + 6, mw = w - 12;
+        u32 len = music_len() ? music_len() : 1;
+        rect(mx, ty + 7, mw, 1, BLACK);
+        rect(mx, ty + 6, (int)((u64)mw * music_pos() / len), 3, colour_ui() ? HI : BLACK);
+    } else {
+        text(x + 6, ty, memo_msg[0] ? memo_msg : (nmemos ? "PICK A MEMO, OR RECORD" : "PRESS RECORD AND TALK"), BLACK);
+    }
+    rect(x, y + TITLE_H + 12, w, 1, BLACK);
+    // the list
+    if (memo_scroll > nmemos - MM_ROWS) memo_scroll = nmemos - MM_ROWS;
+    if (memo_scroll < 0) memo_scroll = 0;
+    int ly = y + TITLE_H + 14;
+    if (!nmemos) text(x + 6, ly + 2, sd_ok ? "NO MEMOS YET." : "NO SD CARD.", BLACK);
+    for (int i = 0; i < MM_ROWS && memo_scroll + i < nmemos; i++) {
+        int k = memo_scroll + i;
+        int on = (k == memo_sel);
+        rect(x + 2, ly + i * ROW_H, w - 4, ROW_H, on ? BLACK : WHITE);
+        char nm[MEMO_NAME_LEN];
+        clip_copy(nm, sizeof(nm), memos[k].name, (w - 40) / 4);
+        size_t nl = strlen(nm);
+        if (nl > 4 && is_wav(nm)) nm[nl - 4] = 0;
+        for (char *c = nm; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+        text(x + 6, ly + i * ROW_H + 1, nm, on ? WHITE : BLACK);
+        if (k == memo_playing) text(x + w - 40, ly + i * ROW_H + 1, ">", on ? WHITE : BLACK);
+        char t[12];
+        snprintf(t, sizeof(t), "%lu:%02lu", (unsigned long)(memos[k].secs / 60), (unsigned long)(memos[k].secs % 60));
+        text(x + w - 6 - text_w(t), ly + i * ROW_H + 1, t, on ? WHITE : BLACK);
+    }
+    // the buttons
+    int by = MM_BTN_Y(wn);
+    rect(x, by - 3, w, 1, BLACK);
+    for (int b = 0; b < 4; b++) {
+        const char *lb = memo_btns[b].label;
+        if (b == 0 && rec_on) lb = "STOP";
+        if (b == 1 && memo_playing >= 0) lb = "STOP";
+        draw_button(x + memo_btns[b].dx, by, memo_btns[b].w, lb);
+        if (b == 0 && !rec_on && colour_ui()) {   // a red dot on RECORD
+            rect(x + memo_btns[b].dx + 3, by + 3, 3, 3, CORAL);
+        }
+    }
+}
+
+static int memo_last_row = -1, memo_last_frame = -1000;
+static void click_memos(Window *wn, int cx, int cy)
+{
+    int x = wn->x, y = wn->y;
+    int by = MM_BTN_Y(wn);
+    for (int b = 0; b < 4; b++)
+        if (in_rect(cx, cy, x + memo_btns[b].dx, by, memo_btns[b].w, NB_H)) {
+            memo_msg[0] = 0;
+            if (b == 0) memo_record_toggle();
+            else if (b == 1) memo_play_toggle();
+            else if (b == 2) memo_rename();
+            else memo_trash();
+            return;
+        }
+    int ly = y + TITLE_H + 14;
+    if (!rec_on && cy >= ly && cy < ly + MM_ROWS * ROW_H) {
+        int k = memo_scroll + (cy - ly) / ROW_H;
+        if (k >= nmemos) { memo_sel = -1; return; }
+        if (k == memo_last_row && frame - memo_last_frame < 25) {   // double-click plays it
+            memo_sel = k;
+            if (memo_playing >= 0) { listen_stop(); memo_playing = -1; }
+            memo_play_toggle();
+            memo_last_row = -1;
+            return;
+        }
+        memo_sel = k;
+        memo_last_row = k;
+        memo_last_frame = frame;
     }
 }
 
@@ -5910,6 +6340,7 @@ enum {
     MA_MUSIC_STOP, MA_GET_INFO, MA_SORT, MA_OPEN_NOTE, MA_SAVE_NEW_NOTE, MA_UNDO_NOTE,
     MA_CUT_TEXT, MA_COPY_TEXT, MA_PASTE_TEXT, MA_SELECT_ALL, MA_UNDO_DRAWING,
     MA_EMPTY_TRASH, MA_TRASH, MA_SCREENSHOT, MA_RESTART,
+    MA_MEMOS, MA_MEMO_REC, MA_MEMO_PLAY, MA_MEMO_RENAME, MA_MEMO_TRASH,
 };
 
 typedef struct { const char *label; u8 action; } MenuItem;
@@ -5925,7 +6356,8 @@ static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_N
                                      { "ARCADE", MA_ARCADE }, { "LISTEN", MA_LISTEN }, { "TIME", MA_TIME },
                                      { "WEB", MA_WEB }, { "POPPOL", MA_POPPOL },
                                      { "UTILITIES", MA_UTILITIES }, { "CALCULATOR", MA_CALC },
-                                     { "PAINT", MA_PAINT }, { "CAMERA", MA_CAMERA },
+                                     { "PAINT", MA_PAINT }, { "VOICE MEMOS", MA_MEMOS },
+                                     { "CAMERA", MA_CAMERA },
                                      { "TRASH", MA_TRASH }, { "SETTINGS", MA_SETTINGS } };
 static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
                                      { "EMPTY TRASH...", MA_EMPTY_TRASH }, { "TAKE SCREENSHOT (L+R)", MA_SCREENSHOT },
@@ -5943,6 +6375,9 @@ static const MenuItem mf_drives[] = { { "OPEN", MA_OPEN_FILE }, { "GET INFO", MA
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem me_drives[] = { { "CUT", MA_CUT }, { "COPY", MA_COPY }, { "PASTE", MA_PASTE } };
 static const MenuItem mf_camera[] = { { "TAKE PHOTOS", MA_CAMERA }, { "ALBUM", MA_ALBUM },
+                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
+static const MenuItem mf_memos[] = { { "NEW RECORDING", MA_MEMO_REC }, { "PLAY/STOP", MA_MEMO_PLAY },
+                                      { "RENAME...", MA_MEMO_RENAME }, { "MOVE TO TRASH", MA_MEMO_TRASH },
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem mf_web[]    = { { "ADD BOOKMARK", MA_ADD_BOOKMARK }, { "HOME PAGE", MA_WEB_HOME },
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
@@ -5975,6 +6410,7 @@ static void menus_refresh(void)
     else if (fw && is_finder(fw)) { SETM(1, mf_drives); SETM(2, me_drives); }
     else if (fw && is_camera(fw)) { SETM(1, mf_camera); SETM(2, me_none); }
     else if (fw && is_web(fw))    { SETM(1, mf_web);    SETM(2, me_none); }
+    else if (fw && is_memos(fw))  { SETM(1, mf_memos);  SETM(2, me_none); }
     else if (fw && is_arcade(fw)) { SETM(1, mf_arcade); SETM(2, me_none); }
     else if (fw && is_listen(fw)) { SETM(1, mf_listen); SETM(2, me_none); }
     else                          { SETM(1, mf_other);  SETM(2, me_none); }
@@ -6185,6 +6621,7 @@ static void do_rename(void)
         sound_beep();
         return;
     }
+    memo_scanned = 0;
     if (note_path[0] && strcmp(note_path, ren_path) == 0)
         clip_copy(note_path, sizeof(note_path), to, (int)sizeof(note_path) - 1);
     int f = find_win("DRIVES");
@@ -6358,6 +6795,11 @@ static void menu_do(int action)
         case MA_TRASH:      open_window("TRASH"); break;
         case MA_SCREENSHOT: shot_pending = 1; break;
         case MA_RESTART:    restart_desktop(); break;
+        case MA_MEMOS:      open_window("VOICE MEMOS"); break;
+        case MA_MEMO_REC:   memo_record_toggle(); break;
+        case MA_MEMO_PLAY:  memo_play_toggle(); break;
+        case MA_MEMO_RENAME: memo_rename(); break;
+        case MA_MEMO_TRASH: memo_trash(); break;
         case MA_SAVE_DRAWING: paint_save(); break;
         case MA_CLEAR_DRAWING: paint_action(PB_CLEAR); break;
         case MA_ADD_BOOKMARK: web_add_bookmark(); break;
@@ -6728,7 +7170,7 @@ static const char *pp_title(const char *t)
 {
     static const char *const titles[] = { "DRIVES", "NOTEBOOK", "ARCADE", "SETTINGS", "TIME",
                                           "LISTEN", "UTILITIES", "CALCULATOR", "PAINT",
-                                          "TRASH", "ABOUT" };
+                                          "TRASH", "ABOUT", "VOICE MEMOS" };
     for (unsigned i = 0; i < sizeof(titles) / sizeof(titles[0]); i++)
         if (strcmp(titles[i], t) == 0) return titles[i];
     return NULL;
@@ -8503,6 +8945,8 @@ static void click(int cx, int cy, int *sel)
             click_calculator(wn, cx, cy);
         } else if (is_paint(wn)) {
             click_paint(wn, cx, cy);
+        } else if (is_memos(wn)) {
+            click_memos(wn, cx, cy);
         }
         return;
     }
@@ -8549,7 +8993,7 @@ typedef struct {
 // the apps, in the order shown before anything has been used
 static const char *const sp_apps[] = {
     "DRIVES", "NOTEBOOK", "ARCADE", "WEB", "LISTEN", "TIME",
-    "CALCULATOR", "PAINT", "POPPOL", "SETTINGS", "UTILITIES",
+    "CALCULATOR", "PAINT", "POPPOL", "SETTINGS", "UTILITIES", "VOICE MEMOS",
 };
 #define SP_NAPPS ((int)(sizeof(sp_apps) / sizeof(sp_apps[0])))
 
@@ -8729,7 +9173,7 @@ static const u16 *sp_icon_of(const char *name)
         { "DRIVES", icon_hdd }, { "NOTEBOOK", icon_notes }, { "ARCADE", icon_arcade },
         { "WEB", icon_globe }, { "LISTEN", icon_listen }, { "TIME", icon_clock },
         { "CALCULATOR", icon_calc }, { "PAINT", icon_paint }, { "SETTINGS", icon_gear },
-        { "UTILITIES", icon_tools },
+        { "UTILITIES", icon_tools }, { "VOICE MEMOS", icon_mic },
     };
     for (int i = 0; i < (int)(sizeof(map) / sizeof(map[0])); i++)
         if (strcmp(map[i].name, name) == 0) return map[i].bits;
@@ -8921,7 +9365,7 @@ static void screens_dark(int dark)
 
 static int keep_running(void)
 {
-    return music_state() == MUSIC_PLAYING || tmr_state == 1 || ring_kind != RING_NONE;
+    return music_state() == MUSIC_PLAYING || tmr_state == 1 || ring_kind != RING_NONE || rec_on;
 }
 
 // Once a frame, right after scanKeys(). Returns 1 when this frame's input
@@ -9174,6 +9618,7 @@ int main(int argc, char **argv)
 
         // ---- Listen keeps playing whatever window is in front
         if (listen_tick() && nwins && find_win("LISTEN") >= 0) redraw_top = 1;
+        if (memo_tick()) redraw_top = 1;
 
         // ---- CAMERA has both screens to itself
         if (cam_pending) {
