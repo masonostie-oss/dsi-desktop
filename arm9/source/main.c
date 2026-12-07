@@ -331,7 +331,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C23"
+#define BUILD_TAG "C24"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -3540,44 +3540,66 @@ static int nkeys = 0;
 static int shift_state = 0;
 static int shift_tap_frame = -1000;
 
-static void add_key(int x, int y, int w, char c, char sc, const char *label, int scl)
+
+// The layout follows a phone keyboard: letters on the first page, 123 for
+// numbers and common punctuation, #+= for the rest, with a strip of cursor
+// arrows above (where a phone shows its word suggestions). Every character
+// the old six-row keyboard had is still on one of the pages.
+#define KC_PAGE_ABC 16
+#define KC_PAGE_123 17
+#define KC_PAGE_SYM 18
+#define KB_BAR_Y   (TAB_H + 2)
+#define KB_BAR_H   17
+#define KB_ROW_Y(r) (KB_BAR_Y + KB_BAR_H + 3 + (r) * 37)
+#define KB_KEY_H   33
+static int kb_page = 0;              // 0 letters, 1 numbers, 2 symbols
+
+static void add_key_h(int x, int y, int w, int h, char c, char sc, const char *label, int scl)
 {
     if (nkeys >= MAX_KEYS) return;
-    keys[nkeys++] = (Key){ x, y, w, KEY_H, c, sc, label, scl };
+    keys[nkeys++] = (Key){ x, y, w, h, c, sc, label, scl };
+}
+
+static void add_row(int y, int x0, const char *row, const char *srow)
+{
+    for (int i = 0; row[i]; i++)
+        add_key_h(x0 + i * 25, y, 23, KB_KEY_H, row[i], srow ? srow[i] : row[i], NULL, 2);
 }
 
 static void build_keys(void)
 {
-    static const char *rows[4]  = { "1234567890", "qwertyuiop", "asdfghjkl;", "zxcvbnm,./" };
-    static const char *srows[4] = { "!@#$%^&*()", "QWERTYUIOP", "ASDFGHJKL:", "ZXCVBNM<>?" };
-    int x0 = (W - KEY_UNITS(10)) / 2;
     nkeys = 0;
+    // the arrow strip
+    static const char arrows[4] = { KC_LEFT, KC_UP, KC_DOWN, KC_RIGHT };
+    static const char *const alab[4] = { "<", "^", "V", ">" };
+    for (int i = 0; i < 4; i++)
+        add_key_h(W / 2 - 2 * 34 + i * 34 + 2, KB_BAR_Y, 30, KB_BAR_H, arrows[i], arrows[i], alab[i], 1);
 
-    for (int r = 0; r < 4; r++) {
-        int y = KEY_TOP + r * KEY_PITCH_Y;
-        for (int i = 0; i < 10; i++)
-            add_key(x0 + i * KEY_PITCH_X, y, KEY_W, rows[r][i], srows[r][i], NULL, 2);
+    if (kb_page == 0) {
+        add_row(KB_ROW_Y(0), 3, "qwertyuiop", "QWERTYUIOP");
+        add_row(KB_ROW_Y(1), 15, "asdfghjkl", "ASDFGHJKL");
+        add_key_h(3, KB_ROW_Y(2), 33, KB_KEY_H, KC_SHIFT, KC_SHIFT, "SHIFT", 1);
+        add_row(KB_ROW_Y(2), 41, "zxcvbnm", "ZXCVBNM");
+        add_key_h(217, KB_ROW_Y(2), 36, KB_KEY_H, '\b', '\b', "DEL", 1);
+    } else {
+        if (kb_page == 1) {
+            add_row(KB_ROW_Y(0), 3, "1234567890", NULL);
+            add_row(KB_ROW_Y(1), 3, "-/:;()$&@\"", NULL);
+        } else {
+            add_row(KB_ROW_Y(0), 3, "[]{}#%^*+=", NULL);
+            add_row(KB_ROW_Y(1), 3, "_\\|~<>`$&@", NULL);
+        }
+        add_key_h(3, KB_ROW_Y(2), 33, KB_KEY_H, kb_page == 1 ? KC_PAGE_SYM : KC_PAGE_123,
+                  kb_page == 1 ? KC_PAGE_SYM : KC_PAGE_123, kb_page == 1 ? "#+=" : "123", 1);
+        static const char *punct = ".,?!'";
+        for (int i = 0; i < 5; i++)
+            add_key_h(46 + i * 33, KB_ROW_Y(2), 31, KB_KEY_H, punct[i], punct[i], NULL, 2);
+        add_key_h(217, KB_ROW_Y(2), 36, KB_KEY_H, '\b', '\b', "DEL", 1);
     }
-
-    {   // SHIFT ' - = [ ] \ DEL
-        int y = KEY_TOP + 4 * KEY_PITCH_Y;
-        static const char *p = "'-=[]\\", *sp = "\"_+{}|";
-        add_key(x0, y, KEY_UNITS(2), KC_SHIFT, KC_SHIFT, "SHIFT", 1);
-        for (int i = 0; i < 6; i++)
-            add_key(x0 + (2 + i) * KEY_PITCH_X, y, KEY_W, p[i], sp[i], NULL, 2);
-        add_key(x0 + 8 * KEY_PITCH_X, y, KEY_UNITS(2), '\b', '\b', "DEL", 1);
-    }
-
-    {   // ` SPACE ENTER
-        int y = KEY_TOP + 5 * KEY_PITCH_Y;
-        add_key(x0, y, KEY_W, '`', '~', NULL, 2);
-        add_key(x0 + KEY_PITCH_X, y, KEY_UNITS(3), ' ', ' ', "SPACE", 1);
-        add_key(x0 + 4 * KEY_PITCH_X, y, KEY_W, KC_LEFT, KC_LEFT, "<", 2);   // move the
-        add_key(x0 + 5 * KEY_PITCH_X, y, KEY_W, KC_UP, KC_UP, "^", 2);       // Notebook's
-        add_key(x0 + 6 * KEY_PITCH_X, y, KEY_W, KC_DOWN, KC_DOWN, "V", 2);   // text cursor
-        add_key(x0 + 7 * KEY_PITCH_X, y, KEY_W, KC_RIGHT, KC_RIGHT, ">", 2);
-        add_key(x0 + 8 * KEY_PITCH_X, y, KEY_UNITS(2), '\n', '\n', "ENTER", 1);
-    }
+    add_key_h(3, KB_ROW_Y(3), 48, KB_KEY_H, kb_page ? KC_PAGE_ABC : KC_PAGE_123,
+              kb_page ? KC_PAGE_ABC : KC_PAGE_123, kb_page ? "ABC" : "123", 1);
+    add_key_h(54, KB_ROW_Y(3), 132, KB_KEY_H, ' ', ' ', "SPACE", 1);
+    add_key_h(189, KB_ROW_Y(3), 64, KB_KEY_H, '\n', '\n', "ENTER", 1);
 }
 
 static int key_at(int tx, int ty)
@@ -3598,6 +3620,13 @@ static void pw_type(char c);
 
 static void press_key(const Key *k)
 {
+    if (k->c == KC_PAGE_ABC || k->c == KC_PAGE_123 || k->c == KC_PAGE_SYM) {
+        kb_page = k->c == KC_PAGE_ABC ? 0 : k->c == KC_PAGE_123 ? 1 : 2;
+        if (kb_page) shift_state = 0;
+        sound_tick();
+        build_keys();
+        return;
+    }
     if (k->c == KC_SHIFT) {
         if (shift_state == 1 && frame - shift_tap_frame < 25)
             shift_state = 2;
@@ -3642,20 +3671,48 @@ static void press_key(const Key *k)
     if (shift_state == 1) shift_state = 0;
 }
 
+static int key_is_fn(const Key *k)
+{
+    return k->c == KC_SHIFT || k->c == '\b' || k->c == '\n' || k->c == KC_PAGE_ABC ||
+           k->c == KC_PAGE_123 || k->c == KC_PAGE_SYM || (k->c >= KC_LEFT && k->c <= KC_DOWN);
+}
+
 static void draw_key(const Key *k, int pressed)
 {
     int on = pressed || (k->c == KC_SHIFT && shift_state);
     u8 f = on ? BLACK : key_fill(k->label);
+    if (!on && f == WHITE && key_is_fn(k) && colour_ui()) f = SILVER;
     rect(k->x, k->y, k->w, k->h, BLACK);
     rect(k->x + 1, k->y + 1, k->w - 2, k->h - 2, f);
+    // round the corners, like a phone's keys
+    u8 bg = WHITE;
+    px(k->x, k->y, bg); px(k->x + k->w - 1, k->y, bg);
+    px(k->x, k->y + k->h - 1, bg); px(k->x + k->w - 1, k->y + k->h - 1, bg);
+    px(k->x + 1, k->y + 1, BLACK); px(k->x + k->w - 2, k->y + 1, BLACK);
+    px(k->x + 1, k->y + k->h - 2, BLACK); px(k->x + k->w - 2, k->y + k->h - 2, BLACK);
 
     char b[2] = { shift_state ? k->sc : k->c, 0 };
     const char *label = k->label ? k->label : b;
-    if (k->c == KC_SHIFT && shift_state == 2) label = "CAPS LOCK";
+    if (k->c == KC_SHIFT && shift_state == 2) label = "CAPS";
     int tw = text_w_s(label, k->scale);
     int th = 5 * k->scale;
     text_s(k->x + (k->w - tw) / 2, k->y + (k->h - th) / 2, label,
            on ? WHITE : key_ink(f), k->scale);
+}
+
+// While a character key is held, show it big above the finger.
+static void draw_key_bubble(const Key *k)
+{
+    if (k->label || key_is_fn(k)) return;
+    char b[2] = { shift_state ? k->sc : k->c, 0 };
+    int bw = 30, bh = 30;
+    int bx = k->x + k->w / 2 - bw / 2, by = k->y - bh + 4;
+    if (bx < 1) bx = 1;
+    if (bx + bw > W - 1) bx = W - 1 - bw;
+    if (by < TAB_H) by = TAB_H;
+    rect(bx, by, bw, bh, BLACK);
+    rect(bx + 1, by + 1, bw - 2, bh - 2, WHITE);
+    text_s(bx + (bw - text_w_s(b, 3)) / 2, by + (bh - 15) / 2, b, BLACK, 3);
 }
 
 // ---------------------------------------------------------------- modes
@@ -3701,8 +3758,10 @@ static void render_bottom(int mode, int cx, int cy, int pressed)
     } else if (mode == MODE_SPACES) {
         render_spaces_tab();
     } else if (mode == MODE_KEYS) {
+        rect(0, KB_BAR_Y + KB_BAR_H + 1, W, 1, BLACK);   // under the arrow strip
         for (int i = 0; i < nkeys; i++)
             draw_key(&keys[i], i == pressed);
+        if (pressed >= 0 && pressed < nkeys) draw_key_bubble(&keys[pressed]);
     } else {
         for (int y = TAB_H; y < H; y++)
             for (int x = 0; x < W; x++)

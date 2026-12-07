@@ -20,7 +20,7 @@ Top and bottom screens (rendered on a PC from the same drawing code, at 2x):
 - Top screen: menu bar, dotted desktop pattern, six labelled icons, arrow cursor
 - Draggable windows with a striped title bar and close box
 - Up to two windows open at once. Click a window to bring it to the front; opening a third closes the one at the back
-- Bottom screen: on-screen keyboard with punctuation and SHIFT (tap once for one capital or symbol, twice quickly for caps lock), and an absolute-position trackpad, with a KEYS/PAD tab to switch
+- Bottom screen: an on-screen keyboard laid out like a phone's (C24): letters on the first page; 123 for numbers and common punctuation; #+= for the rest. SHIFT works as before: tap once for one capital, twice quickly for caps lock. A strip of arrow keys sits above the letters to move the Notebook's cursor, and the letter you're pressing pops up above your finger. There's also an absolute-position trackpad, with a KEYS/PAD tab to switch
 - Notebook window you can type into, with SAVE, NEW and RENAME buttons (new notes are saved as noteN.txt in sd:/Documents; RENAME, or File > Rename in Notebook or Drives, renames a file and keeps its extension). Notes hold up to 64 KB on a DSi (16 KB on a DS) and scroll with the arrows or Y/B
 - Drives (SD card browser): navigate folders, and double-click a .txt file to open it in Notes
 - Trash: dragging a file or folder onto the Trash icon (or Drives FILE > MOVE TO TRASH) moves it into _trash on the same card, so nothing is lost by mistake. The Trash window lists it; PUT BACK returns it to the folder it came from, and EMPTY TRASH (also in SPECIAL) deletes everything in it for good after asking
