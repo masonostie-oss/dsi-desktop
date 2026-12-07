@@ -331,7 +331,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C22B"
+#define BUILD_TAG "C24"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -1214,6 +1214,7 @@ static void draw_paint_body(const Window *wn);
 static void click_paint(Window *wn, int cx, int cy);
 static void paint_track(const Window *wn, int cx, int cy, int drawing);
 static int is_about(const Window *wn)    { return strcmp(wn->title, "ABOUT") == 0; }
+static int arc_view = 0;           // Arcade: 0 list, 1 tiles (ARCVIEW= in the settings file)
 static int is_memos(const Window *wn)    { return strcmp(wn->title, "VOICE MEMOS") == 0; }
 static int is_xfer(const Window *wn)     { return strcmp(wn->title, "FILE TRANSFER") == 0; }
 static void draw_xfer_body(const Window *wn);
@@ -1321,7 +1322,12 @@ static Window *open_window(const char *title)
     wn->title = title;
     wn->x = 40 + 16 * (nwins - 1);
     wn->y = 30 + 14 * (nwins - 1);
-    if (is_arcade(wn)) {
+    if (is_arcade(wn) && arc_view) {
+        wn->x = 0;
+        wn->y = MENU_H;
+        wn->w = W;
+        wn->h = H - MENU_H;
+    } else if (is_arcade(wn)) {
         wn->w = 190;
         wn->h = 140;
     } else if (is_web(wn)) {
@@ -1528,6 +1534,7 @@ typedef struct {
     u8 kind;                   // ARC_KIND_*, worked out when first shown
 } Game;
 
+static void icache_clear(void);     // Arcade tiles' icon cache
 static Game *games = NULL;          // .nds files (DS and DSi tab)
 static int ngames = 0;
 static Game *gbas = NULL;           // .gba files (GBA tab)
@@ -1674,6 +1681,7 @@ static void arcade_scan(void)
     arc_scroll = 0;
     arc_sel = -1;
     arc_scanned = 1;
+    icache_clear();
     if (!games || !gbas || !sd_ok) return;
     find_card_root();
 
@@ -2464,6 +2472,263 @@ static void click_arcade_info(Window *wn, int cx, int cy)
     sound_tick();
 }
 
+// ---- Arcade tiles: big icons in a row, like a games console's home screen
+// Each DS/DSi game's own 32x32 icon and title come from the banner inside
+// the .nds file. GBA games carry no icon, so they get a drawn cartridge with
+// their initials. Icons are matched to the top screen's 216-colour cube, so
+// any number of them can show at once. A few are kept in memory.
+
+static u8 photo_px(u32 c, int x, int y);
+static void settings_save(void);
+
+#define IC_N 16
+typedef struct {
+    int tab, idx;                    // which game (-1 = empty slot)
+    u8 has;                          // 1 = it has an icon
+    u8 px[32 * 32];                  // 0..15, 0 = see-through
+    u32 rgb[16];
+    char title[40];                  // first line of the banner title, or ""
+    char code[5];
+} IconCache;
+static IconCache *icache = NULL;
+static int ic_next = 0;
+
+static void icache_clear(void)
+{
+    if (!icache) return;
+    for (int i = 0; i < IC_N; i++) icache[i].idx = -1;
+}
+
+static IconCache *icon_get(int i)
+{
+    if (!icache) {
+        icache = malloc(IC_N * sizeof(IconCache));
+        if (!icache) return NULL;
+        icache_clear();
+    }
+    for (int k = 0; k < IC_N; k++)
+        if (icache[k].idx == i && icache[k].tab == arc_tab) return &icache[k];
+    IconCache *c = &icache[ic_next];
+    ic_next = (ic_next + 1) % IC_N;
+    c->tab = arc_tab;
+    c->idx = i;
+    c->has = 0;
+    c->title[0] = 0;
+    c->code[0] = 0;
+    Game *g = &arc_list()[i];
+    FILE *f = fopen(g->path, "rb");
+    if (!f) return c;
+    static u8 h[0xB0];
+    if (fread(h, 1, sizeof(h), f) == sizeof(h)) {
+        if (arc_tab == ARC_TAB_GBA) {
+            memcpy(c->code, h + 0xAC, 4);
+        } else {
+            memcpy(c->code, h + 0x0C, 4);
+            u32 bo = rd32(h, 0x68);
+            static u8 b[0x440];
+            if (bo && fseek(f, (long)bo, SEEK_SET) == 0 && fread(b, 1, sizeof(b), f) == sizeof(b)) {
+                for (int ty = 0; ty < 4; ty++)
+                    for (int tx = 0; tx < 4; tx++)
+                        for (int py = 0; py < 8; py++)
+                            for (int px = 0; px < 8; px++) {
+                                u8 v = b[0x20 + (ty * 4 + tx) * 32 + py * 4 + px / 2];
+                                c->px[(ty * 8 + py) * 32 + tx * 8 + px] = (px & 1) ? v >> 4 : v & 15;
+                            }
+                for (int k = 0; k < 16; k++) {
+                    u16 v = b[0x220 + k * 2] | (b[0x221 + k * 2] << 8);
+                    int r = (v & 31) * 255 / 31, gg = ((v >> 5) & 31) * 255 / 31, bl = ((v >> 10) & 31) * 255 / 31;
+                    c->rgb[k] = (u32)(r << 16 | gg << 8 | bl);
+                }
+                c->has = 1;
+                int o = 0;
+                for (int k = 0; k < 128 && o < 38; k++) {
+                    u16 ch = b[0x340 + k * 2] | (b[0x341 + k * 2] << 8);
+                    if (!ch || ch == '\n') break;
+                    if (ch >= 'a' && ch <= 'z') ch -= 32;
+                    c->title[o++] = (ch >= 32 && ch < 127) ? (char)ch : '?';
+                }
+                c->title[o] = 0;
+            }
+        }
+        for (int k = 0; k < 4; k++) if (c->code[k] < 32 || c->code[k] > 126) c->code[k] = 0;
+        c->code[4] = 0;
+    }
+    fclose(f);
+    return c;
+}
+
+static u8 icon_colour(u32 rgb, int x, int y)
+{
+    if (!colour_ui()) return photo_px(rgb, x, y);
+    int r = (int)((rgb >> 16) & 255), g = (int)((rgb >> 8) & 255), b = (int)(rgb & 255);
+    return (u8)(CUBE0 + ((r * 5 + 127) / 255) * 36 + ((g * 5 + 127) / 255) * 6 + (b * 5 + 127) / 255);
+}
+
+// The icon at 2x (64 x 64).
+static void draw_game_icon(const IconCache *c, int x, int y, u8 bg)
+{
+    u8 map[16];
+    if (colour_ui()) for (int k = 0; k < 16; k++) map[k] = icon_colour(c->rgb[k], 0, 0);
+    for (int iy = 0; iy < 32; iy++)
+        for (int ix = 0; ix < 32; ix++) {
+            u8 v = c->px[iy * 32 + ix];
+            if (!v) { rect(x + ix * 2, y + iy * 2, 2, 2, bg); continue; }
+            if (colour_ui()) rect(x + ix * 2, y + iy * 2, 2, 2, map[v]);
+            else
+                for (int k = 0; k < 4; k++)
+                    px(x + ix * 2 + (k & 1), y + iy * 2 + (k >> 1),
+                       icon_colour(c->rgb[v], ix * 2 + (k & 1), iy * 2 + (k >> 1)));
+        }
+}
+
+// No icon: a big drawn cartridge (GBA) or card/window (others) with initials.
+static void draw_plain_tile(const Game *g, u8 kind, int x, int y)
+{
+    static const u8 fills[5] = { GOLD, CORAL, MINT, HI, SILVER };
+    u32 hsh = 5381;
+    for (const char *s = g->name; *s; s++) hsh = hsh * 33 + (u8)*s;
+    u8 fill = colour_ui() ? fills[hsh % 5] : WHITE;
+    if (kind == ARC_KIND_GBA) {
+        rect(x + 4, y + 14, 56, 40, BLACK);
+        rect(x + 6, y + 16, 52, 36, fill);
+        rect(x + 10, y + 10, 44, 6, BLACK);
+        rect(x + 12, y + 20, 40, 18, WHITE);
+        frame_rect(x + 12, y + 20, 40, 18, BLACK);
+    } else {
+        rect(x + 10, y + 6, 44, 52, BLACK);
+        rect(x + 12, y + 8, 40, 48, fill);
+        rect(x + 44, y + 6, 10, 4, WHITE);
+        rect(x + 16, y + 20, 32, 18, WHITE);
+        frame_rect(x + 16, y + 20, 32, 18, BLACK);
+    }
+    char ini[3] = { 0, 0, 0 };
+    int n = 0;
+    for (const char *s = g->name; *s && n < 2; s++)
+        if (isalnum((unsigned char)*s) && (s == g->name || s[-1] == ' ' || s[-1] == '_' || s[-1] == '-'))
+            ini[n++] = (char)toupper((unsigned char)*s);
+    if (n == 0) ini[0] = '?';
+    text_s(x + 32 - text_w_s(ini, 2) / 2, kind == ARC_KIND_GBA ? y + 23 : y + 23, ini, BLACK, 2);
+}
+
+#define AT_SIZE 64
+#define AT_STEP 76
+#define AT_Y(wn) ((wn)->y + TITLE_H + 20)
+static int at_visible(const Window *wn) { return (wn->w - 12) / AT_STEP; }
+static int at_x0(const Window *wn)
+{
+    int v = at_visible(wn);
+    return wn->x + (wn->w - (v * AT_STEP - (AT_STEP - AT_SIZE))) / 2;
+}
+
+static void at_keep_visible(const Window *wn)
+{
+    int v = at_visible(wn), n = arc_count();
+    if (arc_sel < 0 && n > 0) arc_sel = 0;
+    if (arc_sel >= n) arc_sel = n - 1;
+    if (arc_sel < arc_scroll) arc_scroll = arc_sel;
+    if (arc_sel >= arc_scroll + v) arc_scroll = arc_sel - v + 1;
+    if (arc_scroll > n - v) arc_scroll = n - v;
+    if (arc_scroll < 0) arc_scroll = 0;
+}
+
+static void arc_set_view(Window *wn, int v)
+{
+    arc_view = v;
+    if (v) { wn->x = 0; wn->y = MENU_H; wn->w = W; wn->h = H - MENU_H; at_keep_visible(wn); }
+    else { wn->x = 34; wn->y = 30; wn->w = 190; wn->h = 140; arc_clamp_scroll(wn); }
+    settings_save();
+}
+
+#define AT_BTN_Y(wn) ((wn)->y + (wn)->h - NB_Y_FROM_BOTTOM)
+static const struct { int dx, w; const char *label; } at_btns[5] = {
+    { 6, 30, "PLAY" }, { 40, 26, "INFO" }, { 70, 40, "REFRESH" }, { 114, 30, "LIST" },
+};
+
+static void draw_arcade_tiles(const Window *wn, int ngot)
+{
+    int x = wn->x, w = wn->w;
+    at_keep_visible(wn);
+    int ty = AT_Y(wn), x0 = at_x0(wn), v = at_visible(wn);
+    Game *list = arc_list();
+    // edge hints: more games either side
+    if (arc_scroll > 0) text(x + 3, ty + AT_SIZE / 2 - 3, "<", BLACK);
+    if (arc_scroll + v < ngot) text(x + w - 7, ty + AT_SIZE / 2 - 3, ">", BLACK);
+    for (int i = 0; i < v && arc_scroll + i < ngot; i++) {
+        int idx = arc_scroll + i, tx = x0 + i * AT_STEP;
+        int sel = idx == arc_sel;
+        if (sel) {                             // a thick outline, like a console's cursor
+            u8 c = colour_ui() ? HI : BLACK;
+            rect(tx - 5, ty - 5, AT_SIZE + 10, AT_SIZE + 10, c);
+            rect(tx - 2, ty - 2, AT_SIZE + 4, AT_SIZE + 4, WHITE);
+        }
+        rect(tx - 1, ty - 1, AT_SIZE + 2, AT_SIZE + 2, BLACK);
+        rect(tx, ty, AT_SIZE, AT_SIZE, WHITE);
+        IconCache *c = icon_get(idx);
+        u8 k = arc_kind(idx);
+        if (c && c->has) draw_game_icon(c, tx, ty, WHITE);
+        else draw_plain_tile(&list[idx], k, tx, ty);
+    }
+    // the chosen game's name, big, then what it is
+    if (arc_sel >= 0 && arc_sel < ngot) {
+        IconCache *c = icon_get(arc_sel);
+        char nm[48];
+        const char *src = (c && c->title[0]) ? c->title : list[arc_sel].name;
+        clip_copy(nm, sizeof(nm), src, (w - 12) / 8);
+        for (char *p = nm; *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32;
+        int ny = ty + AT_SIZE + 12;
+        text_s(x + (w - text_w_s(nm, 2)) / 2, ny, nm, BLACK, 2);
+        u8 k = arc_kind(arc_sel);
+        char sub[64];
+        snprintf(sub, sizeof(sub), "%s%s%s   %d OF %d",
+                 k == ARC_KIND_GBA ? "GBA GAME" : k == ARC_KIND_GAME ? "DS GAME" :
+                 k == ARC_KIND_DSIWARE ? "DSIWARE" : "HOMEBREW",
+                 c && c->code[0] ? "  " : "", c ? c->code : "", arc_sel + 1, ngot);
+        text(x + (w - text_w(sub)) / 2, ny + 20, sub, BLACK);
+    }
+    int by = AT_BTN_Y(wn);
+    rect(x, by - 3, w, 1, BLACK);
+    for (int b = 0; b < 4; b++) {
+        if (b == 1 && arc_tab != ARC_TAB_NDS) continue;
+        draw_button(x + at_btns[b].dx, by, at_btns[b].w, at_btns[b].label);
+    }
+    text(x + w - 6 - text_w("Y/B: MOVE  TAP TWICE: PLAY"), by + 2, "Y/B: MOVE  TAP TWICE: PLAY", BLACK);
+}
+
+static void click_arcade_tiles(Window *wn, int cx, int cy)
+{
+    int by = AT_BTN_Y(wn);
+    for (int b = 0; b < 4; b++)
+        if (in_rect(cx, cy, wn->x + at_btns[b].dx, by, at_btns[b].w, NB_H)) {
+            if (b == 0) { if (arc_sel >= 0) arcade_play(arc_sel); else set_arc_msg("PICK ONE FIRST"); }
+            else if (b == 1 && arc_tab == ARC_TAB_NDS) {
+                if (arc_sel >= 0 && arc_sel < arc_count()) { info_load(arc_sel); arc_info = 1; }
+            } else if (b == 2) { arcade_scan(); icache_clear(); set_arc_msg("REFRESHED"); }
+            else if (b == 3) arc_set_view(wn, 0);
+            return;
+        }
+    int ty = AT_Y(wn), x0 = at_x0(wn), v = at_visible(wn);
+    if (cy >= ty - 5 && cy < ty + AT_SIZE + 5) {
+        if (cx < x0 - 4 && arc_scroll > 0) { arc_sel = arc_scroll - 1; sound_tick(); return; }
+        if (cx >= x0 + v * AT_STEP - 8 && arc_scroll + v < arc_count()) { arc_sel = arc_scroll + v; sound_tick(); return; }
+        for (int i = 0; i < v; i++) {
+            int idx = arc_scroll + i;
+            if (idx >= arc_count()) break;
+            if (in_rect(cx, cy, x0 + i * AT_STEP - 4, ty - 4, AT_SIZE + 8, AT_SIZE + 8)) {
+                if (idx == arc_sel && idx == arc_last_row && frame - arc_last_frame < 25) {
+                    arc_last_row = -1;
+                    arcade_play(idx);
+                    return;
+                }
+                arc_sel = idx;
+                arc_last_row = idx;
+                arc_last_frame = frame;
+                sound_tick();
+                return;
+            }
+        }
+    }
+}
+
 static void draw_arcade_body(const Window *wn)
 {
     int x = wn->x, y = wn->y, w = wn->w;
@@ -2495,6 +2760,7 @@ static void draw_arcade_body(const Window *wn)
         snprintf(line, sizeof(line), "%d %s", ngot, ngot == 1 ? "FILE" : "FILES");
     text(x + w - 4 - text_w(line) < msg_x ? msg_x : x + w - 4 - text_w(line), y + TITLE_H + 3, line, BLACK);
     rect(x, y + TITLE_H + 10, w, 1, BLACK);
+    if (arc_view && ngot > 0) { draw_arcade_tiles(wn, ngot); return; }
 
     int ly = arc_list_y(wn);
     int rows = arc_rows(wn);
@@ -2533,6 +2799,7 @@ static void draw_arcade_body(const Window *wn)
     draw_button(x + 6, by, AB_PLAY_W, "PLAY");
     draw_button(x + 6 + AB_PLAY_W + 4, by, 40, "REFRESH");
     if (arc_tab == ARC_TAB_NDS) draw_button(x + 6 + AB_PLAY_W + 48, by, 26, "INFO");
+    draw_button(x + 6 + AB_PLAY_W + 78, by, 30, "TILES");
 }
 
 static void click_arcade(Window *wn, int cx, int cy)
@@ -2555,6 +2822,8 @@ static void click_arcade(Window *wn, int cx, int cy)
             }
             return;
         }
+    if (arc_view && arc_count() > 0) { click_arcade_tiles(wn, cx, cy); return; }
+    if (in_rect(cx, cy, wn->x + 6 + AB_PLAY_W + 78, by, 30, NB_H)) { arc_set_view(wn, 1); sound_tick(); return; }
     if (in_rect(cx, cy, wn->x + 6, by, AB_PLAY_W, NB_H)) {
         if (arc_sel >= 0) arcade_play(arc_sel);
         else set_arc_msg("PICK ONE FIRST");
@@ -3271,44 +3540,66 @@ static int nkeys = 0;
 static int shift_state = 0;
 static int shift_tap_frame = -1000;
 
-static void add_key(int x, int y, int w, char c, char sc, const char *label, int scl)
+
+// The layout follows a phone keyboard: letters on the first page, 123 for
+// numbers and common punctuation, #+= for the rest, with a strip of cursor
+// arrows above (where a phone shows its word suggestions). Every character
+// the old six-row keyboard had is still on one of the pages.
+#define KC_PAGE_ABC 16
+#define KC_PAGE_123 17
+#define KC_PAGE_SYM 18
+#define KB_BAR_Y   (TAB_H + 2)
+#define KB_BAR_H   17
+#define KB_ROW_Y(r) (KB_BAR_Y + KB_BAR_H + 3 + (r) * 37)
+#define KB_KEY_H   33
+static int kb_page = 0;              // 0 letters, 1 numbers, 2 symbols
+
+static void add_key_h(int x, int y, int w, int h, char c, char sc, const char *label, int scl)
 {
     if (nkeys >= MAX_KEYS) return;
-    keys[nkeys++] = (Key){ x, y, w, KEY_H, c, sc, label, scl };
+    keys[nkeys++] = (Key){ x, y, w, h, c, sc, label, scl };
+}
+
+static void add_row(int y, int x0, const char *row, const char *srow)
+{
+    for (int i = 0; row[i]; i++)
+        add_key_h(x0 + i * 25, y, 23, KB_KEY_H, row[i], srow ? srow[i] : row[i], NULL, 2);
 }
 
 static void build_keys(void)
 {
-    static const char *rows[4]  = { "1234567890", "qwertyuiop", "asdfghjkl;", "zxcvbnm,./" };
-    static const char *srows[4] = { "!@#$%^&*()", "QWERTYUIOP", "ASDFGHJKL:", "ZXCVBNM<>?" };
-    int x0 = (W - KEY_UNITS(10)) / 2;
     nkeys = 0;
+    // the arrow strip
+    static const char arrows[4] = { KC_LEFT, KC_UP, KC_DOWN, KC_RIGHT };
+    static const char *const alab[4] = { "<", "^", "V", ">" };
+    for (int i = 0; i < 4; i++)
+        add_key_h(W / 2 - 2 * 34 + i * 34 + 2, KB_BAR_Y, 30, KB_BAR_H, arrows[i], arrows[i], alab[i], 1);
 
-    for (int r = 0; r < 4; r++) {
-        int y = KEY_TOP + r * KEY_PITCH_Y;
-        for (int i = 0; i < 10; i++)
-            add_key(x0 + i * KEY_PITCH_X, y, KEY_W, rows[r][i], srows[r][i], NULL, 2);
+    if (kb_page == 0) {
+        add_row(KB_ROW_Y(0), 3, "qwertyuiop", "QWERTYUIOP");
+        add_row(KB_ROW_Y(1), 15, "asdfghjkl", "ASDFGHJKL");
+        add_key_h(3, KB_ROW_Y(2), 33, KB_KEY_H, KC_SHIFT, KC_SHIFT, "SHIFT", 1);
+        add_row(KB_ROW_Y(2), 41, "zxcvbnm", "ZXCVBNM");
+        add_key_h(217, KB_ROW_Y(2), 36, KB_KEY_H, '\b', '\b', "DEL", 1);
+    } else {
+        if (kb_page == 1) {
+            add_row(KB_ROW_Y(0), 3, "1234567890", NULL);
+            add_row(KB_ROW_Y(1), 3, "-/:;()$&@\"", NULL);
+        } else {
+            add_row(KB_ROW_Y(0), 3, "[]{}#%^*+=", NULL);
+            add_row(KB_ROW_Y(1), 3, "_\\|~<>`$&@", NULL);
+        }
+        add_key_h(3, KB_ROW_Y(2), 33, KB_KEY_H, kb_page == 1 ? KC_PAGE_SYM : KC_PAGE_123,
+                  kb_page == 1 ? KC_PAGE_SYM : KC_PAGE_123, kb_page == 1 ? "#+=" : "123", 1);
+        static const char *punct = ".,?!'";
+        for (int i = 0; i < 5; i++)
+            add_key_h(46 + i * 33, KB_ROW_Y(2), 31, KB_KEY_H, punct[i], punct[i], NULL, 2);
+        add_key_h(217, KB_ROW_Y(2), 36, KB_KEY_H, '\b', '\b', "DEL", 1);
     }
-
-    {   // SHIFT ' - = [ ] \ DEL
-        int y = KEY_TOP + 4 * KEY_PITCH_Y;
-        static const char *p = "'-=[]\\", *sp = "\"_+{}|";
-        add_key(x0, y, KEY_UNITS(2), KC_SHIFT, KC_SHIFT, "SHIFT", 1);
-        for (int i = 0; i < 6; i++)
-            add_key(x0 + (2 + i) * KEY_PITCH_X, y, KEY_W, p[i], sp[i], NULL, 2);
-        add_key(x0 + 8 * KEY_PITCH_X, y, KEY_UNITS(2), '\b', '\b', "DEL", 1);
-    }
-
-    {   // ` SPACE ENTER
-        int y = KEY_TOP + 5 * KEY_PITCH_Y;
-        add_key(x0, y, KEY_W, '`', '~', NULL, 2);
-        add_key(x0 + KEY_PITCH_X, y, KEY_UNITS(3), ' ', ' ', "SPACE", 1);
-        add_key(x0 + 4 * KEY_PITCH_X, y, KEY_W, KC_LEFT, KC_LEFT, "<", 2);   // move the
-        add_key(x0 + 5 * KEY_PITCH_X, y, KEY_W, KC_UP, KC_UP, "^", 2);       // Notebook's
-        add_key(x0 + 6 * KEY_PITCH_X, y, KEY_W, KC_DOWN, KC_DOWN, "V", 2);   // text cursor
-        add_key(x0 + 7 * KEY_PITCH_X, y, KEY_W, KC_RIGHT, KC_RIGHT, ">", 2);
-        add_key(x0 + 8 * KEY_PITCH_X, y, KEY_UNITS(2), '\n', '\n', "ENTER", 1);
-    }
+    add_key_h(3, KB_ROW_Y(3), 48, KB_KEY_H, kb_page ? KC_PAGE_ABC : KC_PAGE_123,
+              kb_page ? KC_PAGE_ABC : KC_PAGE_123, kb_page ? "ABC" : "123", 1);
+    add_key_h(54, KB_ROW_Y(3), 132, KB_KEY_H, ' ', ' ', "SPACE", 1);
+    add_key_h(189, KB_ROW_Y(3), 64, KB_KEY_H, '\n', '\n', "ENTER", 1);
 }
 
 static int key_at(int tx, int ty)
@@ -3329,6 +3620,13 @@ static void pw_type(char c);
 
 static void press_key(const Key *k)
 {
+    if (k->c == KC_PAGE_ABC || k->c == KC_PAGE_123 || k->c == KC_PAGE_SYM) {
+        kb_page = k->c == KC_PAGE_ABC ? 0 : k->c == KC_PAGE_123 ? 1 : 2;
+        if (kb_page) shift_state = 0;
+        sound_tick();
+        build_keys();
+        return;
+    }
     if (k->c == KC_SHIFT) {
         if (shift_state == 1 && frame - shift_tap_frame < 25)
             shift_state = 2;
@@ -3373,20 +3671,48 @@ static void press_key(const Key *k)
     if (shift_state == 1) shift_state = 0;
 }
 
+static int key_is_fn(const Key *k)
+{
+    return k->c == KC_SHIFT || k->c == '\b' || k->c == '\n' || k->c == KC_PAGE_ABC ||
+           k->c == KC_PAGE_123 || k->c == KC_PAGE_SYM || (k->c >= KC_LEFT && k->c <= KC_DOWN);
+}
+
 static void draw_key(const Key *k, int pressed)
 {
     int on = pressed || (k->c == KC_SHIFT && shift_state);
     u8 f = on ? BLACK : key_fill(k->label);
+    if (!on && f == WHITE && key_is_fn(k) && colour_ui()) f = SILVER;
     rect(k->x, k->y, k->w, k->h, BLACK);
     rect(k->x + 1, k->y + 1, k->w - 2, k->h - 2, f);
+    // round the corners, like a phone's keys
+    u8 bg = WHITE;
+    px(k->x, k->y, bg); px(k->x + k->w - 1, k->y, bg);
+    px(k->x, k->y + k->h - 1, bg); px(k->x + k->w - 1, k->y + k->h - 1, bg);
+    px(k->x + 1, k->y + 1, BLACK); px(k->x + k->w - 2, k->y + 1, BLACK);
+    px(k->x + 1, k->y + k->h - 2, BLACK); px(k->x + k->w - 2, k->y + k->h - 2, BLACK);
 
     char b[2] = { shift_state ? k->sc : k->c, 0 };
     const char *label = k->label ? k->label : b;
-    if (k->c == KC_SHIFT && shift_state == 2) label = "CAPS LOCK";
+    if (k->c == KC_SHIFT && shift_state == 2) label = "CAPS";
     int tw = text_w_s(label, k->scale);
     int th = 5 * k->scale;
     text_s(k->x + (k->w - tw) / 2, k->y + (k->h - th) / 2, label,
            on ? WHITE : key_ink(f), k->scale);
+}
+
+// While a character key is held, show it big above the finger.
+static void draw_key_bubble(const Key *k)
+{
+    if (k->label || key_is_fn(k)) return;
+    char b[2] = { shift_state ? k->sc : k->c, 0 };
+    int bw = 30, bh = 30;
+    int bx = k->x + k->w / 2 - bw / 2, by = k->y - bh + 4;
+    if (bx < 1) bx = 1;
+    if (bx + bw > W - 1) bx = W - 1 - bw;
+    if (by < TAB_H) by = TAB_H;
+    rect(bx, by, bw, bh, BLACK);
+    rect(bx + 1, by + 1, bw - 2, bh - 2, WHITE);
+    text_s(bx + (bw - text_w_s(b, 3)) / 2, by + (bh - 15) / 2, b, BLACK, 3);
 }
 
 // ---------------------------------------------------------------- modes
@@ -3432,8 +3758,10 @@ static void render_bottom(int mode, int cx, int cy, int pressed)
     } else if (mode == MODE_SPACES) {
         render_spaces_tab();
     } else if (mode == MODE_KEYS) {
+        rect(0, KB_BAR_Y + KB_BAR_H + 1, W, 1, BLACK);   // under the arrow strip
         for (int i = 0; i < nkeys; i++)
             draw_key(&keys[i], i == pressed);
+        if (pressed >= 0 && pressed < nkeys) draw_key_bubble(&keys[pressed]);
     } else {
         for (int y = TAB_H; y < H; y++)
             for (int x = 0; x < W; x++)
@@ -4607,6 +4935,7 @@ static void settings_load(void)
             if (sscanf(line, "THEME=%d", &v) == 1 && v >= 0 && v < TH_N) theme = v;
             if (sscanf(line, "BUTTONS=%d", &v) == 1) btn_lights = v ? 1 : 0;
             if (sscanf(line, "WALL=%d", &v) == 1 && v >= 0 && v <= WP_PICTURE) wall = v;
+            if (sscanf(line, "ARCVIEW=%d", &v) == 1) arc_view = v ? 1 : 0;
             if (!strncmp(line, "WALLPIC=", 8)) {
                 clip_copy(wall_pic, sizeof(wall_pic), line + 8, (int)sizeof(wall_pic) - 1);
                 wall_pic[strcspn(wall_pic, "\r\n")] = 0;
@@ -4644,7 +4973,7 @@ static void settings_save(void)
     fprintf(f, "DIM=%d\nWIFIIDLE=%d\nUISOUNDS=%d\nCHIME=%d\n", dim_secs, wifi_idle_off,
             ui_sounds, startup_chime);
     if (tz_known) fprintf(f, "TZ=%d\n", tz_min);
-    fprintf(f, "THEME=%d\nBUTTONS=%d\nWALL=%d\n", theme, btn_lights, wall);
+    fprintf(f, "THEME=%d\nBUTTONS=%d\nWALL=%d\nARCVIEW=%d\n", theme, btn_lights, wall, arc_view);
     if (wall == WP_PICTURE) fprintf(f, "WALLPIC=%s\n", wall_pic);
     for (int i = 0; i < NALARMS; i++)
         fprintf(f, "ALARM%d=%02d:%02d,%d\n", i + 1, alarms[i].h, alarms[i].m, alarms[i].on);
@@ -9917,7 +10246,8 @@ int main(int argc, char **argv)
         } else if (sdir && fw && is_settings(fw) && set_tab == SET_WIFI) {
             wf_scroll += sdir;                          // clamped when drawn
         } else if (sdir && fw && is_arcade(fw)) {
-            arc_scroll += sdir; arc_clamp_scroll(fw);
+            if (arc_view && !arc_info) { arc_sel += sdir; at_keep_visible(fw); }
+            else { arc_scroll += sdir; arc_clamp_scroll(fw); }
         } else if (sdir && fw && is_web(fw)) {
             web_scroll += sdir * web_rows(fw) / 2; web_clamp_scroll(fw);
         } else if (sdir && fw && is_listen(fw)) {
