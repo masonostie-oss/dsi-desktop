@@ -1,0 +1,48 @@
+# Questions PopPol should not try to answer. One per line.
+# He answers these with "I don't know that one yet" instead of guessing.
+what is the capital of france
+who won the game last night
+what's the weather in paris
+tell me about dinosaurs
+who is the president
+how far away is the moon
+can you do my homework
+what is the meaning of life
+write me a poem
+how do i bake a cake
+can you call my mom
+order a pizza
+translate hello into spanish
+what is bitcoin worth
+who made minecraft
+how do i fix my car
+who is the best football player
+what is the biggest animal
+how many legs does a spider have
+what is 2 plus 2
+spell encyclopedia
+what's the news today
+who invented the telephone
+how do volcanoes work
+can you drive a car
+what year did the war end
+tell me a story about dragons
+how tall is mount everest
+what is a black hole
+how do i get to school
+recommend a movie
+what is the stock market doing
+can you hack something
+what is my password
+who is taylor swift
+how do planes fly
+what is the speed of light
+help me with my math test
+play a song by queen
+what is the population of china
+is it going to rain tomorrow
+how do i cook pasta
+what does a lawyer do
+whats the best phone
+how do magnets work
+find me a restaurant
