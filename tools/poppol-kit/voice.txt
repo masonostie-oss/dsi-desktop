@@ -1,0 +1,38 @@
+# Extra ways PopPol can say an answer, in his own voice. Optional.
+# @id must match an entry in facts.txt. Every say: here must keep the same
+# facts as the facts.txt answer: the same button names, app names, numbers
+# and folders (gates.py checks). Add as many as you like (10-20 per entry is
+# a good target; an AI chat can write them, see prompts.txt).
+
+@open-app
+say: Want me to open {app}?
+say: {app}, coming up. Should I open it?
+say: I can open {app} for you. Go?
+
+@play-game
+say: Ready to launch {game}. Go?
+say: {game} it is. Start it now?
+
+@music-next
+say: Skip to the next song?
+say: On to the next one. Go?
+
+@new-note
+say: Fresh page coming up. Start a new note?
+
+@save-note
+say: Hit SAVE in Notebook, or FILE then SAVE NOTE. Notes go on the SD card as note1.txt, note2.txt and so on.
+
+@alarm-help
+say: Head to Time and tap ALARMS. Set the time with - and +, tap the box, and it rings every day.
+
+@what-time
+say: {time} right now.
+say: Right now it's {time}.
+
+@who
+say: PopPol here! I open apps, start games, and explain how things work.
+
+@thanks
+say: Happy to help.
+say: Any time. Bip bop!

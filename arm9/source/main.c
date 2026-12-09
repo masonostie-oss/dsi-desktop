@@ -22,6 +22,7 @@
 #include "poppol.h"        // PopPol helper: fact file and rules (poppol.c)
 #include "xfer.h"          // File Transfer web server (xfer.c)
 #include "tips.h"          // PopPol tips and usage counters (tips.c)
+#include "safefile.h"      // power-cut-safe saves
 #include "ppm.h"           // PopPol's brain: the ternary model engine (ppm.arm.c)
 #include "poppol_brain_bin.h"  // the built-in brain (arm9/data/poppol_brain.bin)
 
@@ -333,7 +334,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C25b"
+#define BUILD_TAG "C27"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -607,11 +608,11 @@ static void note_save(void)
         if (!note_path[0]) { set_status("TOO MANY NOTES"); return; }
     }
 
-    FILE *f = fopen(note_path, "wb");
+    FILE *f = safe_open_w(note_path);
     if (!f) { set_status("SAVE FAILED"); note_path[0] = 0; return; }
     size_t wrote = fwrite(note, 1, (size_t)note_len, f);
-    fclose(f);
-    set_status(wrote == (size_t)note_len ? "SAVED" : "SAVE FAILED");
+    int ok = safe_commit(f, note_path);
+    set_status(wrote == (size_t)note_len && ok ? "SAVED" : "SAVE FAILED");
 }
 
 static int note_load(const char *path)
@@ -837,6 +838,7 @@ static void open_picture(const char *dir, const char *name);
 static void clip_take(int cut);
 static void clip_paste(void);
 static void new_folder(void);
+static void drives_undo(void);
 static int copy_tick(void);
 static void finder_open_sel(void);
 static void album_in_pictures(void);
@@ -3253,6 +3255,19 @@ static void free_name(char *out, size_t n, const char *dir, const char *name);
 static void finder_clamp_scroll(const Window *wn);
 static int path_is_dir(const char *p);
 
+// ---- Drives undo: the last thing done to a file, and how to take it back
+enum { DU_NONE, DU_TRASH, DU_RENAME, DU_MOVE, DU_COPY, DU_FOLDER };
+static int du_kind = DU_NONE;
+static char du_a[PATH_LEN], du_b[PATH_LEN];   // TRASH/RENAME/MOVE: from, to; COPY/FOLDER: made
+static void du_set(int kind, const char *a, const char *b)
+{
+    du_kind = kind;
+    snprintf(du_a, sizeof(du_a), "%s", a ? a : "");
+    snprintf(du_b, sizeof(du_b), "%s", b ? b : "");
+}
+
+static char trash_last[PATH_LEN];   // where trash_move put the last thing
+
 static int trash_move(const char *path)
 {
     char td[64], to[PATH_LEN], idx[96];
@@ -3260,6 +3275,7 @@ static int trash_move(const char *path)
     mkdir(td, 0777);
     free_name(to, sizeof(to), td, file_name_of(path));
     if (rename(path, to) != 0) return 0;
+    snprintf(trash_last, sizeof(trash_last), "%s", to);
     snprintf(idx, sizeof(idx), "%s/.where.txt", td);
     FILE *f = fopen(idx, "ab");
     if (f) { fprintf(f, "%s\t%s\n", file_name_of(to), path); fclose(f); }
@@ -3271,6 +3287,7 @@ static void ask_delete(int idx)
     char path[PATH_LEN];
     path_in_cwd(path, sizeof(path), ents[idx].name);
     if (!trash_move(path)) { set_finder_msg("COULDN'T MOVE IT TO THE TRASH"); sound_beep(); return; }
+    du_set(DU_TRASH, path, trash_last);
     sound_trash();
     if (note_path[0] && strcmp(note_path, path) == 0) note_path[0] = 0;   // the note is now unsaved
     int keep = fscroll;
@@ -3967,8 +3984,8 @@ static void rec_cb(void *buf, int len)
     for (int i = 0; i < n; i++) {
         // take out the mic's DC offset, then boost x MEMO_GAIN (clamped)
         int raw = src[i];
-        if (rec_dc_new) { rec_dc = raw << 8; rec_dc_new = 0; }
-        rec_dc += ((raw << 8) - rec_dc) >> 9;
+        if (rec_dc_new) { rec_dc = raw * 256; rec_dc_new = 0; }
+        rec_dc += (raw * 256 - rec_dc) / 512;
         int g = (raw - (rec_dc >> 8)) * MEMO_GAIN;
         if (g > 32767) g = 32767;
         if (g < -32768) g = -32768;
@@ -4941,7 +4958,7 @@ static void settings_load(void)
 {
     char p[64];
     settings_path(p, sizeof(p));
-    FILE *f = fopen(p, "rb");
+    FILE *f = safe_open_r(p);
     if (f) {
         char line[96];
         while (fgets(line, sizeof(line), f)) {
@@ -4981,7 +4998,7 @@ static void settings_save(void)
     if (!sd_ok) return;
     char p[64];
     settings_path(p, sizeof(p));
-    FILE *f = fopen(p, "wb");
+    FILE *f = safe_open_w(p);
     if (!f) return;
     fprintf(f, "VOLUME=%d\nBRIGHTNESS=%d\nCLOCK24=%d\n", set_volume, set_bright, clock24);
     fprintf(f, "DIM=%d\nWIFIIDLE=%d\nUISOUNDS=%d\nCHIME=%d\n", dim_secs, wifi_idle_off,
@@ -4991,7 +5008,7 @@ static void settings_save(void)
     if (wall == WP_PICTURE) fprintf(f, "WALLPIC=%s\n", wall_pic);
     for (int i = 0; i < NALARMS; i++)
         fprintf(f, "ALARM%d=%02d:%02d,%d\n", i + 1, alarms[i].h, alarms[i].m, alarms[i].on);
-    fclose(f);
+    safe_commit(f, p);
 }
 
 static void now_tm(struct tm *out)
@@ -6290,7 +6307,7 @@ static void books_load(void)
     if (!sd_ok) return;
     char p[80];
     books_path(p, sizeof(p));
-    FILE *f = fopen(p, "rb");
+    FILE *f = safe_open_r(p);
     if (!f) return;
     char line[NET_URL_MAX + WEB_TITLE_MAX + 4];
     while (web_nbooks < WB_BOOK_MAX && fgets(line, sizeof(line), f)) {
@@ -6310,11 +6327,11 @@ static void books_save(void)
     if (!sd_ok) return;
     char p[80];
     books_path(p, sizeof(p));
-    FILE *f = fopen(p, "wb");
+    FILE *f = safe_open_w(p);
     if (!f) { set_web_msg("COULDN'T SAVE BOOKMARKS"); return; }
     for (int i = 0; i < web_nbooks; i++)
         fprintf(f, "%s|%s\n", web_books[i], web_book_names[i]);
-    fclose(f);
+    if (!safe_commit(f, p)) set_web_msg("COULDN'T SAVE BOOKMARKS");
 }
 
 // Builds a page from HTML made here (home and error pages).
@@ -6831,7 +6848,7 @@ enum {
     MA_LISTEN, MA_MUSIC_PAUSE, MA_MUSIC_NEXT, MA_TIME, MA_POPPOL, MA_WEB,
     MA_RENAME_NOTE, MA_RENAME_FILE, MA_SAVE_DRAWING, MA_CLEAR_DRAWING,
     MA_ADD_BOOKMARK, MA_WEB_HOME, MA_LEAVE, MA_UTILITIES, MA_NONE,
-    MA_CUT, MA_COPY, MA_PASTE, MA_NEW_FOLDER, MA_DELETE, MA_OPEN_FILE,
+    MA_UNDO_DRIVES, MA_CUT, MA_COPY, MA_PASTE, MA_NEW_FOLDER, MA_DELETE, MA_OPEN_FILE,
     MA_OPEN_DRAWING, MA_NEW_DRAWING, MA_SAVE_NEW_DRAWING, MA_CAMERA, MA_ALBUM,
     MA_MUSIC_STOP, MA_GET_INFO, MA_SORT, MA_OPEN_NOTE, MA_SAVE_NEW_NOTE, MA_UNDO_NOTE,
     MA_CUT_TEXT, MA_COPY_TEXT, MA_PASTE_TEXT, MA_SELECT_ALL, MA_UNDO_DRAWING,
@@ -6870,7 +6887,7 @@ static const MenuItem mf_drives[] = { { "OPEN", MA_OPEN_FILE }, { "GET INFO", MA
                                       { "NEW FOLDER", MA_NEW_FOLDER }, { "RENAME...", MA_RENAME_FILE },
                                       { "MOVE TO TRASH", MA_DELETE }, { "SORT: NAME/SIZE/DATE", MA_SORT },
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem me_drives[] = { { "CUT", MA_CUT }, { "COPY", MA_COPY }, { "PASTE", MA_PASTE } };
+static const MenuItem me_drives[] = { { "UNDO", MA_UNDO_DRIVES }, { "CUT", MA_CUT }, { "COPY", MA_COPY }, { "PASTE", MA_PASTE } };
 static const MenuItem mf_camera[] = { { "TAKE PHOTOS", MA_CAMERA }, { "ALBUM", MA_ALBUM },
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem mf_memos[] = { { "NEW RECORDING", MA_MEMO_REC }, { "PLAY/STOP", MA_MEMO_PLAY },
@@ -7119,6 +7136,7 @@ static void do_rename(void)
         return;
     }
     memo_scanned = 0;
+    du_set(DU_RENAME, ren_path, to);
     if (note_path[0] && strcmp(note_path, ren_path) == 0)
         clip_copy(note_path, sizeof(note_path), to, (int)sizeof(note_path) - 1);
     int f = find_win("DRIVES");
@@ -7261,6 +7279,7 @@ static void menu_do(int action)
         case MA_CUT:         clip_take(1); break;
         case MA_COPY:        clip_take(0); break;
         case MA_PASTE:       clip_paste(); break;
+        case MA_UNDO_DRIVES: drives_undo(); break;
         case MA_NEW_FOLDER:  new_folder(); break;
         case MA_DELETE:
             if (fsel >= 0 && fsel < nents && strcmp(ents[fsel].name, "..")) ask_delete(fsel);
@@ -7409,8 +7428,226 @@ static int pp_light_on = 0;
 static int pp_game_count(void) { return ngames; }
 static const char *pp_game_name(int i) { return (i >= 0 && i < ngames) ? games[i].name : ""; }
 
+// ---- what PopPol knows about you, from his first-run questions
+// (sd:/_nds/poppol/owner.txt, key=value). Nothing is built in: every DSi
+// starts with a blank PopPol that asks.
+enum { ME_NAME, ME_COLOR, ME_GAME, ME_MUSIC, ME_FOOD, ME_PET, ME_FUN, ME_N };
+static const char *const me_keys[ME_N] = { "name", "color", "game", "music", "food", "pet", "fun" };
+static const char *const me_questions[ME_N] = {
+    "What should I call you?",
+    "What's your favorite color?",
+    "What's your favorite game?",
+    "What music or band do you like most?",
+    "What's your favorite food?",
+    "Do you have a pet? Type its name, or no.",
+    "What do you like doing for fun?",
+};
+#define ME_LEN 40
+static char me_val[ME_N][ME_LEN];
+static int me_loaded = 0, me_file = 0;     // me_file: owner.txt exists
+static int wiz_step = -1;                  // the question being asked, -1 = none
+static int wiz_offered = 0;                // asked once this session already
+static int wiz_just_started = 0;
+
+static void me_path(char *out, size_t n)
+{
+    find_card_root();
+    snprintf(out, n, "%s_nds/poppol/owner.txt", card_root);
+}
+
+static void me_load(void)
+{
+    me_loaded = 1;
+    me_file = 0;
+    memset(me_val, 0, sizeof(me_val));
+    if (!sd_ok) return;
+    char p[64], line[96];
+    me_path(p, sizeof(p));
+    FILE *f = safe_open_r(p);
+    if (!f) return;
+    me_file = 1;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *eq = strchr(line, '=');
+        if (!eq || line[0] == '#') continue;
+        *eq = 0;
+        for (int i = 0; i < ME_N; i++)
+            if (!strcmp(line, me_keys[i])) clip_copy(me_val[i], ME_LEN, eq + 1, ME_LEN - 1);
+    }
+    fclose(f);
+}
+
+static void me_save(void)
+{
+    if (!sd_ok) return;
+    char p[64];
+    me_path(p, sizeof(p));
+    FILE *f = safe_open_w(p);
+    if (!f) return;
+    fputs("# What PopPol knows about you. Edit or delete this file; say setup to answer again.\n", f);
+    for (int i = 0; i < ME_N; i++) fprintf(f, "%s=%s\n", me_keys[i], me_val[i]);
+    if (safe_commit(f, p)) me_file = 1;
+}
+
+static int me_no_pet(void)
+{
+    char l[ME_LEN];
+    int i = 0;
+    for (; me_val[ME_PET][i] && i < ME_LEN - 1; i++) l[i] = (char)tolower((unsigned char)me_val[ME_PET][i]);
+    l[i] = 0;
+    return !strcmp(l, "no") || !strcmp(l, "none") || !strcmp(l, "nope") || !strncmp(l, "no ", 3);
+}
+
+// your name: from the questions, else the DSi's own profile
+static int me_name(char *out, int n)
+{
+    if (!me_loaded) me_load();
+    if (me_val[ME_NAME][0]) { snprintf(out, n, "%s", me_val[ME_NAME]); return 1; }
+    return profile_name_word(out, n);
+}
+
+static void me_sentence(int k, char *out, int n)
+{
+    const char *v = me_val[k];
+    if (!v[0]) {
+        snprintf(out, n, "You haven't told me that yet. Say setup and I'll ask you.");
+        return;
+    }
+    switch (k) {
+        case ME_COLOR: snprintf(out, n, "Your favorite color is %s.", v); break;
+        case ME_GAME:  snprintf(out, n, "Your favorite game is %s.", v); break;
+        case ME_MUSIC: snprintf(out, n, "You like %s most.", v); break;
+        case ME_FOOD:  snprintf(out, n, "Your favorite food is %s.", v); break;
+        case ME_PET:
+            if (me_no_pet()) snprintf(out, n, "You told me you don't have a pet.");
+            else snprintf(out, n, "Your pet is %s!", v);
+            break;
+        case ME_FUN:   snprintf(out, n, "For fun, you like %s.", v); break;
+        default:       snprintf(out, n, "%s", v); break;
+    }
+}
+
+static int me_var(const char *name, char *out, int n)
+{
+    if (strncmp(name, "me.", 3) != 0) return 0;
+    if (!me_loaded) me_load();
+    const char *k = name + 3;
+    char nm[ME_LEN];
+    if (!strcmp(k, "comma")) {
+        if (me_name(nm, sizeof(nm))) snprintf(out, n, ", %s", nm);
+        else out[0] = 0;
+        return 1;
+    }
+    if (!strcmp(k, "name")) {
+        if (me_val[ME_NAME][0]) snprintf(out, n, "You're %s!", me_val[ME_NAME]);
+        else if (me_name(nm, sizeof(nm))) snprintf(out, n, "You're %s! That's the name on this DSi.", nm);
+        else snprintf(out, n, "I don't know your name yet. Say setup and I'll ask.");
+        return 1;
+    }
+    if (!strcmp(k, "all")) {
+        int o = 0, any = 0;
+        out[0] = 0;
+        if (me_name(nm, sizeof(nm))) { o += snprintf(out + o, n - o, "You're %s.", nm); any = 1; }
+        for (int i = ME_COLOR; i < ME_N && o < n - 1; i++)
+            if (me_val[i][0]) {
+                char t[96];
+                me_sentence(i, t, sizeof(t));
+                o += snprintf(out + o, n - o, "%s%s", any ? " " : "", t);
+                any = 1;
+            }
+        if (!any) snprintf(out, n, "Not much yet! Say setup and I'll ask you a few questions.");
+        return 1;
+    }
+    for (int i = ME_COLOR; i < ME_N; i++)
+        if (!strcmp(k, me_keys[i])) { me_sentence(i, out, n); return 1; }
+    return 0;
+}
+
+static void pp_say(const char *s);
+static void pp_set_start_suggestions(void);
+
+static void wiz_ask(void)
+{
+    char t[PP_TEXT_MAX], nm[ME_LEN];
+    if (wiz_step == ME_NAME && me_name(nm, sizeof(nm)))
+        snprintf(t, sizeof(t), "Question 1 of %d: %s (ENTER keeps %s.)", ME_N, me_questions[0], nm);
+    else
+        snprintf(t, sizeof(t), "Question %d of %d: %s", wiz_step + 1, ME_N, me_questions[wiz_step]);
+    pp_say(t);
+    snprintf(pp_sugg[0], PP_LINE_MAX, "SKIP");
+    snprintf(pp_sugg[1], PP_LINE_MAX, "STOP QUESTIONS");
+    pp_nsugg = 2;
+}
+
+static void wiz_start(int first)
+{
+    if (!me_loaded) me_load();
+    wiz_offered = 1;
+    wiz_step = 0;
+    wiz_just_started = 1;
+    if (first) {
+        pp_say("Hi, I'm PopPol! Let's get to know each other: 7 quick questions. "
+               "Type an answer and press ENTER. ENTER alone skips one.");
+        pp_asked[0] = 0;
+        snprintf(pp_sugg[0], PP_LINE_MAX, "OK, ASK ME");
+        snprintf(pp_sugg[1], PP_LINE_MAX, "NOT NOW");
+        pp_nsugg = 2;
+        wiz_step = -2;                       // waiting for OK
+        return;
+    }
+    wiz_ask();
+}
+
+static void wiz_finish(void)
+{
+    wiz_step = -1;
+    me_save();
+    char t[PP_TEXT_MAX], nm[ME_LEN];
+    if (me_name(nm, sizeof(nm)))
+        snprintf(t, sizeof(t), "Thanks, %s! I'll remember. Ask me what do you know about me, "
+                 "or say setup to change your answers.", nm);
+    else
+        snprintf(t, sizeof(t), "Thanks! I'll remember. Ask me what do you know about me, "
+                 "or say setup to change your answers.");
+    pp_say(t);
+    pp_set_start_suggestions();
+}
+
+// An answer typed (or tapped) while PopPol asks his questions.
+static void wiz_answer(const char *q)
+{
+    char a[ME_LEN];
+    while (*q == ' ') q++;
+    clip_copy(a, sizeof(a), q, ME_LEN - 1);
+    size_t n = strlen(a);
+    while (n && (a[n - 1] == ' ' || a[n - 1] == '.' || a[n - 1] == '!')) a[--n] = 0;
+    char l[ME_LEN];
+    for (size_t i = 0; i <= n; i++) l[i] = (char)tolower((unsigned char)a[i]);
+    snprintf(pp_asked, sizeof(pp_asked), "%s", a);
+    if (wiz_step == -2) {                    // the first-run offer
+        if (!strcmp(l, "not now") || !strcmp(l, "no") || !strcmp(l, "later")) {
+            wiz_step = -1;
+            me_save();                       // don't ask again; setup still works
+            pp_say("Okay! Say setup whenever you like.");
+            pp_set_start_suggestions();
+            return;
+        }
+        wiz_step = 0;
+        wiz_ask();
+        return;
+    }
+    if (!strcmp(l, "stop questions") || !strcmp(l, "stop") || !strcmp(l, "cancel")) {
+        wiz_finish();
+        return;
+    }
+    if (n && strcmp(l, "skip")) clip_copy(me_val[wiz_step], ME_LEN, a, ME_LEN - 1);
+    if (++wiz_step >= ME_N) { wiz_finish(); return; }
+    wiz_ask();
+}
+
 static int pp_var(const char *name, char *out, int n)
 {
+    if (me_var(name, out, n)) return 1;
     static const char *const days[7] = { "Sunday", "Monday", "Tuesday", "Wednesday",
                                          "Thursday", "Friday", "Saturday" };
     static const char *const months[12] = { "January", "February", "March", "April", "May",
@@ -7613,6 +7850,9 @@ static void pp_open(void)
         pp_refresh_names();
     }
     open_window("POPPOL");
+    // the first time PopPol is opened on this card: his get-to-know-you questions
+    if (!me_loaded) me_load();
+    if (sd_ok && !me_file && !wiz_offered && wiz_step == -1) wiz_start(1);
 }
 
 static void pp_say(const char *s);
@@ -7705,10 +7945,15 @@ static int pp_switch(const char *q)
         pp_face = PP_FACE_HAPPY;
         return 1;
     }
-    // who am I / when is my birthday: from the console's own settings
-    if (strstr(l, "my name") || strcmp(l, "who am i") == 0 || strstr(l, "my birthday")) {
-        char nm[16], say[120];
-        int has = profile_name_word(nm, sizeof(nm));
+    if (!strcmp(l, "setup") || !strcmp(l, "set up") || !strcmp(l, "get to know me") ||
+        !strcmp(l, "ask me your questions") || !strcmp(l, "redo setup")) {
+        wiz_start(0);
+        return 1;
+    }
+    // when is my birthday: from the console's own settings
+    if (strstr(l, "my birthday")) {
+        char nm[ME_LEN], say[120];
+        int has = me_name(nm, sizeof(nm));
         if (strstr(l, "birthday")) {
             static const char *const mon[12] = { "January", "February", "March", "April", "May",
                 "June", "July", "August", "September", "October", "November", "December" };
@@ -7744,7 +7989,9 @@ static void pp_show_reply(const char *q);
 
 static void pp_submit(const char *q)
 {
-    if (!q[0] || pb_busy) return;
+    if (pb_busy) return;
+    if (wiz_step != -1) { wiz_answer(q); pp_in[0] = 0; return; }
+    if (!q[0]) return;
     snprintf(pp_asked, sizeof(pp_asked), "%s", q);
     if (pp_switch(q)) {
         pp_set_start_suggestions();
@@ -8066,7 +8313,9 @@ static void draw_poppol_body(const Window *wn)
             if (!pb_busy && pp_shown >= (int)strlen(pp_rep.text)) {
                 char info[64];
                 int toks = pp_tokens(pp_asked) + pp_tokens(pp_rep.text) + 3;
-                if (pp_rep.id[0] && pp_rep.score < 0)
+                if (wiz_step != -1)
+                    snprintf(info, sizeof(info), "ENTER ALONE SKIPS - POPPOL TAB TO STOP");
+                else if (pp_rep.id[0] && pp_rep.score < 0)
                     snprintf(info, sizeof(info), "@%s  BRAIN %d.%dS  %d/128 TOKENS", pp_rep.id,
                              pb_frames / 60, (pb_frames % 60) / 6, toks);
                 else if (pp_rep.id[0])
@@ -8175,10 +8424,11 @@ static int pop_tab_touch(int tx, int ty, int mode)
     for (int i = 0; i < pp_nsugg; i++)
         if (in_rect(tx, ty, 8, PT_SUG_Y + i * (PT_SUG_H + PT_SUG_GAP), W - 16, PT_SUG_H)) {
             sound_tick();
-            pp_open();
             char q[PP_LINE_MAX];
             snprintf(q, sizeof(q), "%s", pp_sugg[i]);
-            pp_submit(q);
+            wiz_just_started = 0;
+            pp_open();
+            if (!wiz_just_started) pp_submit(q);
             return mode;
         }
     int bw = (W - 16 - 8) / 3;
@@ -8245,8 +8495,21 @@ static int tip_tick(void)
         tip_battery = getBatteryLevel();
         int lvl = (int)(tip_battery & BATTERY_LEVEL_MASK);
         int low = lvl <= 3 && !(tip_battery & BATTERY_CHARGER_CONNECTED);
-        if (low && !tip_low) tip_offer(tips_event("battery"), 0);
+        // low: PopPol's tip (or a plain warning when tips are off), and a beep;
+        // nearly empty: a second warning, whatever the tip settings
+        static int tip_crit = 0;
+        int crit = lvl <= 1 && !(tip_battery & BATTERY_CHARGER_CONNECTED);
+        if (low && !tip_low) {
+            const char *t = tips_event("battery");
+            tip_offer(t ? t : "The battery is getting low. Time to plug in the charger!", 0);
+            sound_beep();
+        }
+        if (crit && !tip_crit) {
+            tip_offer("The battery is almost empty! Save your work and plug in now.", 0);
+            sound_beep();
+        }
         tip_low = low;
+        tip_crit = crit;
     }
     if ((frame % 3600) == 1800) tip_offer(tips_event("minute"), 0);
 
@@ -9299,6 +9562,7 @@ static void clip_paste(void)
     }
     if (clip_cut) {
         if (rename(clip_path, to) != 0) { set_finder_msg("COULDN'T MOVE IT"); sound_beep(); return; }
+        du_set(DU_MOVE, clip_path, to);
         if (note_path[0] && !strcmp(note_path, clip_path)) snprintf(note_path, sizeof(note_path), "%s", to);
         if (paint_file[0] && !strcmp(paint_file, clip_path)) snprintf(paint_file, sizeof(paint_file), "%s", to);
         clip_path[0] = 0;
@@ -9315,6 +9579,7 @@ static void clip_paste(void)
     int ok = isdir ? cj_walk(clip_path, to, 0) : cj_add(clip_path, to);
     if (!ok && !cj_n) { set_finder_msg("COULDN'T COPY IT"); sound_beep(); return; }
     if (!ok) set_finder_msg("TOO MANY FILES: COPYING SOME");
+    du_set(DU_COPY, to, NULL);
     if (isdir) load_dir();
 }
 
@@ -9365,11 +9630,85 @@ static int copy_tick(void)
     return 0;
 }
 
+static void path_fix_after_move(const char *from, const char *to)
+{
+    if (note_path[0] && !strcmp(note_path, from)) snprintf(note_path, sizeof(note_path), "%s", to);
+    if (paint_file[0] && !strcmp(paint_file, from)) snprintf(paint_file, sizeof(paint_file), "%s", to);
+}
+
+// EDIT > UNDO in Drives: takes back the last trash, rename, move, copy or
+// new folder. A copy is undone by moving the copy to the Trash, so nothing
+// is ever deleted for good here.
+static void drives_undo(void)
+{
+    if (copy_busy()) { set_finder_msg("STILL COPYING"); sound_beep(); return; }
+    int ok = 0;
+    switch (du_kind) {
+        case DU_TRASH: {
+            // put it back where it was (unless something new took the name)
+            if (!file_exists(du_b) || file_exists(du_a)) break;
+            if (rename(du_b, du_a) != 0) break;
+            // drop its line from the Trash's index
+            char td[64], idx[96];
+            trash_dir_for(du_a, td, sizeof(td));
+            snprintf(idx, sizeof(idx), "%s/.where.txt", td);
+            FILE *f = fopen(idx, "rb");
+            if (f) {
+                fseek(f, 0, SEEK_END);
+                long sz = ftell(f);
+                fseek(f, 0, SEEK_SET);
+                char *keep = malloc(sz + 1), line[PATH_LEN + 80];
+                size_t kl = 0;
+                const char *nm = file_name_of(du_b);
+                while (keep && fgets(line, sizeof(line), f)) {
+                    char *tab = strchr(line, '\t');
+                    if (tab && (size_t)(tab - line) == strlen(nm) && !strncmp(line, nm, tab - line)) continue;
+                    size_t l = strlen(line);
+                    memcpy(keep + kl, line, l);
+                    kl += l;
+                }
+                fclose(f);
+                if (keep && (f = fopen(idx, "wb"))) { fwrite(keep, 1, kl, f); fclose(f); }
+                free(keep);
+            }
+            ok = 1;
+            break;
+        }
+        case DU_RENAME:
+        case DU_MOVE:
+            if (!file_exists(du_b) || (strcasecmp(du_a, du_b) && file_exists(du_a))) break;
+            ok = rename(du_b, du_a) == 0;
+            if (ok) path_fix_after_move(du_b, du_a);
+            break;
+        case DU_COPY:
+            ok = file_exists(du_a) && trash_move(du_a);
+            break;
+        case DU_FOLDER:
+            ok = rmdir(du_a) == 0;        // only if it's still empty
+            break;
+        default:
+            set_finder_msg("NOTHING TO UNDO");
+            return;
+    }
+    du_kind = DU_NONE;
+    if (!ok) { set_finder_msg("COULDN'T UNDO THAT"); sound_beep(); return; }
+    memo_scanned = 0;
+    int keep = fscroll;
+    load_dir();
+    fscroll = keep;
+    int w = find_win("DRIVES");
+    if (w >= 0) finder_clamp_scroll(&wins[w]);
+    if (find_win("TRASH") >= 0) trash_scan();
+    set_finder_msg("UNDONE");
+    sound_tick();
+}
+
 static void new_folder(void)
 {
     char to[PATH_LEN];
     free_name(to, sizeof(to), cwd_str, "NEW FOLDER");
     if (mkdir(to, 0777) != 0) { set_finder_msg("COULDN'T MAKE IT"); sound_beep(); return; }
+    du_set(DU_FOLDER, to, NULL);
     load_dir();
     for (int i = 0; i < nents; i++)
         if (!strcmp(ents[i].name, file_name_of(to))) fsel = i;
@@ -9722,7 +10061,7 @@ static void spaces_save(void)
     if (!sd_ok) return;
     char p[64];
     spaces_path(p, sizeof(p));
-    FILE *f = fopen(p, "wb");
+    FILE *f = safe_open_w(p);
     if (!f) return;
     for (int i = 0; i < nspaces; i++) {
         const Space *s = &spaces[i];
@@ -9733,7 +10072,7 @@ static void spaces_save(void)
             fprintf(f, "A|%lu|%lu|%d|%s\n", (unsigned long)s->count,
                     (unsigned long)s->last, s->pin, s->name);
     }
-    fclose(f);
+    safe_commit(f, p);
 }
 
 // copy the text up to the next '|' (or the line end) and step past it
@@ -9760,7 +10099,7 @@ static void spaces_load(void)
 
     char p[64];
     spaces_path(p, sizeof(p));
-    FILE *f = sd_ok ? fopen(p, "rb") : NULL;
+    FILE *f = sd_ok ? safe_open_r(p) : NULL;
     if (f) {
         static char line[ARC_PATH_LEN + SP_NAME_LEN + 40];
         while (fgets(line, sizeof(line), f)) {
@@ -10149,9 +10488,9 @@ int main(int argc, char **argv)
         settings_save();
     }
     {
-        static char bday_tip[48];
-        char nm[16];
-        if (profile_is_birthday() && profile_name_word(nm, sizeof(nm))) {
+        static char bday_tip[64];
+        char nm[ME_LEN];
+        if (profile_is_birthday() && me_name(nm, sizeof(nm))) {
             snprintf(bday_tip, sizeof(bday_tip), "Happy birthday, %s!", nm);
             tip_offer(bday_tip, 100);
         } else {

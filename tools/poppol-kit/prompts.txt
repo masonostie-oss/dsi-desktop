@@ -1,0 +1,32 @@
+Prompts for an AI chat (Claude, Gemini, a local Qwen...) to grow the data.
+Paste one facts.txt entry where it says ENTRY. Check what comes back before
+adding it: gates.py will also catch voice lines that change a fact.
+
+---- more ways to ask (goes in more_questions.txt)
+Here is one entry from a help file for a small handheld desktop:
+ENTRY
+Write 60 different ways a person might type this request to a helper robot
+on a tiny keyboard: short, loose, slangy, kid-style, some with typos, some
+polite, some blunt. Keep {app} or {game} exactly as written if they appear.
+Reply only with lines in this form, no numbering:
+<id> | <question>
+using the entry's @name (without the @) as <id>.
+
+---- PopPol's voice (goes in voice.txt)
+PopPol is a small, upbeat industrial robot helper with a visor. He talks in
+short, direct, friendly sentences, like a hero sidekick. Here is one entry:
+ENTRY
+Write 12 new ways PopPol could say this entry's say: (or confirm:) line.
+Rules: keep every button name in CAPS, every app name, number, folder and
+file name exactly as in the original; don't add any new facts; keep {app},
+{game}, {time}, {date} exactly; one or two sentences; under 120 letters.
+Reply as:
+@<id>
+say: <line>
+say: <line>
+...
+
+---- things PopPol shouldn't answer (goes in refusals.txt)
+Write 100 short questions someone might ask a helper robot on a handheld
+that are NOT about using the device: trivia, homework, news, chit-chat.
+One per line, lower case, no numbering.

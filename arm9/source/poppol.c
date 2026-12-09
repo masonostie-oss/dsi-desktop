@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------- built-in facts
 // Written to facts.txt the first time, so it can be edited in Notebook.
 static const char default_facts[] =
-"# PopPol facts (v4). Edit me in Notebook!\n"
+"# PopPol facts (v5). Edit me in Notebook!\n"
 "# Each entry starts with @name. ask: lines are ways people ask, split by |.\n"
 "# say: is the exact answer. do: is an action PopPol asks about first.\n"
 "# {app} is any app name, {game} is any game in Arcade.\n"
@@ -180,7 +180,7 @@ static const char default_facts[] =
 "\n"
 "@about-desktop\n"
 "ask: what is this | what is this desktop | what is dsi-desktop | who made this desktop\n"
-"say: This is the DSi desktop, a little computer desktop for your DSi, made by Mason.\n"
+"say: This is DSi Desktop, a little computer desktop for your DSi. It's free and open source, from Ostie Works.\n"
 "\n"
 "# ---- newer desktop help (v4)\n"
 "\n"
@@ -256,7 +256,7 @@ static const char default_facts[] =
 "\n"
 "@who-made-you\n"
 "ask: who made you | who built you | who created you | who is your creator | who is your maker\n"
-"say: Mason built me at Ostie Works. I help out on his DSi desktop.\n"
+"say: I was built at Ostie Works to help out on the DSi desktop.\n"
 "\n"
 "@what-are-you\n"
 "ask: what are you | are you a robot | are you real | are you an ai | what kind of robot are you\n"
@@ -264,7 +264,7 @@ static const char default_facts[] =
 "\n"
 "@poppol-family\n"
 "ask: are there other poppols | poppol 85 | poppol zero | your family | your brothers\n"
-"say: There's PopPol 85, the first one, me, PopPol Pocket, and PopPol Zero, the big one on Mason's RTX 4070.\n"
+"say: There's PopPol 85, the first one, me, PopPol Pocket, and PopPol Zero, the big one that runs on a desktop PC.\n"
 "\n"
 "@poppol-pocket\n"
 "ask: what is poppol pocket | why pocket | which poppol are you | your full name\n"
@@ -284,7 +284,7 @@ static const char default_facts[] =
 "\n"
 "@ostie-works\n"
 "ask: what is ostie works | ostie works | tell me about ostie works | who is ostie works\n"
-"say: Ostie Works is Mason's computer company. It makes the OQ 85 computer and the OWL desktops.\n"
+"say: Ostie Works makes the OWL desktops. This DSi desktop is one of them.\n"
 "\n"
 "@owl\n"
 "ask: what is owl | owl os | what does owl mean | owl desktop\n"
@@ -298,11 +298,11 @@ static const char default_facts[] =
 "\n"
 "@good-morning\n"
 "ask: good morning | morning poppol | rise and shine\n"
-"say: Good morning! It's {time}. What's first?\n"
+"say: Good morning{me.comma}! It's {time}. What's first?\n"
 "\n"
 "@good-night\n"
 "ask: good night | night poppol | going to bed | i'm going to sleep\n"
-"say: Good night! Want an alarm? Ask me to set an alarm.\n"
+"say: Good night{me.comma}! Want an alarm? Ask me to set an alarm.\n"
 "\n"
 "@bored\n"
 "ask: i'm bored | im bored | nothing to do | what should i do | entertain me\n"
@@ -322,7 +322,7 @@ static const char default_facts[] =
 "\n"
 "@favorite\n"
 "ask: what is your favorite game | your favorite color | your favorite song | what do you like\n"
-"say: I like yellow, same as Mason, plus bips and helping out. Games? Whatever you're playing!\n"
+"say: I like yellow, bips and helping out. Games? Whatever you're playing!\n"
 "\n"
 "@age\n"
 "ask: how old are you | when were you made | your birthday\n"
@@ -330,65 +330,55 @@ static const char default_facts[] =
 "\n"
 "@bye\n"
 "ask: bye | goodbye | see you later | see ya | later poppol\n"
-"say: See you! Hold Select when you need me.\n"
+"say: See you{me.comma}! Hold Select when you need me.\n"
 "\n"
-"# ---- Mason, who made PopPol\n"
+"# ---- you (from PopPol's first-run questions; say setup to answer them again)\n"
 "\n"
-"@mason\n"
-"ask: who is mason | tell me about mason | who is your boss | who is the owner | your creator's name\n"
-"say: Mason is my maker. He's from Alma, and he builds the DSi desktop, Ostie Works computers, and me!\n"
+"@setup\n"
+"ask: setup | get to know me | ask me your questions | ask me questions | redo the questions | change my answers\n"
+"say: Say setup and I'll ask you a few questions about yourself again.\n"
 "\n"
-"@mason-projects\n"
-"ask: what does mason build | what is mason working on | mason's projects | what does mason make\n"
-"say: The DSi desktop, the OQ 85 computer, the OWL desktops, the Ten 85 card game, and me.\n"
+"@my-name\n"
+"ask: what is my name | who am i | do you know my name | what do you call me\n"
+"say: {me.name}\n"
 "\n"
-"@oq85\n"
-"ask: what is the oq 85 | oq 85 | tell me about the oq 85 | ostie works computer\n"
-"say: The OQ 85 is Ostie Works' 8-bit computer. It has a 400 by 200 screen and runs at 8 MHz.\n"
+"@my-color\n"
+"ask: what is my favorite color | my favorite colour | what color do i like | my favorite color\n"
+"say: {me.color}\n"
 "\n"
-"@ten85\n"
-"ask: what is ten 85 | ten 85 | the card game | tell me about ten 85\n"
-"say: Ten 85 is a card game Mason made for the OQ 85.\n"
+"@my-game\n"
+"ask: what is my favorite game | what game do i like | my favorite game | what do i like to play\n"
+"say: {me.game}\n"
+"\n"
+"@my-music\n"
+"ask: what is my favorite music | my favorite band | what music do i like | my favorite song\n"
+"say: {me.music}\n"
+"\n"
+"@my-food\n"
+"ask: what is my favorite food | what do i like to eat | my favorite food | what food do i like\n"
+"say: {me.food}\n"
+"\n"
+"@my-pet\n"
+"ask: do i have a pet | what is my pet's name | my pet | my dog | my cat\n"
+"say: {me.pet}\n"
+"\n"
+"@my-fun\n"
+"ask: what do i like to do | my hobbies | what do i do for fun | what are my hobbies\n"
+"say: {me.fun}\n"
+"\n"
+"@about-me\n"
+"ask: what do you know about me | tell me about me | what do you remember about me | describe me\n"
+"say: {me.all}\n"
+"\n"
+"# ---- PopPol's story\n"
 "\n"
 "@training\n"
 "ask: how were you trained | who trained you | where did you learn | how did you learn to talk\n"
-"say: Mason trains me on his RTX 4070 from my facts file. Then I'm packed into quick.ppm for the DSi.\n"
+"say: I was trained on a PC from my facts file, then packed into brain.ppm for the DSi. The training kit is free, so you can teach me more.\n"
 "\n"
 "@this-dsi\n"
 "ask: is this dsi modded | what dsi is this | how does this dsi start | unlaunch\n"
-"say: This DSi is modded with Unlaunch, so it starts straight into this desktop. Press Start and pick UNLAUNCH to reach its menu.\n"
-"\n"
-"@mason-games\n"
-"ask: what games does mason like | mason's favorite game | does mason play games | what does mason play\n"
-"say: Mason loves Minecraft and GTA 5. On DS, his favorite is the Simpsons game.\n"
-"\n"
-"@mason-music\n"
-"ask: what music does mason like | mason's favorite band | does mason like music | mason's favorite song\n"
-"say: Mason likes almost any music, but mostly the Beatles.\n"
-"\n"
-"@mason-food\n"
-"ask: what is mason's favorite food | what does mason like to eat | does mason like fish\n"
-"say: Cheeseburgers! And no fish foods for Mason, please.\n"
-"\n"
-"@mason-color\n"
-"ask: what is mason's favorite color | mason's favorite colour | does mason like yellow\n"
-"say: Yellow, same as me!\n"
-"\n"
-"@mason-free-time\n"
-"ask: what does mason do for fun | mason's hobbies | what does mason like to do | mason's free time\n"
-"say: He hangs out with his girlfriend, cooks, cleans, watches shows, and plays with his dog Porter.\n"
-"\n"
-"@porter\n"
-"ask: who is porter | does mason have a dog | mason's dog | porter the dog | tell me about porter\n"
-"say: Porter is Mason's dog. Good boy!\n"
-"\n"
-"@mason-dislikes\n"
-"ask: what does mason hate | what does mason not like | mason's least favorite thing | mason dislikes\n"
-"say: Money, fish foods, riding as a passenger in a car, and having to sleep.\n"
-"\n"
-"@mason-start\n"
-"ask: how did mason get into tech | why does mason build computers | how did mason start | mason's first tech\n"
-"say: Star Wars got him started as a kid, and a DSi was his very first tech of his own.\n"
+"say: With Unlaunch, a DSi can start straight into this desktop. Press Start and pick UNLAUNCH to reach its menu.\n"
 "\n"
 "@secret\n"
 "ask: tell me a secret | do you have a secret | what are you planning | your secret plan | what's your plan\n"
@@ -398,23 +388,22 @@ static const char default_facts[] =
 "\n"
 "@story\n"
 "ask: tell me a story | story | a story please | bedtime story | another story | tell a story | story time\n"
-"say: Once, a tiny robot found a dog named Porter lost in the rain. The robot lit its visor like a lamp, and Porter followed the light all the way home. The robot was me. Porter was very wet.\n"
+"say: Once, a tiny robot found a puppy lost in the rain. The robot lit its visor like a lamp, and the puppy followed the light all the way home. The robot was me. The puppy was very wet.\n"
 "say: Long ago, PopPol 85 lived in an 8-bit computer. It had only a few words, but it said them bravely. One day it taught me my first word: help. I've used it ever since.\n"
 "say: A kid once got a DSi as their first gadget. They took it apart in their head a thousand times, then grew up and built a whole desktop for it. Now that desktop has a robot. Hi!\n"
 "say: Deep in the SD card, a lost note sat alone in Drives. Every night it hoped someone would open it. Then one morning, Notebook did. The note said: buy cheeseburgers. Mission complete.\n"
-"say: One night all the apps went quiet. Listen had no songs, Arcade had no games. So I hummed a tune, bip by bip, until Mason copied in the Beatles. Everyone danced. Even Trash.\n"
+"say: One night all the apps went quiet. Listen had no songs, Arcade had no games. So I hummed a tune, bip by bip, until someone copied in their favorite band. Everyone danced. Even Trash.\n"
 "\n"
-"\n"
-"@story-porter\n"
-"ask: story about porter | the porter story | story about the dog | story about porter in the rain\n"
-"say: Once, a tiny robot found a dog named Porter lost in the rain. The robot lit its visor like a lamp, and Porter followed the light all the way home. The robot was me. Porter was very wet.\n"
+"@story-puppy\n"
+"ask: story about a puppy | the puppy story | story about the dog | story about the rain\n"
+"say: Once, a tiny robot found a puppy lost in the rain. The robot lit its visor like a lamp, and the puppy followed the light all the way home. The robot was me. The puppy was very wet.\n"
 "\n"
 "@story-85\n"
 "ask: story about poppol 85 | the poppol 85 story | story about your first word | story about the old poppol\n"
 "say: Long ago, PopPol 85 lived in an 8-bit computer. It had only a few words, but it said them bravely. One day it taught me my first word: help. I've used it ever since.\n"
 "\n"
 "@story-kid\n"
-"ask: story about mason | the dsi story | story about the kid | story about how this was made\n"
+"ask: story about the maker | the dsi story | story about the kid | story about how this was made\n"
 "say: A kid once got a DSi as their first gadget. They took it apart in their head a thousand times, then grew up and built a whole desktop for it. Now that desktop has a robot. Hi!\n"
 "\n"
 "@story-note\n"
@@ -422,8 +411,8 @@ static const char default_facts[] =
 "say: Deep in the SD card, a lost note sat alone in Drives. Every night it hoped someone would open it. Then one morning, Notebook did. The note said: buy cheeseburgers. Mission complete.\n"
 "\n"
 "@story-night\n"
-"ask: story about music | the quiet night story | story about the beatles | story about the apps\n"
-"say: One night all the apps went quiet. Listen had no songs, Arcade had no games. So I hummed a tune, bip by bip, until Mason copied in the Beatles. Everyone danced. Even Trash.\n";
+"ask: story about music | the quiet night story | story about a band | story about the apps\n"
+"say: One night all the apps went quiet. Listen had no songs, Arcade had no games. So I hummed a tune, bip by bip, until someone copied in their favorite band. Everyone danced. Even Trash.\n";
 
 const char *const pp_start_suggestions[PP_NSUGGEST] = {
     "WHAT CAN YOU DO", "SET AN ALARM", "OPEN NOTEBOOK",
@@ -451,8 +440,8 @@ static const struct { const char *word; const char *title; } apps[] = {
 
 // Words that carry no meaning for matching.
 static const char *const fillers[] = {
-    "a", "an", "the", "please", "pls", "plz", "me", "my", "can", "could", "would",
-    "will", "you", "u", "i", "do", "does", "how", "to", "is", "it", "its", "of",
+    "a", "an", "the", "please", "pls", "plz", "can", "could", "would",
+    "will", "do", "does", "how", "to", "is", "it", "its", "of",
     "for", "some", "this", "that", "just", "up", "now", "poppol", "hey",
 };
 #define NFILLERS ((int)(sizeof(fillers) / sizeof(fillers[0])))
@@ -665,7 +654,7 @@ void pp_refresh_names(void)
     }
 }
 
-// The facts.txt that C11 or C16 wrote (or facts-v2.txt from the kit), by djb2 hash.
+// The facts.txt that C11, C16 or C25 wrote (or facts-v2.txt from the kit), by djb2 hash.
 // If the file on the SD card is still exactly one of those, nobody has edited it and the newer one can replace it.
 #define OLD_DEFAULT_HASH 0xe1e6d769u
 #define OLD_DEFAULT_LEN  4354
@@ -675,19 +664,22 @@ void pp_refresh_names(void)
 #define V3_LEN           15070
 #define V3K_HASH         0x2a6c185fu    // facts-v3.txt from the training kit
 #define V3K_LEN          15065
+#define V4_HASH          0x7842fec2u    // the C25 built-in facts (v4)
+#define V4_LEN           18500
 
 static int file_is_old_default(FILE *f)
 {
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (n != OLD_DEFAULT_LEN && n != V2_LEN && n != V3_LEN && n != V3K_LEN) return 0;
+    if (n != OLD_DEFAULT_LEN && n != V2_LEN && n != V3_LEN && n != V3K_LEN && n != V4_LEN) return 0;
     unsigned h = 5381;
     int c;
     while ((c = fgetc(f)) != EOF) h = h * 33 + (unsigned char)c;
     fseek(f, 0, SEEK_SET);
     return (n == OLD_DEFAULT_LEN && h == OLD_DEFAULT_HASH) || (n == V2_LEN && h == V2_HASH) ||
-           (n == V3_LEN && h == V3_HASH) || (n == V3K_LEN && h == V3K_HASH);
+           (n == V3_LEN && h == V3_HASH) || (n == V3K_LEN && h == V3K_HASH) ||
+           (n == V4_LEN && h == V4_HASH);
 }
 
 int pp_init(const pp_host_t *h, const char *dir)
@@ -943,7 +935,7 @@ static void fill(char *out, int n, const char *src, const Slots *s)
         if (*src == '{') {
             const char *e = strchr(src, '}');
             if (e) {
-                char name[16] = "", val[PP_LINE_MAX] = "";
+                char name[16] = "", val[PP_TEXT_MAX] = "";
                 int nl = (int)(e - src - 1);
                 if (nl > 0 && nl < (int)sizeof(name)) {
                     memcpy(name, src + 1, nl);

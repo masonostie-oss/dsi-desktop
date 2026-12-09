@@ -1,0 +1,581 @@
+# Extra ways people ask, one per line: id | question
+# The id is an @name from facts.txt.
+open-app | can u open {app}
+open-app | i wanna use {app}
+open-app | bring up {app}
+open-app | pull up {app}
+open-app | get me {app}
+open-app | i need {app}
+open-app | let me use {app}
+open-app | open up {app}
+open-app | could you open {app}
+open-app | fire up {app}
+open-app | take me to {app}
+open-app | can i have {app}
+open-app | switch to {app}
+open-app | go into {app}
+open-app | open {app} pls
+play-game | i wanna play {game}
+play-game | lets play {game}
+play-game | can i play {game}
+play-game | put on {game}
+play-game | boot up {game}
+play-game | load {game}
+play-game | fire up {game}
+play-game | time for {game}
+play-game | open {game}
+play-game | start up {game}
+play-game | i want to play {game}
+music-toggle | pause
+music-toggle | pause it
+music-toggle | stop the song
+music-toggle | stop playing
+music-toggle | turn the music off
+music-toggle | turn the music on
+music-toggle | start the song
+music-toggle | resume the song
+music-toggle | unpause
+music-toggle | play my music
+music-toggle | music please
+music-toggle | hold the music
+music-next | next
+music-next | skip
+music-next | skip it
+music-next | play another song
+music-next | different song
+music-next | i dont like this song
+music-next | change the song
+music-next | next one
+music-next | skip track
+music-next | go to the next song
+new-note | i want to write
+new-note | new page
+new-note | blank note
+new-note | take a note
+new-note | jot something down
+new-note | i need to write something down
+new-note | create a note
+new-note | open a new note
+new-note | write something
+save-note | how do i save
+save-note | save this
+save-note | how do i keep this note
+save-note | did my note save
+save-note | save my writing
+save-note | where do my notes go
+save-note | how to save notes
+save-note | save the note
+delete-file | how do i delete stuff
+delete-file | get rid of a file
+delete-file | erase a file
+delete-file | remove a note
+delete-file | how do i throw something away
+delete-file | delete something
+delete-file | how does trash work
+delete-file | clean up my files
+cursor | where is the mouse
+cursor | how do i move
+cursor | how do i select things
+cursor | how do i open things
+cursor | how do i double click
+cursor | the pointer
+cursor | how do i control this
+cursor | move the arrow
+keyboard | how do i write
+keyboard | where are the keys
+keyboard | type something
+keyboard | how do i get capitals
+keyboard | shift key
+keyboard | uppercase letters
+keyboard | keyboard please
+keyboard | show the keyboard
+select | what is select for
+select | select key
+select | what does the select button do
+select | how do i switch to the trackpad
+select | switch modes
+select | keys or pad
+music-help | how do i put music on this
+music-help | my songs arent showing
+music-help | where do i put songs
+music-help | how do i get music
+music-help | what music works
+music-help | can it play mp3
+music-help | add music
+music-help | no music
+music-help | songs missing
+games-help | how do i put games on here
+games-help | where do i put games
+games-help | my games are missing
+games-help | add games
+games-help | games not showing
+games-help | where do roms go
+games-help | how do i get games
+play-help | how do i play games
+play-help | how does arcade work
+play-help | i want to play something
+play-help | play a game please
+play-help | how do i start a game
+play-help | games
+alarm-help | how do i make an alarm
+alarm-help | i need to get up early
+alarm-help | wake me up tomorrow
+alarm-help | set my alarm
+alarm-help | alarm please
+alarm-help | make an alarm
+alarm-help | i need an alarm
+alarm-help | set a wake up
+timer-help | start a timer
+timer-help | time something
+timer-help | countdown timer
+timer-help | how long
+timer-help | set a countdown
+timer-help | use the stopwatch
+timer-help | time me
+what-time | what time is it right now
+what-time | time
+what-time | whats the time now
+what-time | tell me the time
+what-time | current time
+what-time | what time
+what-time | got the time
+what-time | what hour is it
+what-date | whats the date
+what-date | what day is today
+what-date | todays date
+what-date | what is today
+what-date | which day is it
+what-date | date please
+what-date | what month is it
+set-clock | the clock is wrong
+set-clock | fix the clock
+set-clock | set the time
+set-clock | set the date
+set-clock | wrong time
+set-clock | change the clock
+brightness | too bright
+brightness | too dark
+brightness | screen is dim
+brightness | make it brighter
+brightness | make it darker
+brightness | brightness up
+brightness | brightness down
+brightness | cant see the screen
+volume | louder
+volume | quieter
+volume | sound up
+volume | sound down
+volume | its too loud
+volume | i cant hear
+volume | mute
+volume | turn up the sound
+paint-help | how do i paint
+paint-help | draw something
+paint-help | drawing
+paint-help | make a picture
+paint-help | paint
+paint-help | how do i change colors
+paint-help | where is paint
+twilight | go back
+twilight | back to the menu
+twilight | exit the desktop
+twilight | close the desktop
+twilight | take me to twilight
+twilight | leave
+twilight | go home
+shut-down | turn it off
+shut-down | shut it down
+shut-down | power down
+shut-down | switch off
+shut-down | i want to turn off the dsi
+shut-down | shutdown
+who | whats your name
+who | who is this
+who | hi there
+who | hello poppol
+who | hey there
+who | yo
+who | sup
+who | who am i talking to
+who | introduce yourself
+help | help me
+help | what can i ask you
+help | what do you do
+help | how can you help
+help | i need help
+help | commands
+help | what are you for
+help | what can i say
+thanks | thank you so much
+thanks | thx
+thanks | ty
+thanks | cheers
+thanks | awesome
+thanks | great
+thanks | perfect
+thanks | nice one
+thanks | that helped
+web-help | how do i search
+web-help | search the web
+web-help | look something up
+web-help | go online
+web-help | use the internet
+web-help | open the browser
+web-help | internet
+bookmarks | bookmark this
+bookmarks | save this page
+bookmarks | where are my bookmarks
+bookmarks | add to favorites
+bookmarks | save a site
+wifi | is wifi on
+wifi | wifi not working
+wifi | cant connect
+wifi | no wifi
+wifi | how do i connect
+wifi | internet is broken
+spaces-help | spaces
+spaces-help | what are spaces
+spaces-help | pin an app
+spaces-help | shortcuts
+spaces-help | my favorites
+spaces-help | quick launch
+spaces-help | recent apps
+sync-clock | get the time from the internet
+sync-clock | update the clock online
+sync-clock | sync time
+sync-clock | set clock from wifi
+calculator-help | open the calculator
+calculator-help | math
+calculator-help | i need to do math
+calculator-help | calculate something
+calculator-help | add up numbers
+camera | can i take photos
+camera | does the camera work
+camera | use the camera
+camera | photos
+camera | open camera
+battery | is the battery low
+battery | how much charge
+battery | battery life
+battery | am i charging
+battery | power level
+tips-help | stop giving me tips
+tips-help | i dont want tips
+tips-help | bring back tips
+tips-help | turn on tips
+tips-help | disable tips
+voice-help | stop the beeps
+voice-help | stop making noise
+voice-help | be silent
+voice-help | turn your voice on
+voice-help | mute yourself
+voice-help | quiet please
+teach-poppol | can i teach you
+teach-poppol | how do i add answers
+teach-poppol | teach you something
+teach-poppol | can you learn
+teach-poppol | add new facts
+what-apps | what apps do you have
+what-apps | what is on here
+what-apps | what programs are there
+what-apps | which apps
+what-apps | list everything
+about-desktop | what am i looking at
+about-desktop | what is this thing
+about-desktop | what is this program
+about-desktop | who made this
+about-desktop | what is this app
+who-made-you | who programmed you
+who-made-you | whos your creator
+who-made-you | who made poppol
+who-made-you | where did you come from
+who-made-you | who invented you
+who-made-you | who designed you
+what-are-you | are you a person
+what-are-you | are you human
+what-are-you | are you alive
+what-are-you | are you a bot
+what-are-you | what is poppol
+what-are-you | are you a computer
+poppol-family | how many poppols are there
+poppol-family | tell me about poppol 85
+poppol-family | who is poppol zero
+poppol-family | do you have siblings
+poppol-family | other versions of you
+poppol-pocket | why are you called pocket
+poppol-pocket | what version are you
+poppol-pocket | are you poppol pocket
+poppol-pocket | which one are you
+poppol-brain | how big are you
+poppol-brain | how do you work
+poppol-brain | are you smart
+poppol-brain | do you need wifi to think
+poppol-brain | what is your brain
+poppol-facts | do you lie
+poppol-facts | are you always right
+poppol-facts | how do you know that
+poppol-facts | where do you get answers
+poppol-facts | can you make mistakes
+visor | what is on your face
+visor | why are your eyes like that
+visor | what does your face mean
+visor | do you have eyes
+ostie-works | who is ostie works
+ostie-works | ostie
+ostie-works | what does ostie works make
+ostie-works | whats ostie works
+owl | what is the owl desktop
+owl | owl
+owl | what does owl stand for
+owl | whats owl
+how-are-you | how are u
+how-are-you | how r u
+how-are-you | you good
+how-are-you | how do you feel
+how-are-you | are you ok
+how-are-you | whats new
+how-are-you | how is your day
+good-morning | morning
+good-morning | good morning poppol
+good-morning | i just woke up
+good-morning | hello its morning
+good-night | night
+good-night | goodnight
+good-night | time for bed
+good-night | im going to bed
+good-night | im tired
+good-night | sleep time
+bored | this is boring
+bored | i have nothing to do
+bored | give me something to do
+bored | im so bored
+bored | what can i do for fun
+joke | joke
+joke | tell a joke
+joke | be funny
+joke | got a joke
+joke | do you know a joke
+joke | funny please
+love | youre awesome
+love | i like you
+love | youre cool
+love | good robot
+love | well done
+love | love you poppol
+sad | im not ok
+sad | i feel sad
+sad | today was bad
+sad | i feel down
+sad | im having a bad day
+sad | i am sad
+favorite | whats your favorite thing
+favorite | what do you like to do
+favorite | do you like games
+favorite | whats your favorite colour
+favorite | do you have a favorite
+age | what is your age
+age | when is your birthday
+age | how long have you been around
+age | are you old
+bye | see you
+bye | cya
+bye | im leaving
+bye | goodbye poppol
+bye | talk later
+bye | gotta go
+training | how did you get trained
+training | who taught you
+training | where did you learn things
+training | how did you get smart
+this-dsi | is this a modded dsi
+this-dsi | how does this boot
+this-dsi | why does it start in the desktop
+this-dsi | what is unlaunch
+secret | tell me something secret
+secret | whats the secret
+secret | any secrets
+secret | what are you up to
+paint-help | how do i doodle
+paint-help | i want to draw
+paint-help | make some art
+paint-help | how do i color things
+paint-help | where do my drawings go
+calculator-help | do math for me
+calculator-help | i need to add up some numbers
+calculator-help | how do i multiply
+save-note | where does my writing go
+play-help | how do i start playing
+story | tell me a bedtime story
+story | can you tell a story
+story | story please
+story | i want a story
+story | tell me another one
+story | read me a story
+story | do you know any stories
+story | tell me something fun
+voice-memos | how do i record something
+voice-memos | can you record me
+voice-memos | i want to record a message
+voice-memos | where are my recordings
+voice-memos | record a voice note
+voice-memos | use the microphone
+voice-memos | make a voice memo
+voice-memos | play my recording
+voice-memos | how do i use the mic
+voice-memos | record my singing
+file-transfer | how do i put files on this from my pc
+file-transfer | send a song from my computer
+file-transfer | get files off the sd card without taking it out
+file-transfer | copy photos to my laptop
+file-transfer | move files from my laptop
+file-transfer | wireless file transfer
+file-transfer | upload songs over wifi
+file-transfer | download my photos to my pc
+file-transfer | how do i get files onto this
+file-transfer | share files with my computer
+trash-help | i deleted something by accident
+trash-help | bring back a deleted file
+trash-help | recover a file
+trash-help | how do i empty trash
+trash-help | clear the trash
+trash-help | i lost a file
+trash-help | undelete
+trash-help | put a file back
+trash-help | is my file gone forever
+screenshot | how do i take a screenshot
+screenshot | save a picture of the screen
+screenshot | screen capture
+screenshot | grab the screen
+screenshot | take a screen shot
+screenshot | where do screenshots go
+screenshot | snap the screen
+photos-help | show me my pictures
+photos-help | where do photos go
+photos-help | open my photos
+photos-help | look at my photos
+photos-help | view photos
+photos-help | my pictures
+photos-help | gallery
+wallpaper | new wallpaper
+wallpaper | use a photo as wallpaper
+wallpaper | change the desktop background
+wallpaper | different background
+wallpaper | set my photo as the background
+wallpaper | pick a wallpaper
+wallpaper | background picture
+theme | change the colour scheme
+theme | make it look different
+theme | different theme
+theme | change the style
+theme | how do i change the theme
+theme | themes
+theme | make it look like a mac
+theme | change the window buttons
+copy-paste | duplicate a file
+copy-paste | move a file to another folder
+copy-paste | copy a song
+copy-paste | how do i paste
+copy-paste | cut and paste a file
+copy-paste | move a photo
+copy-paste | copy a note
+new-folder | how do i make a new folder
+new-folder | make a directory
+new-folder | create a new folder
+new-folder | add a new folder
+new-folder | organize my files into folders
+rename-file | change the name of a file
+rename-file | how do i rename something
+rename-file | rename a song
+rename-file | rename a photo
+rename-file | give a file a new name
+rename-file | rename a folder
+arcade-tiles | show game icons
+arcade-tiles | big game pictures
+arcade-tiles | switch the games to tiles
+arcade-tiles | carousel
+arcade-tiles | grid of games
+arcade-tiles | make the game list look nicer
+arcade-tiles | list view
+game-options | my game crashes
+game-options | a game won't load
+game-options | game runs slow
+game-options | change the game language
+game-options | game info
+game-options | game freezes
+game-options | turn on dsi mode for a game
+game-options | game has a black screen
+battery-saver | make my battery last longer
+battery-saver | battery dies too fast
+battery-saver | low power mode
+battery-saver | power saving
+battery-saver | turn on battery saver
+battery-saver | save power
+sleep | how do i sleep it
+sleep | what happens when i close it
+sleep | put the dsi to sleep
+sleep | does music play with the lid closed
+sleep | rest mode
+sleep | lock the screen
+undo | how do i undo
+undo | oops
+undo | take that back
+undo | undo my drawing
+undo | undo typing
+undo | i messed up my drawing
+sort-files | how big is my file
+sort-files | sort my files
+sort-files | biggest files
+sort-files | newest files first
+sort-files | file info
+sort-files | how much space does it take
+restart | restart
+restart | the desktop is stuck
+restart | refresh the desktop
+restart | reset the desktop
+restart | reboot the desktop
+camera | how do i use the camera
+camera | take a photo of me
+camera | switch cameras
+camera | front camera
+camera | snap a picture
+camera | selfie timer
+wifi | set up wifi
+wifi | add a wifi network
+wifi | join my wifi
+wifi | wifi password
+wifi | connect to the internet
+wifi | forget a network
+setup | can you ask me questions again
+setup | i want to change my answers
+setup | redo the get to know me questions
+setup | how do i change what you know about me
+setup | start the questions over
+my-name | do you know who i am
+my-name | say my name
+my-name | what's my name
+my-name | who am i to you
+my-color | which color is my favorite
+my-color | what's my favorite colour
+my-color | do you know my favorite color
+my-game | which game is my favorite
+my-game | what's my favorite video game
+my-game | do you know my favorite game
+my-music | what's my favorite band
+my-music | which band do i like
+my-music | what songs do i like
+my-food | what's my favorite food
+my-food | what do i love to eat
+my-food | do you know my favorite food
+my-pet | what's my pet called
+my-pet | what is my dog's name
+my-pet | what is my cat's name
+my-pet | do you know my pet
+my-fun | what are my hobbies
+my-fun | what do i enjoy doing
+my-fun | what do i like doing
+about-me | what do you know about me
+about-me | tell me what you know about me
+about-me | do you remember me
+about-me | what have i told you
+story-puppy | tell me the puppy story
+story-puppy | story about a dog in the rain

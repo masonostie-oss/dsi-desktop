@@ -1,119 +1,122 @@
-# dsi-desktop
+<h1 align="center">DSi Desktop</h1>
 
-A classic Mac OS-style desktop for the Nintendo DSi, written as a DSi homebrew app with [BlocksDS](https://blocksds.github.io/docs/). It is a shell, not a true operating system: it draws the desktop and (eventually) hands off to other software to launch games and homebrew.
+<p align="center">
+  <b>A little Mac-style computer desktop for the Nintendo DSi</b><br>
+  Files, notes, music, games, a camera, Wi-Fi and a robot helper, all on a 2008 handheld.
+</p>
 
-The icons are 11x11 pixels, redrawn from the classic 32x32 Mac look so they fit the DSi's 256x192 screens. Everything is 1-bit black and white.
+<p align="center">
+  <img alt="Platform: Nintendo DSi" src="https://img.shields.io/badge/platform-Nintendo%20DSi-0aa">
+  <img alt="Built with BlocksDS" src="https://img.shields.io/badge/built%20with-BlocksDS-555">
+  <img alt="Language: C" src="https://img.shields.io/badge/language-C-555">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green">
+</p>
 
-**Status:** early prototype. It builds and runs, but a lot is still missing (see the roadmap).
+<p align="center">
+  <img src="docs/screenshots/desktop.png" width="256" alt="The desktop with Notebook and Drives open">
+  <img src="docs/screenshots/arcade-tiles.png" width="256" alt="Arcade's tiles view with each game's own icon">
+  <img src="docs/screenshots/poppol.png" width="256" alt="PopPol answering a question">
+</p>
 
+DSi Desktop is homebrew that turns a DSi into a tiny classic-Mac-style computer: a menu bar, windows you drag with the stylus, a file browser with a real Trash, and a set of apps that cover what the stock DSi Menu and TWiLight Menu++ do, so the desktop can be the only thing your DSi starts. It's written in C with [BlocksDS](https://blocksds.github.io/docs/) and runs entirely on the console.
+
+## Highlights
+
+- **Desktop and windows**: drag windows with the stylus or the d-pad cursor, a menu bar with File, Edit, View and Special menus, a clock and battery gauge, four themes and your own wallpaper.
+- **Drives**: browse the SD card, cut, copy, paste, rename, sort, undo, and a Trash you can put things back from.
+- **Notebook**: a text editor with a cursor, selection, undo and a clipboard. Notes are plain .txt files.
+- **Arcade**: play your DS, DSi, DSiWare and GBA games (through nds-bootstrap and GBARunner), as a list or as big tiles with each game's own icon. Per-game CPU, DSi-mode and language options.
+- **Listen**: a background music player for WAV files. Keeps playing with the lid shut.
+- **Camera**: take photos with either camera, a selfie timer and an album. Any photo can be your wallpaper.
+- **Utilities**: Calculator, Paint (colours, fill, undo), Voice Memos, and File Transfer (send files between the DSi and any web browser over Wi-Fi).
+- **Time**: clock, four alarms, a timer and a stopwatch. The clock can set itself from the internet.
+- **Web**: a simple text browser with a list of sites that work well on a DSi, plus bookmarks.
+- **Settings**: display, look, sound, clock, Wi-Fi (WPA2 networks too), PopPol and system tabs. Nothing is ever written to the DSi's internal memory.
+- **PopPol**: a small robot helper. Hold SELECT and type a question; he opens apps, starts games by name, and explains how things work. A tiny neural network, running on the DSi itself, works out what you mean.
+
+Every feature, app by app: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Screenshots
 
-Top and bottom screens (rendered on a PC from the same drawing code, at 2x):
+Both screens, rendered from the same drawing code on a PC at 2x:
 
-| Desktop | PopPol | Time | Spaces + a tip | Settings |
-|---|---|---|---|---|
-| ![Desktop](docs/screenshots/desktop.png) | ![PopPol](docs/screenshots/poppol.png) | ![Time](docs/screenshots/time.png) | ![Spaces and a PopPol tip](docs/screenshots/spaces-tip.png) | ![Settings](docs/screenshots/settings.png) |
+| Desktop | Arcade tiles | PopPol |
+|:---:|:---:|:---:|
+| ![Desktop](docs/screenshots/desktop.png) | ![Arcade tiles](docs/screenshots/arcade-tiles.png) | ![PopPol](docs/screenshots/poppol.png) |
+| **Settings > Look** | **Voice Memos** | **File Transfer** |
+| ![Settings](docs/screenshots/settings.png) | ![Voice Memos](docs/screenshots/voice-memos.png) | ![File Transfer](docs/screenshots/file-transfer.png) |
+| **Paint** | **Time** | **Spaces** |
+| ![Paint](docs/screenshots/paint.png) | ![Time](docs/screenshots/time.png) | ![Spaces](docs/screenshots/spaces.png) |
 
-## What works
+## Meet PopPol
 
-- Top screen: menu bar, dotted desktop pattern, six labelled icons, arrow cursor
-- Draggable windows with a striped title bar and close box
-- Up to two windows open at once. Click a window to bring it to the front; opening a third closes the one at the back
-- Bottom screen: an on-screen keyboard laid out like a phone's (C24): letters on the first page; 123 for numbers and common punctuation; #+= for the rest. SHIFT works as before: tap once for one capital, twice quickly for caps lock. A strip of arrow keys sits above the letters to move the Notebook's cursor, and the letter you're pressing pops up above your finger. There's also an absolute-position trackpad, with a KEYS/PAD tab to switch
-- Notebook window you can type into, with SAVE, NEW and RENAME buttons (new notes are saved as noteN.txt in sd:/Documents; RENAME, or File > Rename in Notebook or Drives, renames a file and keeps its extension). Notes hold up to 64 KB on a DSi (16 KB on a DS) and scroll with the arrows or Y/B
-- Drives (SD card browser): navigate folders, and double-click a .txt file to open it in Notes
-- Trash: dragging a file or folder onto the Trash icon (or Drives FILE > MOVE TO TRASH) moves it into _trash on the same card, so nothing is lost by mistake. The Trash window lists it; PUT BACK returns it to the folder it came from, and EMPTY TRASH (also in SPECIAL) deletes everything in it for good after asking
-- Notebook editing (C20c): a text cursor, long lines wrap at the window edge, and the keyboard has arrow keys (< ^ V >; SHIFT + arrow selects). Tap to place the cursor, drag with the stylus to select. EDIT has UNDO, CUT, COPY, PASTE, SELECT ALL; FILE > OPEN NOTE... opens Drives in Documents
-- Drives: each file shows its size; FILE > SORT cycles name / size / date (date shows MM-DD), and GET INFO shows a file's size, date and full path. FILE has OPEN, NEW FOLDER, RENAME and MOVE TO TRASH; EDIT has CUT, COPY and PASTE (files or whole folders; copies run in the background with progress in the window). Double-clicking a .BMP opens it: drawings in Paint, anything else in the camera's album.
-- Paint (C20c): six colours (black, red, blue, green, yellow, purple), a FILL bucket, and UNDO (8 steps on a DSi, 2 on a DS; also EDIT > UNDO). FILE has NEW DRAWING, OPEN DRAWING (opens Drives in Pictures), SAVE DRAWING (saves over the drawing you opened) and SAVE AS NEW.
-- Camera (DSi mode): opening it fills both screens. The top screen shows the camera live; SNAP (or A, L, R) saves a 640 x 480 photo as PHOTO001.BMP, PHOTO002.BMP... in sd:/Pictures; SWITCH (or X) flips between the inside and outside cameras. The inside camera shows like a mirror (MIRROR turns it off; saved photos are never flipped). TIMER cycles OFF / 3 s / 10 s and counts down on the SNAP button. ALBUM shows every BMP in Pictures, drawings too, and WALLPAPER makes the one on screen the desktop wallpaper. B goes back to the desktop.
-- Look (Settings > LOOK): four themes, CLASSIC MAC (cream paper, six colours), DSI RETRO (white and DSi cyan), CYBER TERMINAL (teal and amber) and OWL MONO (the original black and white). Colour only fills icon details, the chosen tab, ENTER/ASK/= (gold), DEL/CLEAR (coral), the battery (green, gold, red) and the desktop backdrop; text and thin frames stay black and white. Window buttons are traffic lights (close, send to back, centre) or the classic close box. Wallpapers: DOTS, GRID, HILLS, WAVES and POPPOL, then any BMP in sd:/Pictures (1, 4, 8, 24 or 32-bit; drawings and photos work). Drawings use the theme's colours; photos are shrunk to fill the desktop and shown with 216 colours (dots in OWL MONO).
-- Arcade: two tabs. DS + DSI lists the .nds files in roms/nds, roms/dsi, nds, games, homebrew, roms (two folders deep) and the root of the card. GBA lists the .gba files in roms/gba, gba, roms and the root, and runs them in TWiLight Menu++'s GBA emulator: GBARunner3 (sd:/_nds/TWiLightMenu/emulators/GBARunner3.nds) if it is there, otherwise GBARunner2 for the DSi through nds-bootstrap-hb, which needs the GBA BIOS as bios.bin at the top of the card, in gba/ or in _gba/. Double-click one, or select it and press PLAY. Homebrew starts directly. Retail games start through nds-bootstrap (installed with TWiLight Menu++): Arcade writes the game into sd:/_nds/nds-bootstrap.ini, uses the same saves/ folder as TWiLight, creates a 512 KB save if there is none, and sets QUIT_PATH so quitting the game comes back to the desktop. DSiWare (.nds or .dsi files with a DSiWare title ID) also starts through nds-bootstrap, always in DSi mode at full speed; its saves live next to the game's other saves as <name>.pub, <name>.prv and <name>.bnr, and Arcade creates blank, correctly formatted ones the first time if the game needs them. On the DS + DSI tab, INFO shows the game's icon and title from its banner, plus per-game options that are kept in sd:/_nds/dsi-desktop-games.txt: CPU speed (normal or 133 MHz), VRAM boost, DSi mode and language. If a DSiWare game won't start, try giving its file a shorter name. TILES (C23) switches Arcade to a full-screen row of big tiles, like a games console's home screen: each DS and DSi game shows its own icon and title from inside the file; GBA games (which carry no icon) and files without one get a drawn cartridge with their initials. Tap a tile to pick it and tap it again to play; Y/B move left and right; LIST goes back. The choice is remembered (ARCVIEW= in the settings file)
-- Menu bar: click a title with L to open its menu. OWL: About, Settings. File and Edit follow the front window (Notebook: new, save, rename, insert date, clear; Paint: save, clear; Drives: rename; Web: add bookmark, home; Arcade: refresh; Listen: play/pause, next). View opens any app. Special: play/pause music, next song, empty trash, take screenshot, leave desktop, shut down. The OWL badge menu has RESTART DESKTOP. Tapping the clock opens Time and tapping the battery opens Settings. The time (12-hour, or 24-hour if set in Settings) and a battery gauge show on the right; the build number is in About
-- Settings, with tabs like the DSi's own System Settings: DISPLAY (brightness, dim the screens after 30 s / 1 min / 5 min / never, turn idle Wi-Fi off, battery), SOUND (volume, clicks and beeps, startup chime), CLOCK (12 or 24 hour, time zone, OPEN TIME), WI-FI (networks in range with signal bars: tap one and JOIN, type the password for a new one; WEP, WPA2 and open networks work, old WPA doesn't. Networks that work are remembered in sd:/_nds/dsi-desktop-wifi.txt, nothing is written to the console; FORGET drops one), POPPOL (tips, voice bips, talk light, edit his answers) and SYSTEM (owner, build, RESCUE MENU, SHUT DOWN). Kept in sd:/_nds/dsi-desktop.cfg. The clock itself is set in Time > Clock > SET (written to the DSi's clock chip by the ARM7)
-- Utilities: a folder with Calculator, Voice Memos, File Transfer (exact to 6 decimal places, works with the on-screen keyboard too) and Paint (black, red and blue; hold L on the top screen, or switch to PAD and the canvas moves to the bottom screen to draw on with the stylus; eraser, thin/thick, clear, and SAVE to sd:/Pictures/DRAWn.BMP)
-- Voice Memos (Utilities, C21): RECORD records the microphone (16-bit mono, 8 kHz, about 1 MB a minute) to sd:/Music/Memos/MEMO001.WAV, MEMO002.WAV...; a level meter and timer show while it records, and music pauses until it stops. The list shows each memo's length, newest first: double-click or PLAY to listen, RENAME, or TRASH (moves it to the Trash). Recordings stop by themselves after 30 minutes or when the card is full, and keep going with the lid shut. Listen leaves the Memos folder out of its song list
-- File Transfer (Utilities, C22): press START and the DSi joins Wi-Fi and shows an address such as 192.168.1.23. Type it into a web browser on a PC or phone on the same Wi-Fi to see the SD card's folders: click a file to download it, drop files on the page (or Choose Files) to send them to the folder you're in, and make new folders. Nothing is ever replaced or deleted: a file sent with a name that's taken is saved as NAME (2).EXT, and a file that doesn't arrive whole isn't kept. Only the SD card can be reached. It keeps running with the window closed (arrows in the menu bar) and with the lid shut, until STOP
-- Listen: plays WAV songs (8, 16 or 24-bit PCM, mono or stereo, 4 to 48 kHz) from sd:/music (and folders inside it) and the root of the card. Double-click a song, or use the previous, play/pause, next, stop and shuffle buttons; tap the bar to jump. Music keeps playing while you use other windows or close Listen, and goes on to the next song at the end. A note in the menu bar shows that music is on. Double-clicking a .wav in Drives plays it too. Songs are streamed from the card, so any length works
-- Time: a clock face with the date; four daily alarms (kept in the settings file, with a bell in the menu bar when one is on); a countdown timer; and a stopwatch with laps. Alarms and the timer ring with a SNOOZE/STOP box from any window (A stops), pausing any music, but only while the desktop is running. Hold L or A on a - or + to step quickly
-- PopPol: a helper you call by holding SELECT, from the little yellow head in the menu bar, from View > PopPol, or from the POPPOL tab on the bottom screen. Type a question on KEYS and press ENTER, or tap one of the three ideas. It opens apps ("open notebook"), starts Arcade games by name ("play tetris"), plays or skips music, and answers how-to questions. Spelling mistakes are fixed against its word list. Anything it does, it asks first (YES / NO, or A / B). Answers come from sd:/_nds/poppol/facts.txt, written the first time it runs. Edit it in Notebook to change or add answers
-- PopPol tips (C14): now and then a short tip slides up at the bottom of the top screen (first time you open an app, low battery, late at night...). It never takes clicks and goes away by itself; hold SELECT while it shows to read it again in PopPol's window. Tips come from sd:/_nds/poppol/tips.txt (editable), and PopPol keeps simple counters such as open.NOTEBOOK=3 in sd:/_nds/poppol/profile.txt. Tell PopPol "tips off" / "tips on", or "voice off" / "voice on" for his word bips
-- PopPol window (C16): CHATS shows past questions and answers (Y/B scroll); every chat is also saved to sd:/_nds/poppol/chats/YYYY-MM-DD.txt. Under each answer: which fact answered (@name), how sure (%), and the token count. Facts can have several say: lines (one is picked at random), used for stories. While PopPol talks, a DSi light comes on: the wireless light by default; tell PopPol "light camera", "light power" (blinks) or "light off". The built-in facts grew to ~80 topics; an unedited C11 facts.txt is upgraded automatically
-- PopPol's brain (C25): when the rules aren't sure, a small ternary transformer (1.4M weights of -1, 0 and +1, integer maths, hot loops in ITCM) reads the question and picks which fact answers it, so the answer always comes from facts.txt. It runs between frames (PopPol shows "Thinking..."), only in DSi mode, and is built into the .nds; a brain.ppm in sd:/_nds/poppol/ replaces it. The facts grew to 97 topics covering everything up to C24, and an unedited C11/C16 facts.txt is upgraded automatically. On questions it never trained on, rules and brain together pick the right fact 96.6% of the time (the old talking model: 87.3%). The training kit (make_data.py, router.py) is in the project files
-- Web: a simple text browser. Pages load over Wi-Fi using networks added in Settings > Wi-Fi or saved in the console's own settings (on a DSi, WPA2 ones too). Plain http:// pages load directly; https:// pages open through FrogFind's reader, and words typed in the address bar search with FrogFind. The home page has a "DSi Web" list of sites that work well (FrogFind, 68k.news, Wiby, wttr.in weather, NPR text, CNN Lite, Wikipedia) and your own bookmarks (ADD saves the page to sd:/_nds/dsi-desktop-bookmarks.txt). Point at a link and press L or A to follow it; Y/B scroll; BACK and HOME. Pages load in the background, so music keeps playing
-- Time > Clock > SYNC sets the clock from the internet (pool.ntp.org). The first time, the time zone is worked out from the clock as it was; - and + change it by an hour (for summer time). Saved as TZ= in the settings file
-- START (or Special > Leave Desktop) asks first: TWILIGHT starts sd:/BOOT.NDS (TWiLight Menu++), so it also works when the DSi starts straight into the desktop; UNLAUNCH (DSi only) asks you to hold A and B, then restarts the DSi with them held so Unlaunch opens its menu; SHUT DOWN; or CANCEL
-- Sounds: a startup chord, keyboard ticks, a crumple when something is deleted and a beep on errors. They are generated at startup, so there are no sound files
-- The pointer is a hardware sprite, and each screen is only redrawn when something on it changes
-- On a DSi, folders list up to 1024 items (128 on a DS)
-- Lid: closing it puts the DSi to sleep (Wi-Fi is switched off first). If music is playing or the countdown timer is running, the screens go dark instead and it keeps going, then sleeps when the music stops
-- Battery saver: after a minute with no input the screens dim (the first touch only wakes them), and Wi-Fi switches off when nothing has used it for two minutes. Tell PopPol "saver off" / "saver on"
-- The owner's name, birthday and favourite colour come from the DSi's own settings (read only): About shows them, PopPol knows them ("what's my name", "when is my birthday") and says happy birthday on the day
-- Arcade makes each new DS save the size its game needs (1, 8, 16 or 64 MB for the few games that need more than 512 KB) and makes an existing save longer if it is too small. Saves are never shortened or changed otherwise
-- Launching passes the file's path to the program (argv), and quiets interrupts, DMA, timers and sound on both CPUs first
+PopPol is a yellow robot with a visor who lives in the menu bar. Hold **SELECT** (or tap his head) and type a question:
+
+- "open notebook", "play tetris", "next song": he asks first, then does it.
+- "how do I take a screenshot?", "my game won't start", "make the screen look different": he answers from his facts file.
+- The first time you open him, he asks seven quick questions to get to know you (what to call you, your favourite game, and so on). Say **setup** to answer them again.
+
+His answers always come from `sd:/_nds/poppol/facts.txt`, a plain text file you can edit in Notebook. When his matching rules aren't sure what you mean, a 1.4-million-weight ternary transformer (weights of -1, 0 and +1, integer maths only) reads the question on the DSi and picks the fact that answers it, in about a second. Together they pick the right answer about 96% of the time on questions they never saw in training. The kit to teach him new things is in [tools/poppol-kit](tools/poppol-kit).
+
+## Installing
+
+You need a DSi (or DSi XL) with homebrew access: [Unlaunch](https://dsi.cfw.guide/) or [TWiLight Menu++](https://github.com/DS-Homebrew/TWiLightMenu). To play retail games from Arcade, install TWiLight Menu++, which brings nds-bootstrap and GBARunner with it.
+
+1. Download `dsi-desktop.nds` from the [latest release](../../releases/latest).
+2. Copy it to your SD card, for example as `sd:/roms/dsi/dsi-desktop.nds`.
+3. Start it from TWiLight Menu++, or set it as Unlaunch's **NO BUTTON** app so the DSi boots straight into the desktop.
+4. Put games in `roms/nds`, `roms/dsi` or `roms/gba`, songs (.wav) in `Music`, and open Arcade or Listen.
+
+Leaving the desktop is always one press away: **START** offers TWiLight Menu++, Unlaunch's menu, or shut down.
+
+The desktop keeps its own files in `sd:/_nds/` (settings in `dsi-desktop.cfg`, PopPol in `poppol/`), new notes in `Documents`, drawings, photos and screenshots in `Pictures`, and voice memos in `Music/Memos`. Deleted files wait in `_trash` until you empty the Trash.
 
 ## Controls
 
-| Input                 | Action                                               |
-| --------------------- | ---------------------------------------------------- |
-| Stylus (Pad mode)     | Move the cursor to the touched position              |
-| Stylus (Keys mode)    | Tap keys on the keyboard                             |
-| L or A                | Click. Press twice quickly to open an icon or folder |
-| Hold L/A on a title bar | Drag the window                                    |
-| Hold L/A on a file    | Drag it to the Trash (PUT BACK in the Trash window)  |
-| D-pad                 | Nudge the cursor                                     |
-| L + R together        | Screenshot of both screens to sd:/Pictures/SHOTnnn.BMP |
-| SELECT (tap)          | Switch between Keys and Pad                          |
-| SELECT (hold)         | Call PopPol                                          |
-| Y / B                 | Scroll the front window up / down (hold to repeat)   |
-| B (delete dialog)     | Cancel                                               |
-| START                 | Leave the desktop (asks first: rescue menu or shut down) |
-| Y (nothing to scroll) | Show or hide Spaces on the bottom screen             |
-| X                     | After opening an .nds info: copy it into RAM. Press again to launch it |
-| R                     | After X: launch it (same as pressing X again)         |
+| Input | Action |
+|---|---|
+| Stylus | Tap keys on KEYS; on PAD, move the cursor to where you touch |
+| L or A | Click; twice quickly to open |
+| Hold L/A | Drag a window, or drag a file to the Trash |
+| D-pad | Move the cursor |
+| Y / B | Scroll the front window (Y with nothing to scroll shows Spaces) |
+| SELECT | Tap: switch KEYS / PAD. Hold: call PopPol |
+| L + R | Screenshot of both screens to `Pictures` |
+| START | Leave the desktop (asks first) |
 
 ## Building
 
-1. Install the [Wonderful Toolchain](https://wonderful.asie.pl/) and BlocksDS (see the [BlocksDS setup docs](https://blocksds.github.io/docs/)).
+1. Install [BlocksDS](https://blocksds.github.io/docs/) (the Wonderful Toolchain, or the `skylyrac/blocksds` Docker image).
+2. Run `make` in the repository. This builds the ARM7 and ARM9 programs and the small launcher, and makes `dsi-desktop.nds`.
+3. Test in [melonDS](https://melonds.kuribo64.net/) set up as a DSi, or on hardware.
 
-2. Open a Wonderful Toolchain shell and run:
-
-   ```
-   make
-   ```
-
-3. Run the resulting `.nds` file in melonDS (will need to be properly set up for dsi for certain features), or copy it to your DSi's SD card and launch it from TWiLight Menu++.
-
-## Running as your DSi's startup app
-
-In `sd:/_nds/TWiLightMenu/settings.ini`, set `AUTORUNGAME = 1` and select dsi-desktop.nds in TWiLight Menu++. TWiLight then launches the desktop on boot, and START relaunches it.
+With Docker: `docker run --rm -v $PWD:/work -w /work skylyrac/blocksds:slim-latest make`
 
 ## Project layout
 
-- `arm9/source/main.c`: the desktop, input, Notes and file browser
-- `arm9/source/music.c`, `music.h`: Listen's player. Streams a WAV file into ring buffers that the sound hardware loops over, and uses ARM9 timers 0 and 1 to follow how far it has played
-- `arm9/source/poppol.c`, `poppol.h`: PopPol's fact file, matching rules and typo fixer (the window and tab are drawn in main.c)
-- `arm9/source/ppm.arm.c`, `ppm_kern.arm.c`, `ppm.h`: PopPol's brain engine (from PopPol Lab 2); `arm9/data/poppol_brain.bin` is the built-in brain (a quick.ppm file)
-- `arm9/source/tips.c`, `tips.h`: PopPol's tips file and usage counters (the bubble is drawn in main.c)
-- `arm9/source/net.c`, `net.h`: Wi-Fi, plain HTTP fetching in a background thread, and SNTP time
-- `arm9/source/web.c`, `web.h`: turns HTML or text into wrapped lines with links
-- `arm9/source/sound.c`, `sound.h`: the generated interface sounds
-- `arm9/source/icons.h`: the 11x11 icons as one `u16` per row (bit 10 is the leftmost pixel)
-- `arm7/source/main.c`: the ARM7 core, based on the BlocksDS `rom_combined` template (Zlib license, copyright header kept). It links DSWiFi for the Web app and handles the clock and launcher messages.
-- `arm9/source/launch.c`, `launch.h`: the launcher. Stages an .nds into RAM and hands both CPUs over to it. While it runs, the white of both screens turns red, yellow, green, cyan, blue, then magenta; the colour it stops on is the step that failed.
-- `loader/` and `common/launch_params.h`: the tiny ARM7 loader that copies the staged program into place (built by `Makefile.loader` and embedded into the ARM9 binary)
-- `Makefile`, `Makefile.arm9`, `Makefile.arm7`: the combined build, also adapted from the BlocksDS template (CC0)
+| Path | What it is |
+|---|---|
+| `arm9/source/main.c` | The desktop: drawing, windows, input, and the apps |
+| `arm9/source/poppol.c` | PopPol's facts file, matching rules and typo fixer |
+| `arm9/source/ppm.arm.c`, `ppm_kern.arm.c` | PopPol's neural network engine (ARM code in ITCM) |
+| `arm9/data/poppol_brain.bin` | PopPol's built-in brain |
+| `arm9/source/tips.c` | PopPol's tips and usage counters |
+| `arm9/source/music.c` | Listen's streaming WAV player |
+| `arm9/source/net.c`, `web.c`, `xfer.c` | Wi-Fi, the web browser, and File Transfer's web server |
+| `arm9/source/launch.c`, `loader/` | Starting other .nds programs |
+| `arm7/source/main.c` | The ARM7: clock, lights, camera, microphone and Wi-Fi |
+| `tools/poppol-kit/` | Python kit to train PopPol's brain (PyTorch) |
+| `docs/` | The full feature list and screenshots |
 
-## Roadmap
+## Credits
 
-- PopPol: help inside Notebook, push-to-talk with the mic, and a general PopPol that isn't personalised, for other people
-- Add-on apps loaded from the SD card
-- Cheats in Arcade (a picker for usrcheat.dat codes)
-- MP3 in Listen; Gemini and real https (needs TLS)
-- Moving the text cursor in Notebook, word wrap
-- Shaded icons
+- Built with [BlocksDS](https://github.com/blocksds) (libnds, DSWiFi, Maxmod). The ARM7 program and Makefiles start from BlocksDS templates (Zlib and CC0; headers kept).
+- Arcade starts games with [nds-bootstrap](https://github.com/DS-Homebrew/nds-bootstrap) and [GBARunner2/3](https://github.com/Gericom/GBARunner2), which you install separately with TWiLight Menu++. They aren't included here.
+- Web pages from https sites and searches go through [FrogFind](http://frogfind.com/).
+- Made by Ostie Works. PopPol is an Ostie Works character.
+
+DSi Desktop isn't affiliated with or endorsed by Nintendo.
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See [LICENSE](LICENSE).
