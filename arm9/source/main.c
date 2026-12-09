@@ -334,7 +334,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C26"
+#define BUILD_TAG "C27"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -7428,8 +7428,226 @@ static int pp_light_on = 0;
 static int pp_game_count(void) { return ngames; }
 static const char *pp_game_name(int i) { return (i >= 0 && i < ngames) ? games[i].name : ""; }
 
+// ---- what PopPol knows about you, from his first-run questions
+// (sd:/_nds/poppol/owner.txt, key=value). Nothing is built in: every DSi
+// starts with a blank PopPol that asks.
+enum { ME_NAME, ME_COLOR, ME_GAME, ME_MUSIC, ME_FOOD, ME_PET, ME_FUN, ME_N };
+static const char *const me_keys[ME_N] = { "name", "color", "game", "music", "food", "pet", "fun" };
+static const char *const me_questions[ME_N] = {
+    "What should I call you?",
+    "What's your favorite color?",
+    "What's your favorite game?",
+    "What music or band do you like most?",
+    "What's your favorite food?",
+    "Do you have a pet? Type its name, or no.",
+    "What do you like doing for fun?",
+};
+#define ME_LEN 40
+static char me_val[ME_N][ME_LEN];
+static int me_loaded = 0, me_file = 0;     // me_file: owner.txt exists
+static int wiz_step = -1;                  // the question being asked, -1 = none
+static int wiz_offered = 0;                // asked once this session already
+static int wiz_just_started = 0;
+
+static void me_path(char *out, size_t n)
+{
+    find_card_root();
+    snprintf(out, n, "%s_nds/poppol/owner.txt", card_root);
+}
+
+static void me_load(void)
+{
+    me_loaded = 1;
+    me_file = 0;
+    memset(me_val, 0, sizeof(me_val));
+    if (!sd_ok) return;
+    char p[64], line[96];
+    me_path(p, sizeof(p));
+    FILE *f = safe_open_r(p);
+    if (!f) return;
+    me_file = 1;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *eq = strchr(line, '=');
+        if (!eq || line[0] == '#') continue;
+        *eq = 0;
+        for (int i = 0; i < ME_N; i++)
+            if (!strcmp(line, me_keys[i])) clip_copy(me_val[i], ME_LEN, eq + 1, ME_LEN - 1);
+    }
+    fclose(f);
+}
+
+static void me_save(void)
+{
+    if (!sd_ok) return;
+    char p[64];
+    me_path(p, sizeof(p));
+    FILE *f = safe_open_w(p);
+    if (!f) return;
+    fputs("# What PopPol knows about you. Edit or delete this file; say setup to answer again.\n", f);
+    for (int i = 0; i < ME_N; i++) fprintf(f, "%s=%s\n", me_keys[i], me_val[i]);
+    if (safe_commit(f, p)) me_file = 1;
+}
+
+static int me_no_pet(void)
+{
+    char l[ME_LEN];
+    int i = 0;
+    for (; me_val[ME_PET][i] && i < ME_LEN - 1; i++) l[i] = (char)tolower((unsigned char)me_val[ME_PET][i]);
+    l[i] = 0;
+    return !strcmp(l, "no") || !strcmp(l, "none") || !strcmp(l, "nope") || !strncmp(l, "no ", 3);
+}
+
+// your name: from the questions, else the DSi's own profile
+static int me_name(char *out, int n)
+{
+    if (!me_loaded) me_load();
+    if (me_val[ME_NAME][0]) { snprintf(out, n, "%s", me_val[ME_NAME]); return 1; }
+    return profile_name_word(out, n);
+}
+
+static void me_sentence(int k, char *out, int n)
+{
+    const char *v = me_val[k];
+    if (!v[0]) {
+        snprintf(out, n, "You haven't told me that yet. Say setup and I'll ask you.");
+        return;
+    }
+    switch (k) {
+        case ME_COLOR: snprintf(out, n, "Your favorite color is %s.", v); break;
+        case ME_GAME:  snprintf(out, n, "Your favorite game is %s.", v); break;
+        case ME_MUSIC: snprintf(out, n, "You like %s most.", v); break;
+        case ME_FOOD:  snprintf(out, n, "Your favorite food is %s.", v); break;
+        case ME_PET:
+            if (me_no_pet()) snprintf(out, n, "You told me you don't have a pet.");
+            else snprintf(out, n, "Your pet is %s!", v);
+            break;
+        case ME_FUN:   snprintf(out, n, "For fun, you like %s.", v); break;
+        default:       snprintf(out, n, "%s", v); break;
+    }
+}
+
+static int me_var(const char *name, char *out, int n)
+{
+    if (strncmp(name, "me.", 3) != 0) return 0;
+    if (!me_loaded) me_load();
+    const char *k = name + 3;
+    char nm[ME_LEN];
+    if (!strcmp(k, "comma")) {
+        if (me_name(nm, sizeof(nm))) snprintf(out, n, ", %s", nm);
+        else out[0] = 0;
+        return 1;
+    }
+    if (!strcmp(k, "name")) {
+        if (me_val[ME_NAME][0]) snprintf(out, n, "You're %s!", me_val[ME_NAME]);
+        else if (me_name(nm, sizeof(nm))) snprintf(out, n, "You're %s! That's the name on this DSi.", nm);
+        else snprintf(out, n, "I don't know your name yet. Say setup and I'll ask.");
+        return 1;
+    }
+    if (!strcmp(k, "all")) {
+        int o = 0, any = 0;
+        out[0] = 0;
+        if (me_name(nm, sizeof(nm))) { o += snprintf(out + o, n - o, "You're %s.", nm); any = 1; }
+        for (int i = ME_COLOR; i < ME_N && o < n - 1; i++)
+            if (me_val[i][0]) {
+                char t[96];
+                me_sentence(i, t, sizeof(t));
+                o += snprintf(out + o, n - o, "%s%s", any ? " " : "", t);
+                any = 1;
+            }
+        if (!any) snprintf(out, n, "Not much yet! Say setup and I'll ask you a few questions.");
+        return 1;
+    }
+    for (int i = ME_COLOR; i < ME_N; i++)
+        if (!strcmp(k, me_keys[i])) { me_sentence(i, out, n); return 1; }
+    return 0;
+}
+
+static void pp_say(const char *s);
+static void pp_set_start_suggestions(void);
+
+static void wiz_ask(void)
+{
+    char t[PP_TEXT_MAX], nm[ME_LEN];
+    if (wiz_step == ME_NAME && me_name(nm, sizeof(nm)))
+        snprintf(t, sizeof(t), "Question 1 of %d: %s (ENTER keeps %s.)", ME_N, me_questions[0], nm);
+    else
+        snprintf(t, sizeof(t), "Question %d of %d: %s", wiz_step + 1, ME_N, me_questions[wiz_step]);
+    pp_say(t);
+    snprintf(pp_sugg[0], PP_LINE_MAX, "SKIP");
+    snprintf(pp_sugg[1], PP_LINE_MAX, "STOP QUESTIONS");
+    pp_nsugg = 2;
+}
+
+static void wiz_start(int first)
+{
+    if (!me_loaded) me_load();
+    wiz_offered = 1;
+    wiz_step = 0;
+    wiz_just_started = 1;
+    if (first) {
+        pp_say("Hi, I'm PopPol! Let's get to know each other: 7 quick questions. "
+               "Type an answer and press ENTER. ENTER alone skips one.");
+        pp_asked[0] = 0;
+        snprintf(pp_sugg[0], PP_LINE_MAX, "OK, ASK ME");
+        snprintf(pp_sugg[1], PP_LINE_MAX, "NOT NOW");
+        pp_nsugg = 2;
+        wiz_step = -2;                       // waiting for OK
+        return;
+    }
+    wiz_ask();
+}
+
+static void wiz_finish(void)
+{
+    wiz_step = -1;
+    me_save();
+    char t[PP_TEXT_MAX], nm[ME_LEN];
+    if (me_name(nm, sizeof(nm)))
+        snprintf(t, sizeof(t), "Thanks, %s! I'll remember. Ask me what do you know about me, "
+                 "or say setup to change your answers.", nm);
+    else
+        snprintf(t, sizeof(t), "Thanks! I'll remember. Ask me what do you know about me, "
+                 "or say setup to change your answers.");
+    pp_say(t);
+    pp_set_start_suggestions();
+}
+
+// An answer typed (or tapped) while PopPol asks his questions.
+static void wiz_answer(const char *q)
+{
+    char a[ME_LEN];
+    while (*q == ' ') q++;
+    clip_copy(a, sizeof(a), q, ME_LEN - 1);
+    size_t n = strlen(a);
+    while (n && (a[n - 1] == ' ' || a[n - 1] == '.' || a[n - 1] == '!')) a[--n] = 0;
+    char l[ME_LEN];
+    for (size_t i = 0; i <= n; i++) l[i] = (char)tolower((unsigned char)a[i]);
+    snprintf(pp_asked, sizeof(pp_asked), "%s", a);
+    if (wiz_step == -2) {                    // the first-run offer
+        if (!strcmp(l, "not now") || !strcmp(l, "no") || !strcmp(l, "later")) {
+            wiz_step = -1;
+            me_save();                       // don't ask again; setup still works
+            pp_say("Okay! Say setup whenever you like.");
+            pp_set_start_suggestions();
+            return;
+        }
+        wiz_step = 0;
+        wiz_ask();
+        return;
+    }
+    if (!strcmp(l, "stop questions") || !strcmp(l, "stop") || !strcmp(l, "cancel")) {
+        wiz_finish();
+        return;
+    }
+    if (n && strcmp(l, "skip")) clip_copy(me_val[wiz_step], ME_LEN, a, ME_LEN - 1);
+    if (++wiz_step >= ME_N) { wiz_finish(); return; }
+    wiz_ask();
+}
+
 static int pp_var(const char *name, char *out, int n)
 {
+    if (me_var(name, out, n)) return 1;
     static const char *const days[7] = { "Sunday", "Monday", "Tuesday", "Wednesday",
                                          "Thursday", "Friday", "Saturday" };
     static const char *const months[12] = { "January", "February", "March", "April", "May",
@@ -7632,6 +7850,9 @@ static void pp_open(void)
         pp_refresh_names();
     }
     open_window("POPPOL");
+    // the first time PopPol is opened on this card: his get-to-know-you questions
+    if (!me_loaded) me_load();
+    if (sd_ok && !me_file && !wiz_offered && wiz_step == -1) wiz_start(1);
 }
 
 static void pp_say(const char *s);
@@ -7724,10 +7945,15 @@ static int pp_switch(const char *q)
         pp_face = PP_FACE_HAPPY;
         return 1;
     }
-    // who am I / when is my birthday: from the console's own settings
-    if (strstr(l, "my name") || strcmp(l, "who am i") == 0 || strstr(l, "my birthday")) {
-        char nm[16], say[120];
-        int has = profile_name_word(nm, sizeof(nm));
+    if (!strcmp(l, "setup") || !strcmp(l, "set up") || !strcmp(l, "get to know me") ||
+        !strcmp(l, "ask me your questions") || !strcmp(l, "redo setup")) {
+        wiz_start(0);
+        return 1;
+    }
+    // when is my birthday: from the console's own settings
+    if (strstr(l, "my birthday")) {
+        char nm[ME_LEN], say[120];
+        int has = me_name(nm, sizeof(nm));
         if (strstr(l, "birthday")) {
             static const char *const mon[12] = { "January", "February", "March", "April", "May",
                 "June", "July", "August", "September", "October", "November", "December" };
@@ -7763,7 +7989,9 @@ static void pp_show_reply(const char *q);
 
 static void pp_submit(const char *q)
 {
-    if (!q[0] || pb_busy) return;
+    if (pb_busy) return;
+    if (wiz_step != -1) { wiz_answer(q); pp_in[0] = 0; return; }
+    if (!q[0]) return;
     snprintf(pp_asked, sizeof(pp_asked), "%s", q);
     if (pp_switch(q)) {
         pp_set_start_suggestions();
@@ -8085,7 +8313,9 @@ static void draw_poppol_body(const Window *wn)
             if (!pb_busy && pp_shown >= (int)strlen(pp_rep.text)) {
                 char info[64];
                 int toks = pp_tokens(pp_asked) + pp_tokens(pp_rep.text) + 3;
-                if (pp_rep.id[0] && pp_rep.score < 0)
+                if (wiz_step != -1)
+                    snprintf(info, sizeof(info), "ENTER ALONE SKIPS - POPPOL TAB TO STOP");
+                else if (pp_rep.id[0] && pp_rep.score < 0)
                     snprintf(info, sizeof(info), "@%s  BRAIN %d.%dS  %d/128 TOKENS", pp_rep.id,
                              pb_frames / 60, (pb_frames % 60) / 6, toks);
                 else if (pp_rep.id[0])
@@ -8194,10 +8424,11 @@ static int pop_tab_touch(int tx, int ty, int mode)
     for (int i = 0; i < pp_nsugg; i++)
         if (in_rect(tx, ty, 8, PT_SUG_Y + i * (PT_SUG_H + PT_SUG_GAP), W - 16, PT_SUG_H)) {
             sound_tick();
-            pp_open();
             char q[PP_LINE_MAX];
             snprintf(q, sizeof(q), "%s", pp_sugg[i]);
-            pp_submit(q);
+            wiz_just_started = 0;
+            pp_open();
+            if (!wiz_just_started) pp_submit(q);
             return mode;
         }
     int bw = (W - 16 - 8) / 3;
@@ -10257,9 +10488,9 @@ int main(int argc, char **argv)
         settings_save();
     }
     {
-        static char bday_tip[48];
-        char nm[16];
-        if (profile_is_birthday() && profile_name_word(nm, sizeof(nm))) {
+        static char bday_tip[64];
+        char nm[ME_LEN];
+        if (profile_is_birthday() && me_name(nm, sizeof(nm))) {
             snprintf(bday_tip, sizeof(bday_tip), "Happy birthday, %s!", nm);
             tip_offer(bday_tip, 100);
         } else {
