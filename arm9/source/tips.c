@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 
 #include "tips.h"
+#include "safefile.h"
 
 // ---------------------------------------------------------------- built-in tips
 static const char default_tips[] =
@@ -117,12 +118,12 @@ int prof_get(const char *key)
 static void prof_save(void)
 {
     if (!prof_path[0]) return;
-    FILE *f = fopen(prof_path, "wb");
+    FILE *f = safe_open_w(prof_path);
     if (!f) return;
     fputs("# PopPol's counters. Delete this file to start fresh.\n", f);
     for (int i = 0; i < nprof; i++)
         fprintf(f, "%s=%d\n", prof[i].key, prof[i].v);
-    fclose(f);
+    safe_commit(f, prof_path);
 }
 
 static void prof_put(const char *key, int v)
@@ -233,7 +234,7 @@ static void parse(char *text)
 
 static char *read_file(const char *path, long maxn)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = safe_open_r(path);
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     long n = ftell(f);

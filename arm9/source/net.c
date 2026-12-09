@@ -28,6 +28,7 @@
 #include <dswifi9.h>
 
 #include "net.h"
+#include "safefile.h"
 #include "web.h"
 
 // ---------------------------------------------------------------- Wi-Fi
@@ -50,7 +51,7 @@ void net_saved_load(const char *path)
     snprintf(saved_path, sizeof(saved_path), "%s", path ? path : "");
     nsaved = 0;
     if (!saved_path[0]) return;
-    FILE *f = fopen(saved_path, "rb");
+    FILE *f = safe_open_r(saved_path);
     if (!f) return;
     char line[128];
     while (nsaved < NET_SAVED_MAX && fgets(line, sizeof(line), f)) {
@@ -69,11 +70,11 @@ void net_saved_load(const char *path)
 static void saved_write(void)
 {
     if (!saved_path[0]) return;
-    FILE *f = fopen(saved_path, "wb");
+    FILE *f = safe_open_w(saved_path);
     if (!f) return;
     fputs("# Wi-Fi networks added in dsi-desktop's Settings: name<TAB>password\n", f);
     for (int i = 0; i < nsaved; i++) fprintf(f, "%s\t%s\n", saved[i].ssid, saved[i].key);
-    fclose(f);
+    safe_commit(f, saved_path);
 }
 
 static int saved_find(const char *ssid)

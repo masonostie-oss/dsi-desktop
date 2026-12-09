@@ -22,6 +22,7 @@
 #include "poppol.h"        // PopPol helper: fact file and rules (poppol.c)
 #include "xfer.h"          // File Transfer web server (xfer.c)
 #include "tips.h"          // PopPol tips and usage counters (tips.c)
+#include "safefile.h"      // power-cut-safe saves
 #include "ppm.h"           // PopPol's brain: the ternary model engine (ppm.arm.c)
 #include "poppol_brain_bin.h"  // the built-in brain (arm9/data/poppol_brain.bin)
 
@@ -333,7 +334,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C25b"
+#define BUILD_TAG "C26"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -607,11 +608,11 @@ static void note_save(void)
         if (!note_path[0]) { set_status("TOO MANY NOTES"); return; }
     }
 
-    FILE *f = fopen(note_path, "wb");
+    FILE *f = safe_open_w(note_path);
     if (!f) { set_status("SAVE FAILED"); note_path[0] = 0; return; }
     size_t wrote = fwrite(note, 1, (size_t)note_len, f);
-    fclose(f);
-    set_status(wrote == (size_t)note_len ? "SAVED" : "SAVE FAILED");
+    int ok = safe_commit(f, note_path);
+    set_status(wrote == (size_t)note_len && ok ? "SAVED" : "SAVE FAILED");
 }
 
 static int note_load(const char *path)
@@ -837,6 +838,7 @@ static void open_picture(const char *dir, const char *name);
 static void clip_take(int cut);
 static void clip_paste(void);
 static void new_folder(void);
+static void drives_undo(void);
 static int copy_tick(void);
 static void finder_open_sel(void);
 static void album_in_pictures(void);
@@ -3253,6 +3255,19 @@ static void free_name(char *out, size_t n, const char *dir, const char *name);
 static void finder_clamp_scroll(const Window *wn);
 static int path_is_dir(const char *p);
 
+// ---- Drives undo: the last thing done to a file, and how to take it back
+enum { DU_NONE, DU_TRASH, DU_RENAME, DU_MOVE, DU_COPY, DU_FOLDER };
+static int du_kind = DU_NONE;
+static char du_a[PATH_LEN], du_b[PATH_LEN];   // TRASH/RENAME/MOVE: from, to; COPY/FOLDER: made
+static void du_set(int kind, const char *a, const char *b)
+{
+    du_kind = kind;
+    snprintf(du_a, sizeof(du_a), "%s", a ? a : "");
+    snprintf(du_b, sizeof(du_b), "%s", b ? b : "");
+}
+
+static char trash_last[PATH_LEN];   // where trash_move put the last thing
+
 static int trash_move(const char *path)
 {
     char td[64], to[PATH_LEN], idx[96];
@@ -3260,6 +3275,7 @@ static int trash_move(const char *path)
     mkdir(td, 0777);
     free_name(to, sizeof(to), td, file_name_of(path));
     if (rename(path, to) != 0) return 0;
+    snprintf(trash_last, sizeof(trash_last), "%s", to);
     snprintf(idx, sizeof(idx), "%s/.where.txt", td);
     FILE *f = fopen(idx, "ab");
     if (f) { fprintf(f, "%s\t%s\n", file_name_of(to), path); fclose(f); }
@@ -3271,6 +3287,7 @@ static void ask_delete(int idx)
     char path[PATH_LEN];
     path_in_cwd(path, sizeof(path), ents[idx].name);
     if (!trash_move(path)) { set_finder_msg("COULDN'T MOVE IT TO THE TRASH"); sound_beep(); return; }
+    du_set(DU_TRASH, path, trash_last);
     sound_trash();
     if (note_path[0] && strcmp(note_path, path) == 0) note_path[0] = 0;   // the note is now unsaved
     int keep = fscroll;
@@ -3967,8 +3984,8 @@ static void rec_cb(void *buf, int len)
     for (int i = 0; i < n; i++) {
         // take out the mic's DC offset, then boost x MEMO_GAIN (clamped)
         int raw = src[i];
-        if (rec_dc_new) { rec_dc = raw << 8; rec_dc_new = 0; }
-        rec_dc += ((raw << 8) - rec_dc) >> 9;
+        if (rec_dc_new) { rec_dc = raw * 256; rec_dc_new = 0; }
+        rec_dc += (raw * 256 - rec_dc) / 512;
         int g = (raw - (rec_dc >> 8)) * MEMO_GAIN;
         if (g > 32767) g = 32767;
         if (g < -32768) g = -32768;
@@ -4941,7 +4958,7 @@ static void settings_load(void)
 {
     char p[64];
     settings_path(p, sizeof(p));
-    FILE *f = fopen(p, "rb");
+    FILE *f = safe_open_r(p);
     if (f) {
         char line[96];
         while (fgets(line, sizeof(line), f)) {
@@ -4981,7 +4998,7 @@ static void settings_save(void)
     if (!sd_ok) return;
     char p[64];
     settings_path(p, sizeof(p));
-    FILE *f = fopen(p, "wb");
+    FILE *f = safe_open_w(p);
     if (!f) return;
     fprintf(f, "VOLUME=%d\nBRIGHTNESS=%d\nCLOCK24=%d\n", set_volume, set_bright, clock24);
     fprintf(f, "DIM=%d\nWIFIIDLE=%d\nUISOUNDS=%d\nCHIME=%d\n", dim_secs, wifi_idle_off,
@@ -4991,7 +5008,7 @@ static void settings_save(void)
     if (wall == WP_PICTURE) fprintf(f, "WALLPIC=%s\n", wall_pic);
     for (int i = 0; i < NALARMS; i++)
         fprintf(f, "ALARM%d=%02d:%02d,%d\n", i + 1, alarms[i].h, alarms[i].m, alarms[i].on);
-    fclose(f);
+    safe_commit(f, p);
 }
 
 static void now_tm(struct tm *out)
@@ -6290,7 +6307,7 @@ static void books_load(void)
     if (!sd_ok) return;
     char p[80];
     books_path(p, sizeof(p));
-    FILE *f = fopen(p, "rb");
+    FILE *f = safe_open_r(p);
     if (!f) return;
     char line[NET_URL_MAX + WEB_TITLE_MAX + 4];
     while (web_nbooks < WB_BOOK_MAX && fgets(line, sizeof(line), f)) {
@@ -6310,11 +6327,11 @@ static void books_save(void)
     if (!sd_ok) return;
     char p[80];
     books_path(p, sizeof(p));
-    FILE *f = fopen(p, "wb");
+    FILE *f = safe_open_w(p);
     if (!f) { set_web_msg("COULDN'T SAVE BOOKMARKS"); return; }
     for (int i = 0; i < web_nbooks; i++)
         fprintf(f, "%s|%s\n", web_books[i], web_book_names[i]);
-    fclose(f);
+    if (!safe_commit(f, p)) set_web_msg("COULDN'T SAVE BOOKMARKS");
 }
 
 // Builds a page from HTML made here (home and error pages).
@@ -6831,7 +6848,7 @@ enum {
     MA_LISTEN, MA_MUSIC_PAUSE, MA_MUSIC_NEXT, MA_TIME, MA_POPPOL, MA_WEB,
     MA_RENAME_NOTE, MA_RENAME_FILE, MA_SAVE_DRAWING, MA_CLEAR_DRAWING,
     MA_ADD_BOOKMARK, MA_WEB_HOME, MA_LEAVE, MA_UTILITIES, MA_NONE,
-    MA_CUT, MA_COPY, MA_PASTE, MA_NEW_FOLDER, MA_DELETE, MA_OPEN_FILE,
+    MA_UNDO_DRIVES, MA_CUT, MA_COPY, MA_PASTE, MA_NEW_FOLDER, MA_DELETE, MA_OPEN_FILE,
     MA_OPEN_DRAWING, MA_NEW_DRAWING, MA_SAVE_NEW_DRAWING, MA_CAMERA, MA_ALBUM,
     MA_MUSIC_STOP, MA_GET_INFO, MA_SORT, MA_OPEN_NOTE, MA_SAVE_NEW_NOTE, MA_UNDO_NOTE,
     MA_CUT_TEXT, MA_COPY_TEXT, MA_PASTE_TEXT, MA_SELECT_ALL, MA_UNDO_DRAWING,
@@ -6870,7 +6887,7 @@ static const MenuItem mf_drives[] = { { "OPEN", MA_OPEN_FILE }, { "GET INFO", MA
                                       { "NEW FOLDER", MA_NEW_FOLDER }, { "RENAME...", MA_RENAME_FILE },
                                       { "MOVE TO TRASH", MA_DELETE }, { "SORT: NAME/SIZE/DATE", MA_SORT },
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem me_drives[] = { { "CUT", MA_CUT }, { "COPY", MA_COPY }, { "PASTE", MA_PASTE } };
+static const MenuItem me_drives[] = { { "UNDO", MA_UNDO_DRIVES }, { "CUT", MA_CUT }, { "COPY", MA_COPY }, { "PASTE", MA_PASTE } };
 static const MenuItem mf_camera[] = { { "TAKE PHOTOS", MA_CAMERA }, { "ALBUM", MA_ALBUM },
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem mf_memos[] = { { "NEW RECORDING", MA_MEMO_REC }, { "PLAY/STOP", MA_MEMO_PLAY },
@@ -7119,6 +7136,7 @@ static void do_rename(void)
         return;
     }
     memo_scanned = 0;
+    du_set(DU_RENAME, ren_path, to);
     if (note_path[0] && strcmp(note_path, ren_path) == 0)
         clip_copy(note_path, sizeof(note_path), to, (int)sizeof(note_path) - 1);
     int f = find_win("DRIVES");
@@ -7261,6 +7279,7 @@ static void menu_do(int action)
         case MA_CUT:         clip_take(1); break;
         case MA_COPY:        clip_take(0); break;
         case MA_PASTE:       clip_paste(); break;
+        case MA_UNDO_DRIVES: drives_undo(); break;
         case MA_NEW_FOLDER:  new_folder(); break;
         case MA_DELETE:
             if (fsel >= 0 && fsel < nents && strcmp(ents[fsel].name, "..")) ask_delete(fsel);
@@ -8245,8 +8264,21 @@ static int tip_tick(void)
         tip_battery = getBatteryLevel();
         int lvl = (int)(tip_battery & BATTERY_LEVEL_MASK);
         int low = lvl <= 3 && !(tip_battery & BATTERY_CHARGER_CONNECTED);
-        if (low && !tip_low) tip_offer(tips_event("battery"), 0);
+        // low: PopPol's tip (or a plain warning when tips are off), and a beep;
+        // nearly empty: a second warning, whatever the tip settings
+        static int tip_crit = 0;
+        int crit = lvl <= 1 && !(tip_battery & BATTERY_CHARGER_CONNECTED);
+        if (low && !tip_low) {
+            const char *t = tips_event("battery");
+            tip_offer(t ? t : "The battery is getting low. Time to plug in the charger!", 0);
+            sound_beep();
+        }
+        if (crit && !tip_crit) {
+            tip_offer("The battery is almost empty! Save your work and plug in now.", 0);
+            sound_beep();
+        }
         tip_low = low;
+        tip_crit = crit;
     }
     if ((frame % 3600) == 1800) tip_offer(tips_event("minute"), 0);
 
@@ -9299,6 +9331,7 @@ static void clip_paste(void)
     }
     if (clip_cut) {
         if (rename(clip_path, to) != 0) { set_finder_msg("COULDN'T MOVE IT"); sound_beep(); return; }
+        du_set(DU_MOVE, clip_path, to);
         if (note_path[0] && !strcmp(note_path, clip_path)) snprintf(note_path, sizeof(note_path), "%s", to);
         if (paint_file[0] && !strcmp(paint_file, clip_path)) snprintf(paint_file, sizeof(paint_file), "%s", to);
         clip_path[0] = 0;
@@ -9315,6 +9348,7 @@ static void clip_paste(void)
     int ok = isdir ? cj_walk(clip_path, to, 0) : cj_add(clip_path, to);
     if (!ok && !cj_n) { set_finder_msg("COULDN'T COPY IT"); sound_beep(); return; }
     if (!ok) set_finder_msg("TOO MANY FILES: COPYING SOME");
+    du_set(DU_COPY, to, NULL);
     if (isdir) load_dir();
 }
 
@@ -9365,11 +9399,85 @@ static int copy_tick(void)
     return 0;
 }
 
+static void path_fix_after_move(const char *from, const char *to)
+{
+    if (note_path[0] && !strcmp(note_path, from)) snprintf(note_path, sizeof(note_path), "%s", to);
+    if (paint_file[0] && !strcmp(paint_file, from)) snprintf(paint_file, sizeof(paint_file), "%s", to);
+}
+
+// EDIT > UNDO in Drives: takes back the last trash, rename, move, copy or
+// new folder. A copy is undone by moving the copy to the Trash, so nothing
+// is ever deleted for good here.
+static void drives_undo(void)
+{
+    if (copy_busy()) { set_finder_msg("STILL COPYING"); sound_beep(); return; }
+    int ok = 0;
+    switch (du_kind) {
+        case DU_TRASH: {
+            // put it back where it was (unless something new took the name)
+            if (!file_exists(du_b) || file_exists(du_a)) break;
+            if (rename(du_b, du_a) != 0) break;
+            // drop its line from the Trash's index
+            char td[64], idx[96];
+            trash_dir_for(du_a, td, sizeof(td));
+            snprintf(idx, sizeof(idx), "%s/.where.txt", td);
+            FILE *f = fopen(idx, "rb");
+            if (f) {
+                fseek(f, 0, SEEK_END);
+                long sz = ftell(f);
+                fseek(f, 0, SEEK_SET);
+                char *keep = malloc(sz + 1), line[PATH_LEN + 80];
+                size_t kl = 0;
+                const char *nm = file_name_of(du_b);
+                while (keep && fgets(line, sizeof(line), f)) {
+                    char *tab = strchr(line, '\t');
+                    if (tab && (size_t)(tab - line) == strlen(nm) && !strncmp(line, nm, tab - line)) continue;
+                    size_t l = strlen(line);
+                    memcpy(keep + kl, line, l);
+                    kl += l;
+                }
+                fclose(f);
+                if (keep && (f = fopen(idx, "wb"))) { fwrite(keep, 1, kl, f); fclose(f); }
+                free(keep);
+            }
+            ok = 1;
+            break;
+        }
+        case DU_RENAME:
+        case DU_MOVE:
+            if (!file_exists(du_b) || (strcasecmp(du_a, du_b) && file_exists(du_a))) break;
+            ok = rename(du_b, du_a) == 0;
+            if (ok) path_fix_after_move(du_b, du_a);
+            break;
+        case DU_COPY:
+            ok = file_exists(du_a) && trash_move(du_a);
+            break;
+        case DU_FOLDER:
+            ok = rmdir(du_a) == 0;        // only if it's still empty
+            break;
+        default:
+            set_finder_msg("NOTHING TO UNDO");
+            return;
+    }
+    du_kind = DU_NONE;
+    if (!ok) { set_finder_msg("COULDN'T UNDO THAT"); sound_beep(); return; }
+    memo_scanned = 0;
+    int keep = fscroll;
+    load_dir();
+    fscroll = keep;
+    int w = find_win("DRIVES");
+    if (w >= 0) finder_clamp_scroll(&wins[w]);
+    if (find_win("TRASH") >= 0) trash_scan();
+    set_finder_msg("UNDONE");
+    sound_tick();
+}
+
 static void new_folder(void)
 {
     char to[PATH_LEN];
     free_name(to, sizeof(to), cwd_str, "NEW FOLDER");
     if (mkdir(to, 0777) != 0) { set_finder_msg("COULDN'T MAKE IT"); sound_beep(); return; }
+    du_set(DU_FOLDER, to, NULL);
     load_dir();
     for (int i = 0; i < nents; i++)
         if (!strcmp(ents[i].name, file_name_of(to))) fsel = i;
@@ -9722,7 +9830,7 @@ static void spaces_save(void)
     if (!sd_ok) return;
     char p[64];
     spaces_path(p, sizeof(p));
-    FILE *f = fopen(p, "wb");
+    FILE *f = safe_open_w(p);
     if (!f) return;
     for (int i = 0; i < nspaces; i++) {
         const Space *s = &spaces[i];
@@ -9733,7 +9841,7 @@ static void spaces_save(void)
             fprintf(f, "A|%lu|%lu|%d|%s\n", (unsigned long)s->count,
                     (unsigned long)s->last, s->pin, s->name);
     }
-    fclose(f);
+    safe_commit(f, p);
 }
 
 // copy the text up to the next '|' (or the line end) and step past it
@@ -9760,7 +9868,7 @@ static void spaces_load(void)
 
     char p[64];
     spaces_path(p, sizeof(p));
-    FILE *f = sd_ok ? fopen(p, "rb") : NULL;
+    FILE *f = sd_ok ? safe_open_r(p) : NULL;
     if (f) {
         static char line[ARC_PATH_LEN + SP_NAME_LEN + 40];
         while (fgets(line, sizeof(line), f)) {
