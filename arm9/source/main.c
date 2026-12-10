@@ -334,7 +334,7 @@ static void set_status(const char *s)
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C27"
+#define BUILD_TAG "C28"
 
 // ---------------------------------------------------------------- battery
 // The ARM7 is asked every 2 seconds. On a DSi the level is 0..15; a DS only
@@ -1147,7 +1147,7 @@ static void draw_notes_body(const Window *wn)
 }
 
 static void trash_scan(void);
-static char (*tr_names)[64];
+static char (*tr_names)[256];
 static int tr_n, tr_sel, tr_scroll;
 #define TRW_ROWS 7
 
@@ -1160,13 +1160,21 @@ static void draw_trash_body(const Window *wn)
     text(x + 6, y + TITLE_H + 3, tr_n ? "DELETED THINGS WAIT HERE." : "THE TRASH IS EMPTY.", BLACK);
     rect(x, y + TITLE_H + 10, wn->w, 1, BLACK);
     int ly = y + TITLE_H + 12;
+    int more = tr_n > TRW_ROWS;              // room for the scroll arrows
     for (int i = 0; i < TRW_ROWS && tr_scroll + i < tr_n; i++) {
         int k = tr_scroll + i;
         int on = (k == tr_sel);
-        rect(x + 2, ly + i * ROW_H, wn->w - 4, ROW_H, on ? BLACK : WHITE);
-        char nm[48];
-        clip_copy(nm, sizeof(nm), tr_names[k], (wn->w - 12) / 4);
+        rect(x + 2, ly + i * ROW_H, wn->w - (more ? 16 : 4), ROW_H, on ? BLACK : WHITE);
+        char nm[64];
+        clip_copy(nm, sizeof(nm), tr_names[k], (wn->w - (more ? 24 : 12)) / 4);
         text(x + 6, ly + i * ROW_H + 1, nm, on ? WHITE : BLACK);
+    }
+    if (more) {
+        draw_arrow_box(x + wn->w - 12, ly, 1);
+        draw_arrow_box(x + wn->w - 12, ly + TRW_ROWS * ROW_H - 10, 0);
+        char cnt[24];
+        snprintf(cnt, sizeof(cnt), "%d ITEMS", tr_n);
+        text(x + wn->w - 6 - text_w(cnt), y + TITLE_H + 3, cnt, BLACK);
     }
     int by = y + wn->h - NB_Y_FROM_BOTTOM;
     rect(x, by - 3, wn->w, 1, BLACK);
@@ -1184,6 +1192,8 @@ static void click_trash(Window *wn, int cx, int cy)
     if (in_rect(cx, cy, x + 6, by, 48, NB_H)) { trash_put_back(); return; }
     if (in_rect(cx, cy, x + 58, by, 60, NB_H)) { ask_empty_trash(); return; }
     int ly = y + TITLE_H + 12;
+    if (tr_n > TRW_ROWS && in_rect(cx, cy, x + wn->w - 12, ly, 10, 10)) { tr_scroll--; return; }
+    if (tr_n > TRW_ROWS && in_rect(cx, cy, x + wn->w - 12, ly + TRW_ROWS * ROW_H - 10, 10, 10)) { tr_scroll++; return; }
     if (cy >= ly && cy < ly + TRW_ROWS * ROW_H) {
         int k = tr_scroll + (cy - ly) / ROW_H;
         tr_sel = k < tr_n ? k : -1;
@@ -1409,19 +1419,11 @@ static void open_text_file(const char *name)
 }
 
 // ---------------------------------------------------------------- launcher staging
-// Double-click an .nds to see its header in Notes. X then stages it (launch.c
-// copies its binaries into a staging area at the top of the DSi's RAM, nothing
-// runs), and R, or X a second time, hands off to it.
+// Double-click an .nds in Drives: a box says what it is, and PLAY starts it
+// the same way Arcade does (see nds_box_open below). Nothing in Notebook is
+// touched.
 
-typedef struct {
-    u32 a9_off, a9_ent, a9_ram, a9_sz;
-    u32 a7_off, a7_ent, a7_ram, a7_sz;
-} NdsInfo;
-
-static char nds_path[PATH_LEN] = "";
-static NdsInfo nds_info;
-static int nds_valid = 0;    // a header was read and nds_info/nds_path are set
-static int nds_staged = 0;   // launch.c holds this program in staging
+static int nds_staged = 0;   // launch.c holds a program in staging, ready to go
 
 static u32 rd32(const u8 *b, int off)
 {
@@ -1429,70 +1431,7 @@ static u32 rd32(const u8 *b, int off)
            ((u32)b[off + 2] << 16) | ((u32)b[off + 3] << 24);
 }
 
-// Read the header of an .nds file and show a short report in the Notes window.
-// Read-only: nothing is loaded or run. This is the first step of the launcher.
-static void show_nds_info(const char *name)
-{
-    char path[PATH_LEN];
-    path_in_cwd(path, sizeof(path), name);
-
-    nds_valid = 0;
-    nds_staged = 0;
-
-    u8 h[0x40];
-    FILE *f = fopen(path, "rb");
-    if (!f) { set_status("OPEN FAILED"); return; }
-    size_t n = fread(h, 1, sizeof(h), f);
-    fclose(f);
-    if (n < sizeof(h)) { set_status("NOT AN NDS"); return; }
-
-    unsigned unit = h[0x12];
-    const char *unit_s = unit == 0x00 ? "DS" :
-                         unit == 0x02 ? "DS/DSI" :
-                         unit == 0x03 ? "DSI ONLY" : "?";
-
-    u32 a9_ent = rd32(h, 0x24), a9_ram = rd32(h, 0x28), a9_sz = rd32(h, 0x2C);
-    u32 a7_ent = rd32(h, 0x34), a7_ram = rd32(h, 0x38), a7_sz = rd32(h, 0x3C);
-
-    const char *a7_where = (a7_ram >= 0x02000000u && a7_ram < 0x03000000u) ? "MAIN" :
-                           (a7_ram >= 0x03000000u && a7_ram < 0x04000000u) ? "IWRAM" :
-                           "OTHER";
-
-    clip_copy(nds_path, sizeof(nds_path), path, (int)sizeof(nds_path));
-    nds_info = (NdsInfo){ rd32(h, 0x20), a9_ent, a9_ram, a9_sz,
-                          rd32(h, 0x30), a7_ent, a7_ram, a7_sz };
-    nds_valid = 1;
-
-    open_window("NOTEBOOK");
-    note_path[0] = 0;
-    int len = snprintf(note, NOTE_MAX + 1,
-                       "%.27s\nUNIT %02X %s\nA9 %08lX ENT %08lX\nA9 SIZE %08lX\n"
-                       "A7 %08lX ENT %08lX\nA7 SIZE %08lX\nA7 RAM: %s\n",
-                       name, unit, unit_s,
-                       (unsigned long)a9_ram, (unsigned long)a9_ent,
-                       (unsigned long)a9_sz,
-                       (unsigned long)a7_ram, (unsigned long)a7_ent,
-                       (unsigned long)a7_sz, a7_where);
-    if (len < 0) len = 0;
-    if (len > NOTE_MAX) len = NOTE_MAX;
-    note_len = len;
-    note_scroll = 0;
-    note_cur = 0;
-    note_anchor = -1;
-    note_follow = 0;
-    set_status("NDS INFO");
-}
-
-// Stage the last inspected .nds. Returns NULL on success, or a short message.
-static const char *stage_nds(void)
-{
-    nds_staged = 0;
-    if (!nds_valid) return "NO NDS SELECTED";
-    launch_result_t r = launch_stage(nds_path);
-    if (r != LAUNCH_OK) return launch_result_str(r);
-    nds_staged = 1;
-    return NULL;
-}
+static void nds_box_open(const char *name);
 
 // ---------------------------------------------------------------- launcher hand-off
 // launch_go() does not return on success. While it runs, the white of both
@@ -1757,12 +1696,12 @@ static u8 arc_kind(int i)
 }
 
 // ---- nds-bootstrap hand-off for retail games
+// Is anything there by that name, file or folder? (fopen can't open a
+// folder, so a folder used to look free and a rename onto it then failed.)
 static int file_exists(const char *p)
 {
-    FILE *f = fopen(p, "rb");
-    if (!f) return 0;
-    fclose(f);
-    return 1;
+    struct stat st;
+    return stat(p, &st) == 0;
 }
 
 // Set "KEY = value" lines in sd:/_nds/nds-bootstrap.ini, keeping every other
@@ -2286,12 +2225,10 @@ static const char *arc_start_gba(const Game *g)
     return r == LAUNCH_OK ? NULL : launch_result_str(r);
 }
 
-// Stage entry i of the list shown and ask the main loop to hand off to it.
-static void arcade_play(int i)
+// Stage a game or app and ask the main loop to hand off to it. Returns NULL
+// when it's on its way, or a short reason it can't start.
+static const char *arc_play_game(Game *g, u8 k)
 {
-    if (i < 0 || i >= arc_count()) return;
-    Game *g = &arc_list()[i];
-    u8 k = arc_kind(i);
     const char *err = NULL;
     nds_staged = 0;
     if (k == ARC_KIND_GBA) {
@@ -2304,17 +2241,21 @@ static void arcade_play(int i)
         launch_result_t r = launch_stage(g->path);
         if (r != LAUNCH_OK) err = launch_result_str(r);
     }
-    if (err) {
-        set_arc_msg(err);
-        sound_beep();
-        return;
-    }
+    if (err) return err;
     nds_staged = 1;
-    nds_valid = 0;          // X/R no longer refer to an inspected file
     spaces_note_game(g->name, g->path);
     prof_add("play.count", 1);
-    set_arc_msg("STARTING...");
     arcade_go = 1;
+    return NULL;
+}
+
+// Stage entry i of the list shown and ask the main loop to hand off to it.
+static void arcade_play(int i)
+{
+    if (i < 0 || i >= arc_count()) return;
+    const char *err = arc_play_game(&arc_list()[i], arc_kind(i));
+    if (err) { set_arc_msg(err); sound_beep(); return; }
+    set_arc_msg("STARTING...");
 }
 
 // ---- Arcade window
@@ -3267,10 +3208,24 @@ static void du_set(int kind, const char *a, const char *b)
 }
 
 static char trash_last[PATH_LEN];   // where trash_move put the last thing
+static char paint_file[PATH_LEN];   // (Paint) the drawing that's open
+static void path_fix_after_move(const char *from, const char *to);
+
+// Is this the Trash folder itself? Moving it into itself would rename it
+// into its own inside, and everything in it would be out of reach.
+static int is_trash_dir(const char *path)
+{
+    char td[64];
+    trash_dir_for(path, td, sizeof(td));
+    size_t tl = strlen(td), pl = strlen(path);
+    while (pl > tl && path[pl - 1] == '/') pl--;
+    return pl == tl && strncasecmp(path, td, tl) == 0;
+}
 
 static int trash_move(const char *path)
 {
     char td[64], to[PATH_LEN], idx[96];
+    if (is_trash_dir(path)) return 0;
     trash_dir_for(path, td, sizeof(td));
     mkdir(td, 0777);
     free_name(to, sizeof(to), td, file_name_of(path));
@@ -3286,10 +3241,14 @@ static void ask_delete(int idx)
 {
     char path[PATH_LEN];
     path_in_cwd(path, sizeof(path), ents[idx].name);
+    if (is_trash_dir(path)) { set_finder_msg("THE TRASH CAN'T GO IN THE TRASH"); sound_beep(); return; }
     if (!trash_move(path)) { set_finder_msg("COULDN'T MOVE IT TO THE TRASH"); sound_beep(); return; }
     du_set(DU_TRASH, path, trash_last);
     sound_trash();
-    if (note_path[0] && strcmp(note_path, path) == 0) note_path[0] = 0;   // the note is now unsaved
+    // the open note or drawing (or the folder it's in) went: it's unsaved now
+    size_t pl = strlen(path);
+    if (note_path[0] && !strncmp(note_path, path, pl) && (!note_path[pl] || note_path[pl] == '/')) note_path[0] = 0;
+    if (paint_file[0] && !strncmp(paint_file, path, pl) && (!paint_file[pl] || paint_file[pl] == '/')) paint_file[0] = 0;
     int keep = fscroll;
     load_dir();
     fscroll = keep;
@@ -3320,25 +3279,39 @@ static int rm_tree(const char *path, int depth)
     return rmdir(path) == 0;
 }
 
-#define TR_MAX 64
-static char (*tr_names)[64] = NULL;
-static int tr_n = 0, tr_sel = -1, tr_scroll = 0;
+// Everything in _trash is listed (long names and names starting with a dot
+// too), so PUT BACK can reach it all. Only our own index file is left out.
+#define TR_MAX 1024
+static char (*tr_names)[256] = NULL;
+static int tr_n = 0, tr_sel = -1, tr_scroll = 0, tr_cap = 0;
 
 static void trash_scan(void)
 {
     tr_n = 0;
     if (!sd_ok) return;
-    if (!tr_names) tr_names = malloc(TR_MAX * sizeof(*tr_names));
-    if (!tr_names) return;
+    if (!tr_names) {
+        tr_cap = 64;
+        tr_names = malloc(tr_cap * sizeof(*tr_names));
+        if (!tr_names) { tr_cap = 0; return; }
+    }
     char td[64];
     find_card_root();
     snprintf(td, sizeof(td), "%s_trash", card_root);
     DIR *d = opendir(td);
-    if (!d) return;
+    if (!d) { tr_sel = -1; return; }
     struct dirent *e;
     while ((e = readdir(d)) && tr_n < TR_MAX) {
-        if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof(tr_names[0])) continue;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") ||
+            !strcasecmp(e->d_name, ".where.txt") || !strcasecmp(e->d_name, ".where.txt.new")) continue;
+        if (tr_n >= tr_cap) {
+            int nc = tr_cap * 2 > TR_MAX ? TR_MAX : tr_cap * 2;
+            void *nb = realloc(tr_names, nc * sizeof(*tr_names));
+            if (!nb) break;
+            tr_names = nb;
+            tr_cap = nc;
+        }
         snprintf(tr_names[tr_n++], sizeof(tr_names[0]), "%s", e->d_name);
+        music_keepalive();
     }
     closedir(d);
     if (tr_sel >= tr_n) tr_sel = -1;
@@ -3630,7 +3603,7 @@ static int key_at(int tx, int ty)
 }
 
 // dialogs over the top screen (they are drawn with the menus)
-enum { DLGK_NONE, DLGK_LEAVE, DLGK_RENAME, DLGK_PASSWORD, DLGK_INFO, DLGK_UNLAUNCH };
+enum { DLGK_NONE, DLGK_LEAVE, DLGK_RENAME, DLGK_PASSWORD, DLGK_INFO, DLGK_UNLAUNCH, DLGK_NDS };
 static int unl_hold = 0;   // frames A and B have been held, while asking for Unlaunch
 static char dlg_info[5][56];
 static int dlg_kind = DLGK_NONE;
@@ -4730,9 +4703,12 @@ static void paint_save(void)
             snprintf(path, sizeof(path), "%s/DRAW%d.BMP", dir, n);
             if (!file_exists(path)) break;
         }
+        if (n >= 1000) { set_paint_msg("999 DRAWINGS: TIDY PICTURES"); sound_beep(); return; }
     }
-    FILE *f = fopen(path, "wb");
-    if (!f) { set_paint_msg("SAVE FAILED"); return; }
+    // a safe save: DRAWn.BMP.new first, then swapped in, so a power cut
+    // or a full card never leaves half a drawing over the old one
+    FILE *f = safe_open_w(path);
+    if (!f) { set_paint_msg("SAVE FAILED"); sound_beep(); return; }
     u32 row = (PAINT_W + 3) & ~3u;            // 8 bits per pixel, rows padded to 4
     u32 data = row * PAINT_H, off = 14 + 40 + 64;
     fputc('B', f); fputc('M', f);
@@ -4754,8 +4730,8 @@ static void paint_save(void)
         memcpy(line, paint_buf + y * PAINT_W, PAINT_W);
         fwrite(line, 1, row, f);
     }
-    int ok = !ferror(f);
-    fclose(f);
+    int ok = safe_commit(f, path);
+    if (!ok) sound_beep();
     char msg[24];
     if (!ok) snprintf(msg, sizeof(msg), "SAVE FAILED");
     else if (n) snprintf(msg, sizeof(msg), "SAVED DRAW%d", n);
@@ -7000,7 +6976,6 @@ static void go_twilight(void)
     snprintf(p, sizeof(p), "%sBOOT.NDS", card_root);
     if (sd_ok && file_exists(p) && launch_stage(p) == LAUNCH_OK) {
         nds_staged = 1;
-        nds_valid = 0;
         arcade_go = 1;           // the main loop does the hand-off
         set_status("TO TWILIGHT");
         return;
@@ -7015,7 +6990,6 @@ static void restart_desktop(void)
 {
     if (sd_ok && own_path[0] && file_exists(own_path) && launch_stage(own_path) == LAUNCH_OK) {
         nds_staged = 1;
-        nds_valid = 0;
         arcade_go = 1;
         set_status("RESTARTING");
         return;
@@ -7137,8 +7111,7 @@ static void do_rename(void)
     }
     memo_scanned = 0;
     du_set(DU_RENAME, ren_path, to);
-    if (note_path[0] && strcmp(note_path, ren_path) == 0)
-        clip_copy(note_path, sizeof(note_path), to, (int)sizeof(note_path) - 1);
+    path_fix_after_move(ren_path, to);         // the open note or drawing follows
     int f = find_win("DRIVES");
     if (f >= 0) {
         int keep = fscroll;
@@ -7184,6 +7157,11 @@ static void draw_dialog(void)
         frame_rect(DLG_X + 10, DLG_BTN_Y - 2, pw - DLG_BTN_W - 8, 7, BLACK);
         rect(DLG_X + 11, DLG_BTN_Y - 1, (pw - DLG_BTN_W - 10) * unl_hold / 45, 5, colour_ui() ? HI : BLACK);
         draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "CANCEL");
+    } else if (dlg_kind == DLGK_NDS) {
+        for (int i = 0; i < 5; i++) text(DLG_X + 10, DLG_Y + 7 + i * 8, dlg_info[i], BLACK);
+        draw_button(DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, "CLOSE");
+        draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "PLAY");
+        frame_rect(DLG_DELETE_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
     } else if (dlg_kind == DLGK_INFO) {
         for (int i = 0; i < 5; i++) text(DLG_X + 10, DLG_Y + 7 + i * 8, dlg_info[i], BLACK);
         draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "OK");
@@ -7219,8 +7197,15 @@ static void draw_dialog(void)
     }
 }
 
+static void nds_box_play(void);
+
 static void dialog_click(int cx, int cy)
 {
+    if (dlg_kind == DLGK_NDS) {
+        if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
+        else if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) nds_box_play();
+        return;
+    }
     if (dlg_kind == DLGK_INFO) {
         if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
         return;
@@ -9081,6 +9066,16 @@ static void cam_snap(void)
 {
     if (!cam_ready) return;
     if (!sd_ok) { cam_say("NO SD CARD"); return; }
+    char dir[64], path[96];
+    find_card_root();
+    snprintf(dir, sizeof(dir), "%sPictures", card_root);
+    mkdir(dir, 0777);
+    int n;
+    for (n = 1; n < 1000; n++) {
+        snprintf(path, sizeof(path), "%s/PHOTO%03d.BMP", dir, n);
+        if (!file_exists(path)) break;
+    }
+    if (n >= 1000) { cam_say("999 PHOTOS: TIDY PICTURES"); sound_beep(); return; }
     u16 *yuv = malloc(640 * 480 * 2);
     if (!yuv) { cam_say("NOT ENOUGH MEMORY"); return; }
     cam_wait();
@@ -9106,17 +9101,16 @@ static void cam_snap(void)
     DC_InvalidateRange(yuv, 640 * 480 * 2);
     sound_tick();
 
-    char dir[64], path[96];
-    find_card_root();
-    snprintf(dir, sizeof(dir), "%sPictures", card_root);
-    mkdir(dir, 0777);
-    int n;
-    for (n = 1; n < 1000; n++) {
-        snprintf(path, sizeof(path), "%s/PHOTO%03d.BMP", dir, n);
-        if (!file_exists(path)) break;
-    }
     FILE *f = fopen(path, "wb");
-    if (!f) { free(yuv); cam_say("SAVE FAILED"); return; }
+    if (!f) {
+        free(yuv);
+        cam_say("SAVE FAILED");
+        sound_beep();
+        cam_restart();                               // back to the live view
+        cam_xfer_frame = frame;
+        cam_apply_mirror(0);
+        return;
+    }
     u32 row = 640 * 3, data = row * 480;
     fputc('B', f); fputc('M', f);
     put32(f, 54 + data); put32(f, 0); put32(f, 54);
@@ -9150,6 +9144,7 @@ static void cam_snap(void)
     free(line);
     free(yuv);
     if (fclose(f) != 0) ok = 0;
+    if (!ok) { unlink(path); sound_beep(); }         // no broken photo left in Album
     char m[40];
     snprintf(m, sizeof(m), ok ? "SAVED PHOTO%03d.BMP" : "SAVE FAILED", n);
     cam_say(m);
@@ -9380,6 +9375,61 @@ static void open_picture(const char *dir, const char *name)
     cam_pending = 1;
 }
 
+// ---- Drives: double-click an .nds. A box says what it is; PLAY starts it
+// the way Arcade would (nds-bootstrap for games, our launcher for apps).
+static Game nds_game;
+static u8 nds_game_kind;
+
+static void nds_box_open(const char *name)
+{
+    char path[PATH_LEN];
+    path_in_cwd(path, sizeof(path), name);
+    u8 h[0x40];
+    FILE *f = fopen(path, "rb");
+    if (!f) { set_finder_msg("COULDN'T OPEN IT"); sound_beep(); return; }
+    size_t n = fread(h, 1, sizeof(h), f);
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fclose(f);
+    if (n < sizeof(h)) { set_finder_msg("NOT A DS PROGRAM"); sound_beep(); return; }
+
+    memset(&nds_game, 0, sizeof(nds_game));
+    size_t bl = strlen(name) - 4;                       // without ".nds"
+    if (bl > sizeof(nds_game.name) - 1) bl = sizeof(nds_game.name) - 1;
+    memcpy(nds_game.name, name, bl);
+    clip_copy(nds_game.path, sizeof(nds_game.path), path, (int)sizeof(nds_game.path) - 1);
+    nds_game_kind = arc_kind_of(path);
+    nds_game.kind = nds_game_kind;
+
+    char nm[48];
+    clip_copy(nm, sizeof(nm), name, (DLG_W - 20) / 4);
+    snprintf(dlg_info[0], sizeof(dlg_info[0]), "%s", nm);
+    const char *kind = nds_game_kind == ARC_KIND_GAME ? "DS GAME" :
+                       nds_game_kind == ARC_KIND_DSIWARE ? "DSIWARE" :
+                       nds_game_kind == ARC_KIND_APP ? "HOMEBREW APP" : "UNKNOWN";
+    snprintf(dlg_info[1], sizeof(dlg_info[1]), "KIND: %s", kind);
+    unsigned unit = h[0x12];
+    snprintf(dlg_info[2], sizeof(dlg_info[2]), "RUNS ON: %s",
+             unit == 0x00 ? "DS AND DSI" : unit == 0x02 ? "DS AND DSI (DSI EXTRAS)" :
+             unit == 0x03 ? "DSI ONLY" : "?");
+    if (size >= 1024 * 1024)
+        snprintf(dlg_info[3], sizeof(dlg_info[3]), "SIZE: %ld.%ld MB", size >> 20, ((size & 0xFFFFF) * 10) >> 20);
+    else
+        snprintf(dlg_info[3], sizeof(dlg_info[3]), "SIZE: %ld KB", (size + 1023) / 1024);
+    snprintf(dlg_info[4], sizeof(dlg_info[4]), "PLAY STARTS IT LIKE ARCADE DOES.");
+    for (int i = 0; i < 5; i++)
+        for (char *c = dlg_info[i]; *c; c++) *c = (char)toupper((unsigned char)*c);
+    dlg_kind = DLGK_NDS;
+}
+
+static void nds_box_play(void)
+{
+    dlg_kind = DLGK_NONE;
+    const char *err = arc_play_game(&nds_game, nds_game_kind);
+    if (err) { set_finder_msg(err); set_status(err); sound_beep(); return; }
+    set_status("STARTING...");
+}
+
 // FILE > GET INFO on the row picked in Drives
 static void get_info(void)
 {
@@ -9432,8 +9482,9 @@ static void take_screenshot(void)
         snprintf(path, sizeof(path), "%s/SHOT%03d.BMP", dir, n);
         if (!file_exists(path)) break;
     }
+    if (n >= 1000) { set_status("999 SHOTS: TIDY PICTURES"); sound_beep(); return; }
     FILE *f = fopen(path, "wb");
-    if (!f) { set_status("SCREENSHOT FAILED"); return; }
+    if (!f) { set_status("SCREENSHOT FAILED"); sound_beep(); return; }
     u32 row = W * 3, data = row * H * 2;
     fputc('B', f); fputc('M', f);
     put32(f, 54 + data); put32(f, 0); put32(f, 54);
@@ -9441,6 +9492,7 @@ static void take_screenshot(void)
     put16(f, 1); put16(f, 24); put32(f, 0); put32(f, data);
     put32(f, 2835); put32(f, 2835); put32(f, 0); put32(f, 0);
     u8 line[W * 3];
+    int bad = 0;
     for (int y = H * 2 - 1; y >= 0; y--) {          // bottom screen first: BMPs go bottom-up
         const u8 *src = y < H ? back_top + y * W : back_bot + (y - H) * W;
         const u16 *pal = y < H ? BG_PALETTE : BG_PALETTE_SUB;
@@ -9450,13 +9502,15 @@ static void take_screenshot(void)
             line[x * 3 + 1] = (u8)(((c >> 5) & 31) << 3);
             line[x * 3 + 2] = (u8)((c & 31) << 3);
         }
-        fwrite(line, 1, sizeof(line), f);
+        if (fwrite(line, 1, sizeof(line), f) != sizeof(line)) bad = 1;
     }
-    int ok = fclose(f) == 0;
+    int ok = !bad && fclose(f) == 0;
+    if (bad) fclose(f);
+    if (!ok) unlink(path);                          // no half-written shot left behind
     char m[32];
     snprintf(m, sizeof(m), ok ? "SAVED SHOT%03d.BMP" : "SCREENSHOT FAILED", n);
     set_status(m);
-    sound_tick();
+    if (ok) sound_tick(); else sound_beep();
 }
 
 // ---------------------------------------------------------------- Drives: cut, copy, paste
@@ -9563,8 +9617,7 @@ static void clip_paste(void)
     if (clip_cut) {
         if (rename(clip_path, to) != 0) { set_finder_msg("COULDN'T MOVE IT"); sound_beep(); return; }
         du_set(DU_MOVE, clip_path, to);
-        if (note_path[0] && !strcmp(note_path, clip_path)) snprintf(note_path, sizeof(note_path), "%s", to);
-        if (paint_file[0] && !strcmp(paint_file, clip_path)) snprintf(paint_file, sizeof(paint_file), "%s", to);
+        path_fix_after_move(clip_path, to);
         clip_path[0] = 0;
         load_dir();
         set_finder_msg("MOVED");
@@ -9630,10 +9683,21 @@ static int copy_tick(void)
     return 0;
 }
 
+// After a rename or move, the open note and drawing follow it (and follow
+// their folder, when it was a folder that moved).
+static void path_follow(char *p, size_t n, const char *from, const char *to)
+{
+    size_t fl = strlen(from);
+    if (!p[0] || strncmp(p, from, fl) || (p[fl] != 0 && p[fl] != '/')) return;
+    char t[PATH_LEN];
+    snprintf(t, sizeof(t), "%s%s", to, p + fl);
+    snprintf(p, n, "%s", t);
+}
+
 static void path_fix_after_move(const char *from, const char *to)
 {
-    if (note_path[0] && !strcmp(note_path, from)) snprintf(note_path, sizeof(note_path), "%s", to);
-    if (paint_file[0] && !strcmp(paint_file, from)) snprintf(paint_file, sizeof(paint_file), "%s", to);
+    path_follow(note_path, sizeof(note_path), from, to);
+    path_follow(paint_file, sizeof(paint_file), from, to);
 }
 
 // EDIT > UNDO in Drives: takes back the last trash, rename, move, copy or
@@ -9817,7 +9881,7 @@ static void finder_open_sel(void)
             else if (is_txt(name))
                 open_text_file(name);  // may change wins[], so return now
             else if (is_nds(name))
-                show_nds_info(name);
+                nds_box_open(name);
             else if (name_is_bmp(name))
                 open_picture(cwd_str, name);
             else if (is_wav(name)) {
@@ -10555,19 +10619,13 @@ int main(int argc, char **argv)
         }
         if ((down & KEY_START) && !cam_on)     // ask first: Rescue menu, Shut down or Cancel
             dlg_kind = (dlg_kind == DLGK_LEAVE) ? DLGK_NONE : DLGK_LEAVE;
-        // X stages the inspected .nds; once it is staged, X or R launches it
-        // (X as well because some worn R buttons don't always register).
         if (!cam_on && (held & KEY_L) && (held & KEY_R) && (down & (KEY_L | KEY_R))) {
             shot_pending = 1;                  // L + R: a screenshot
             down &= ~(KEY_L | KEY_R);
         }
-        int want_launch = !cam_on && ((down & KEY_R) || ((down & KEY_X) && nds_staged) || arcade_go);
+        // Arcade, Drives' PLAY and the START menu ask for a hand-off here
+        int want_launch = !cam_on && arcade_go;
         arcade_go = 0;
-        if ((down & KEY_X) && !want_launch && !cam_on) {
-            const char *e = stage_nds();
-            set_status(e ? e : "READY: X OR R");
-            if (e) sound_beep();
-        }
         if (want_launch && launch_wait == 0) {
             if (!nds_staged) {
                 set_status("STAGE FIRST");
@@ -10758,6 +10816,8 @@ int main(int argc, char **argv)
             lis_scroll += sdir; lis_clamp_scroll(fw);
         } else if (sdir && fw && is_finder(fw)) {
             fscroll += sdir; finder_clamp_scroll(fw);
+        } else if (sdir && fw && !strcmp(fw->title, "TRASH") && tr_n > TRW_ROWS) {
+            tr_scroll += sdir;                          // clamped when drawn
         } else if (sdir && fw && is_notes(fw)) {
             note_follow = 0; note_scroll += sdir;
         } else if (sdir && !(down & KEY_Y)) {
