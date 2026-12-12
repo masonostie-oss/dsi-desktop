@@ -12,14 +12,14 @@
 // never half a file.
 static inline FILE *safe_open_w(const char *path)
 {
-    char t[256];
+    char t[600];
     snprintf(t, sizeof(t), "%s.new", path);
     return fopen(t, "wb");
 }
 
 static inline int safe_commit(FILE *f, const char *path)
 {
-    char t[256];
+    char t[600];
     snprintf(t, sizeof(t), "%s.new", path);
     int ok = !ferror(f);
     if (fclose(f) != 0) ok = 0;
@@ -32,7 +32,7 @@ static inline FILE *safe_open_r(const char *path)
 {
     FILE *f = fopen(path, "rb");
     if (f) return f;
-    char t[256];
+    char t[600];
     snprintf(t, sizeof(t), "%s.new", path);
     if (rename(t, path) == 0) return fopen(path, "rb");   // a save was cut short
     return NULL;
