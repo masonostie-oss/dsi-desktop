@@ -148,6 +148,10 @@ void clock_apply(void)
     set_status("CLOCK SET");
 }
 
+#define SR(i) (WT_BODY_Y + 7 + (i) * 17)    // settings row i
+#define ST_OPT_X 116                         // option buttons start here
+#define ST_OPT_W 100
+
 // ---- tabs along the top of a window (Settings, PopPol), all the same width
 #define WT_TAB_Y (TITLE_H + 1)
 
@@ -238,7 +242,7 @@ int click_clock_fields(int x, int fy, int cx, int cy)
     return 0;
 }
 
-#define ST_BAR_X 70
+#define ST_BAR_X (ST_OPT_X + 12)
 
 static void draw_level_bar(int x, int y, int n, int level, const char *label)
 {
@@ -274,9 +278,6 @@ static const char *const set_tab_names[SET_NTABS] = { "DISPLAY", "LOOK", "SOUND"
                                                       "POPPOL", "SYSTEM" };
 int set_tab = SET_DISPLAY;
 
-#define SR(i) (WT_BODY_Y + 5 + (i) * 15)    // settings row i
-#define ST_OPT_X 92                          // option buttons start here
-#define ST_OPT_W 64
 
 static const char *dim_word(void)
 {
@@ -312,7 +313,7 @@ static int st_row_hit(const Window *wn, int row, int cx, int cy)
 // JOIN (or tap it twice). A network that needs a password the desktop and
 // the console don't know asks for it; once it works it is remembered in
 // sd:/_nds/dsi-desktop-wifi.txt. FORGET drops a remembered one.
-#define WF_ROWS 5
+#define WF_ROWS 6
 #define WF_ROW_H 10
 #define WF_TOP (SR(0) + 13)
 #define WF_BTN_Y (WF_TOP + WF_ROWS * WF_ROW_H + 3)
@@ -446,7 +447,7 @@ void draw_settings_body(const Window *wn)
         st_row(x, y + SR(0), "THEME", theme_names[theme]);
         st_row(x, y + SR(1), "WINDOW BUTTONS", btn_lights ? "TRAFFIC LIGHTS" : "CLASSIC BOX");
         char wn_[20];
-        clip_copy(wn_, sizeof(wn_), wall_name(), 15);
+        clip_copy(wn_, sizeof(wn_), wall_name(), 19);
         st_row(x, y + SR(2), "WALLPAPER", wn_);
         st_row(x, y + SR(3), "POINTER", pointer_name());
         static const u8 sw[8] = { WHITE, BLACK, DESK, DESK2, HI, GOLD, CORAL, MINT };
@@ -657,7 +658,7 @@ static int settings_tick(void)
 }
 
 const App app_settings = {
-    .title = "SETTINGS", .icon = icon_gear, .w = 216, .h = 112, .space = 10,
+    .title = "SETTINGS", .icon = icon_gear, .w = 244, .h = 122, .space = 10,
     .opened = settings_opened, .draw = draw_settings_body, .click = click_settings,
     .scroll = settings_scroll, .tick = settings_tick,
 };

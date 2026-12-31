@@ -291,7 +291,7 @@ static int pp_var(const char *name, char *out, int n)
 static const pp_host_t pp_host = { pp_game_count, pp_game_name, pp_var };
 
 // ---- PopPol's tips: a speech bubble at the bottom of the top screen that
-// slides in, stays a few seconds and slides away. It never takes clicks.
+// slides in, stays a few seconds and slides away. A click on it closes it.
 #define TIP_SHOW   (60 * 7)       // frames on screen
 #define TIP_SLIDE  10
 #define TIP_GAP    (60 * 20)      // quiet time between two tips
@@ -565,6 +565,8 @@ static int pp_switch(const char *q)
         { "light wifi", "light", "I'll light the wireless light when I talk.", 1 },
         { "light camera", "light", "I'll light the camera light when I talk.", 2 },
         { "light power", "light", "I'll blink the power light when I talk.", 3 },
+        { "test on", "test", "Okay, I'll show how I found each answer.", 1 },
+        { "test off", "test", "Okay, just the answers.", 0 },
     };
     char l[PP_IN_MAX + 1];
     int n = 0;
@@ -902,6 +904,41 @@ static void draw_pp_chats(const Window *wn, int top, int bottom)
     if (max_scroll) text(x + wn->w - 30, bottom - 7, "Y/B", BLACK);
 }
 
+// The line under an answer: how to skip a question of his, or, after "test
+// on", which fact it came from, how sure he was and how many tokens it took.
+static int pp_info_line(void) { return wiz_step != -1 || prof_get("test"); }
+
+// The window is as tall as what he says needs, and tall for CHATS.
+#define PPW_H     100
+#define PPW_H_MAX 150
+static int pp_fit(void)                         // 1 = it changed
+{
+    static int talk_h = 0, info = -1;
+    static char fitted[PP_TEXT_MAX];
+    int i = find_win("POPPOL");
+    if (i < 0) { talk_h = 0; return 0; }
+    Window *wn = &wins[i];
+    const char *say = pp_has_reply ? pp_rep.text : "";
+    if (!talk_h || info != pp_info_line() || strcmp(fitted, say)) {
+        info = pp_info_line();
+        snprintf(fitted, sizeof(fitted), "%s", say);
+        char lines[12][PP_TEXT_MAX], q[PP_IN_MAX + 4];
+        int tw = wn->w - PPW_TEXT_X - 6, h = TITLE_H + WT_TAB_H + 5 + PPW_IN_FROM_BOTTOM + (info ? 12 : 3);
+        if (say[0] && pp_asked[0]) {
+            snprintf(q, sizeof(q), "> %s", pp_asked);
+            h += pp_wrap(q, (int)strlen(q), tw, lines, 2) * 8 + 3;
+        }
+        h += pp_wrap(say, (int)strlen(say), tw, lines, 12) * 8;
+        if (h > PPW_H_MAX) h = PPW_H_MAX;
+        if (talk_h < PPW_H) talk_h = PPW_H;
+        if (h > talk_h) talk_h = h;             // it grows for a long answer, and stays that way
+    }
+    int was = wn->h;
+    wn->h = pp_view == 1 ? PPW_H_MAX : talk_h;
+    if (wn->y + wn->h > H) wn->y = H - wn->h;
+    return wn->h != was;
+}
+
 static const char *const pp_tab_names[2] = { "TALK", "CHATS" };
 
 void draw_poppol_body(const Window *wn)
@@ -926,7 +963,7 @@ void draw_poppol_body(const Window *wn)
                 for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
                 ty += 3;
             }
-            int room = (iy - 12 - ty) / 8;
+            int room = (iy - (pp_info_line() ? 12 : 3) - ty) / 8;
             if (room > 12) room = 12;
             if (pb_busy) {
                 static const char *const dots[4] = { "Thinking", "Thinking.", "Thinking..", "Thinking..." };
@@ -935,7 +972,7 @@ void draw_poppol_body(const Window *wn)
             int n = pp_wrap(pp_rep.text, pp_shown, tw, lines, room);
             for (int i = 0; i < n; i++, ty += 8) text(tx, ty, lines[i], BLACK);
             // what's behind the answer: which fact, how sure, how many tokens
-            if (!pb_busy && pp_shown >= (int)strlen(pp_rep.text)) {
+            if (pp_info_line() && !pb_busy && pp_shown >= (int)strlen(pp_rep.text)) {
                 char info[64];
                 int toks = pp_tokens(pp_asked) + pp_tokens(pp_rep.text) + 3;
                 if (wiz_step != -1)
@@ -1170,6 +1207,35 @@ int tip_tick(void)
 
 #define TIP_X   46
 #define TIP_W   (W - 2 * TIP_X)
+
+// Where the bubble's bottom edge is. It sits at the bottom of the screen,
+// or under the menu bar when that keeps it off the front window's buttons.
+static int tip_bottom(int bh)
+{
+    const Window *f = front_win();
+    if (f && f->y > MENU_H && f->y + f->h + 2 > H - 6 - bh && f->x < W - TIP_X && f->x + f->w > TIP_X)
+        return MENU_H + 4 + (bh > 28 ? bh : 28);
+    if (f && f->y <= MENU_H && f->y + f->h > H - 6 && f->x < W - TIP_X && f->x + f->w > TIP_X)
+        return H - 18;                          // a window as tall as the screen: above its last row
+    return H - 6;
+}
+
+static int tip_lines(char lines[4][PP_TEXT_MAX])
+{
+    return pp_wrap(tip_text, (int)strlen(tip_text), TIP_W - 38, lines, 4);
+}
+
+// A click on the bubble or on PopPol puts it away, and goes no further.
+int tip_click(int cx, int cy)
+{
+    if (!tip_visible()) return 0;
+    char lines[4][PP_TEXT_MAX];
+    int bh = tip_lines(lines) * 8 + 8, bot = tip_bottom(bh), top = bh > 26 ? bot - bh : bot - 26;
+    if (!in_rect(cx, cy, TIP_X, top, TIP_W, H - top) || cy >= bot + 6) return 0;
+    if (frame - tip_start < TIP_SHOW - TIP_SLIDE) tip_start = frame - (TIP_SHOW - TIP_SLIDE);
+    return 1;
+}
+
 void draw_tip(void)
 {
     if (!tip_visible()) return;
@@ -1180,11 +1246,12 @@ void draw_tip(void)
 
     char lines[4][PP_TEXT_MAX];
     int bx = TIP_X + 28, bw = TIP_W - 28;
-    int n = pp_wrap(tip_text, (int)strlen(tip_text), bw - 10, lines, 4);
-    int bh = n * 8 + 8;
-    int by = H - 6 - bh + off;
-    // PopPol peeking up from the bottom edge, beside his bubble
-    draw_pp_face(TIP_X, H - 30 + off, PP_FACE_HAPPY, 1);
+    int n = tip_lines(lines);
+    int bh = n * 8 + 8, bot = tip_bottom(bh);
+    if (bot < H / 2) off = 0;                   // it would slide over the menu bar
+    int by = bot - bh + off;
+    // PopPol beside his bubble, peeking up from the bottom edge
+    draw_pp_face(TIP_X, bot - 24 + off, PP_FACE_HAPPY, 1);
     rect(bx, by, bw, bh, BLACK);
     rect(bx + 1, by + 1, bw - 2, bh - 2, WHITE);
     rect(bx + 1, by + bh - 2, bw - 2, 1, YELLOW);
@@ -1215,7 +1282,7 @@ static int pp_scrolls(Window *wn, int dir)
 // His answer appears a few letters at a time, and he thinks a bit each frame.
 static int pp_every_frame(void)
 {
-    int redraw = pp_tick();
+    int redraw = pp_tick() | pp_fit();
     if (pb_busy) {
         int b = brain_tick();
         if (!pb_busy) brain_done(b);
@@ -1226,7 +1293,7 @@ static int pp_every_frame(void)
 }
 
 const App app_poppol = {
-    .title = "POPPOL", .w = 208, .h = 150, .x = 24, .y = MENU_H + 6, .space = 9,
+    .title = "POPPOL", .w = 192, .h = PPW_H, .x = 32, .y = MENU_H + 14, .space = 9,
     .open = pp_open, .draw = draw_poppol_body, .click = click_poppol, .type = pp_types,
     .scroll = pp_scrolls, .answer = pp_answers, .tick = pp_every_frame,
 };

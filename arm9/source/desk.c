@@ -209,7 +209,7 @@ int last_row = -1, last_row_frame = -1000;
 
 void click(int cx, int cy, int *sel)
 {
-    if (click_ring(cx, cy)) return;
+    if (click_ring(cx, cy) || tip_click(cx, cy)) return;
     if (dlg_kind != DLGK_NONE) { dialog_click(cx, cy); return; }
     if (confirm_open) {
         if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) {

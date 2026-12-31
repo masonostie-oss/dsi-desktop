@@ -537,8 +537,13 @@ void draw_notes_body(const Window *wn)
                     : (note_path[0] ? file_name_of(note_path) : "UNSAVED");
     char shown[24];
     int fit = (wn->w - (NB_REN_X + NB_REN_W + 12)) / 4;
+    int plain = msg != status_msg;
+    if (!plain && text_w(msg) > fit * 4) {          // too long for here: the menu bar has all of it
+        msg = note_path[0] ? file_name_of(note_path) : "UNSAVED";
+        plain = 1;
+    }
     clip_copy(shown, sizeof(shown), msg, fit);
-    if (frame >= status_until && note_path[0] && note_changed()) {      // a star: not saved yet
+    if (plain && note_path[0] && note_changed()) {      // a star: not saved yet
         clip_copy(shown, sizeof(shown), msg, fit - 2);
         strcat(shown, " *");
     }

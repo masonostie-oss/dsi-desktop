@@ -186,7 +186,8 @@ Window *open_window(const char *title)
     if (a->x || a->y) { wn->x = a->x; wn->y = a->y; }
     else place_window(wn);
     if (a->opened) a->opened(wn);
-    if (wn->x + wn->w > W) wn->x = W - wn->w;
-    if (wn->y + wn->h > H) wn->y = H - wn->h;
+    int sw = wn->w < W - 4 ? 2 : 0, sh = wn->h < H - MENU_H - 4 ? 2 : 0;      // the shadow shows too
+    if (wn->x + wn->w + sw > W) wn->x = W - wn->w - sw;
+    if (wn->y + wn->h + sh > H) wn->y = H - wn->h - sh;
     return wn;
 }

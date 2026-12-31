@@ -34,5 +34,6 @@ void draw_pp_menu_icon(void);
 void draw_menu_clock(void);
 int tip_tick(void);
 void draw_tip(void);
+int tip_click(int cx, int cy);
 
 #endif // POPPOL_APP_H__
