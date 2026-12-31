@@ -18,7 +18,7 @@ static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_N
                                      { "FILE TRANSFER", MA_XFER },
                                      { "CAMERA", MA_CAMERA },
                                      { "TRASH", MA_TRASH }, { "SETTINGS", MA_SETTINGS },
-                                     { "TIDY UP ICONS", MA_TIDY } };
+                                     { "CLEAN UP DESKTOP", MA_CLEAN_UP } };
 static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
                                      { "EMPTY TRASH...", MA_EMPTY_TRASH }, { "TAKE SCREENSHOT (L+R)", MA_SCREENSHOT },
                                      { "LEAVE DESKTOP...", MA_LEAVE }, { "SHUT DOWN", MA_SHUTDOWN } };
@@ -31,6 +31,7 @@ static const MenuItem mf_paint[]  = { { "NEW DRAWING", MA_NEW_DRAWING }, { "OPEN
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem mf_drives[] = { { "OPEN", MA_OPEN_FILE }, { "GET INFO", MA_GET_INFO },
                                       { "NEW FOLDER", MA_NEW_FOLDER }, { "RENAME...", MA_RENAME_FILE },
+                                      { "MAKE SHORTCUT", MA_SHORTCUT },
                                       { "MOVE TO TRASH", MA_DELETE }, { "SORT: NAME/SIZE/DATE", MA_SORT },
                                       { "CLOSE WINDOW", MA_CLOSE_WIN } };
 static const MenuItem me_drives[] = { { "UNDO", MA_UNDO_DRIVES }, { "CUT", MA_CUT }, { "COPY", MA_COPY }, { "PASTE", MA_PASTE } };

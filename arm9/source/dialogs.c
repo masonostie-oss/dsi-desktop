@@ -302,7 +302,8 @@ static void menu_do(int action)
         case MA_SELECT_ALL: note_select_all(); break;
         case MA_UNDO_DRAWING: paint_undo(); break;
         case MA_EMPTY_TRASH: ask_empty_trash(); break;
-        case MA_TIDY:       icons_tidy(); settings_save(); sound_tick(); break;
+        case MA_CLEAN_UP:   icons_clean_up(); break;
+        case MA_SHORTCUT:   shortcut_selected(); break;
         case MA_TRASH:      open_window("TRASH"); break;
         case MA_SCREENSHOT: shot_pending = 1; break;
         case MA_RESTART:    restart_desktop(); break;
@@ -368,6 +369,21 @@ int menu_click(int cx, int cy)
 // the way Arcade would (nds-bootstrap for games, our launcher for apps).
 static Game nds_game;
 static u8 nds_game_kind;
+
+// Start a .nds or .gba file right away. NULL when it's on its way, or a
+// short reason it can't.
+const char *game_start(const char *path)
+{
+    const char *name = file_name_of(path);
+    if (strlen(path) >= sizeof(nds_game.path)) return "ITS NAME IS TOO LONG";
+    memset(&nds_game, 0, sizeof(nds_game));
+    size_t bl = strlen(name) - 4;                       // without the ending
+    if (bl > sizeof(nds_game.name) - 1) bl = sizeof(nds_game.name) - 1;
+    memcpy(nds_game.name, name, bl);
+    strcpy(nds_game.path, path);
+    nds_game_kind = nds_game.kind = is_gba(name) ? ARC_KIND_GBA : arc_kind_of(path);
+    return arc_play_game(&nds_game, nds_game_kind);
+}
 
 void nds_box_open(const char *name)
 {

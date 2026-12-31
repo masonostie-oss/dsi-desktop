@@ -22,3 +22,8 @@ extern const uint16_t icon_calc[ICON_H];
 extern const uint16_t icon_mic[ICON_H];
 extern const uint16_t icon_xfer[ICON_H];
 extern const uint16_t icon_tools[ICON_H];
+extern const uint16_t icon_folder[ICON_H];
+extern const uint16_t icon_file[ICON_H];
+extern const uint16_t icon_cart[ICON_H];
+extern const uint16_t icon_gba[ICON_H];
+extern const uint16_t icon_picture[ICON_H];

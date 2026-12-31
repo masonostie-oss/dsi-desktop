@@ -117,7 +117,7 @@ static void enter_dir(const char *name)
         load_dir();
 }
 
-static int is_txt(const char *name)
+int is_txt(const char *name)
 {
     size_t n = strlen(name);
     if (n < 5) return 0;
@@ -233,16 +233,6 @@ void draw_finder_body(const Window *wn)
 
     draw_arrow_box(x + w - 12, list_y, 1);
     draw_arrow_box(x + w - 12, list_y + rows * ROW_H - 10, 0);
-}
-
-static void open_text_file(const char *name)
-{
-    char path[PATH_LEN];
-    path_in_cwd(path, sizeof(path), name);
-    if (note_load(path))
-        open_window("NOTEBOOK");
-    else
-        set_finder_msg(status_msg); // say why it didn't open
 }
 
 // file drag toward the trash
@@ -487,6 +477,7 @@ void path_fix_after_move(const char *from, const char *to)
 {
     path_follow(note_path, sizeof(note_path), from, to);
     path_follow(paint_file, sizeof(paint_file), from, to);
+    icons_follow(from, to);
 }
 
 // EDIT > UNDO in Drives: takes back the last trash, rename, move, copy or
@@ -603,34 +594,46 @@ void click_finder(Window *wn, int cx, int cy)
 }
 
 // Open the selected row: folders open, files open in their app.
+// Open a file or folder by its full path, the way Drives does. Returns NULL,
+// or a short reason why nothing opened.
+const char *open_path(const char *path)
+{
+    const char *name = file_name_of(path);
+    if (path_is_dir(path)) {
+        if (chdir(path) != 0) return "COULDN'T OPEN IT";
+        load_dir();
+        open_window("DRIVES");
+        return NULL;
+    }
+    if (is_nds(name) || is_gba(name)) return game_start(path);
+    if (is_txt(name)) {
+        if (!note_load(path)) return status_msg;
+        open_window("NOTEBOOK");
+        return NULL;
+    }
+    if (name_is_bmp(name)) {
+        char dir[PATH_LEN];
+        snprintf(dir, sizeof(dir), "%.*s", (int)(name - path), path);
+        open_picture(dir, name);
+        return NULL;
+    }
+    if (is_wav(name)) {
+        listen_play_path(path, name);
+        open_window("LISTEN");
+        return NULL;
+    }
+    return "NOTHING OPENS THIS KIND";
+}
+
 void finder_open_sel(void)
 {
-    int idx = fsel;
-    if (idx < 0 || idx >= nents) return;
-    {
-        {
-            char name[NAME_MAX_LEN];
-            strcpy(name, ents[idx].name);
-            last_row = -1;
-            if (ents[idx].dir)
-                enter_dir(name);
-            else if (is_txt(name))
-                open_text_file(name);  // may change wins[], so return now
-            else if (is_nds(name))
-                nds_box_open(name);
-            else if (name_is_bmp(name))
-                open_picture(cwd_str, name);
-            else if (is_wav(name)) {
-                char path[PATH_LEN];
-                path_in_cwd(path, sizeof(path), name);
-                listen_play_path(path, name);
-                open_window("LISTEN");
-            }
-            else {
-                set_finder_msg("NOTHING OPENS THIS KIND");
-                sound_beep();
-            }
-            return;
-        }
-    }
+    if (fsel < 0 || fsel >= nents) return;
+    char name[NAME_MAX_LEN], path[PATH_LEN];
+    strcpy(name, ents[fsel].name);
+    last_row = -1;
+    if (ents[fsel].dir) { enter_dir(name); return; }
+    if (is_nds(name)) { nds_box_open(name); return; }    // says what it is first
+    path_in_cwd(path, sizeof(path), name);
+    const char *err = open_path(path);
+    if (err) { set_finder_msg(err); sound_beep(); }
 }

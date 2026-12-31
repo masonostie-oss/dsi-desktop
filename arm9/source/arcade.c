@@ -18,7 +18,6 @@ int arc_view = 0;           // Arcade: 0 list, 1 tiles (ARCVIEW= in the settings
 #define ARC_MAX       300
 
 #define ARC_KIND_UNKNOWN 3
-#define ARC_KIND_GBA  4
 
 #define ARC_TAB_GBA 1
 
@@ -100,7 +99,7 @@ static int is_dsi_file(const char *name)
     return n >= 5 && str_icmp(name + n - 4, ".dsi") == 0;
 }
 
-static int is_gba(const char *name)
+int is_gba(const char *name)
 {
     size_t n = strlen(name);
     return n >= 5 && str_icmp(name + n - 4, ".gba") == 0;
@@ -777,6 +776,13 @@ const char *arc_play_game(Game *g, u8 k)
     return NULL;
 }
 
+// The second press of a double click came up again without moving.
+void arcade_double(int i)
+{
+    arc_last_row = -1;
+    arcade_play(i);
+}
+
 // Stage entry i of the list shown and ask the main loop to hand off to it.
 void arcade_play(int i)
 {
@@ -980,6 +986,55 @@ static void icache_clear(void)
     for (int i = 0; i < IC_N; i++) icache[i].idx = -1;
 }
 
+// A banner's 32x32 icon (4x4 tiles of 8x8, 4 bits a pixel) and its 16 colours.
+static void banner_unpack(const u8 *b, u8 *out, u32 *rgb)
+{
+    for (int ty = 0; ty < 4; ty++)
+        for (int tx = 0; tx < 4; tx++)
+            for (int py = 0; py < 8; py++)
+                for (int px = 0; px < 8; px++) {
+                    u8 v = b[0x20 + (ty * 4 + tx) * 32 + py * 4 + px / 2];
+                    out[(ty * 8 + py) * 32 + tx * 8 + px] = (px & 1) ? v >> 4 : v & 15;
+                }
+    for (int k = 0; k < 16; k++) {
+        u16 v = b[0x220 + k * 2] | (b[0x221 + k * 2] << 8);
+        int r = (v & 31) * 255 / 31, gg = ((v >> 5) & 31) * 255 / 31, bl = ((v >> 10) & 31) * 255 / 31;
+        rgb[k] = (u32)(r << 16 | gg << 8 | bl);
+    }
+}
+
+// A .nds file's own icon at half size, for the desktop: 16x16 colours, with
+// NO_DOT where it is see-through. NULL when it has none.
+u32 *game_pic(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    u32 *pic = NULL;
+    u8 h[0x70], *b = malloc(0x240 + 1024);
+    if (b && fread(h, 1, sizeof(h), f) == sizeof(h)) {
+        u32 bo = rd32(h, 0x68), rgb[16];
+        u8 *p = b + 0x240;
+        if (bo && fseek(f, (long)bo, SEEK_SET) == 0 && fread(b, 1, 0x240, f) == 0x240 &&
+            (pic = malloc(16 * 16 * sizeof(u32)))) {
+            banner_unpack(b, p, rgb);
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++) {
+                    int n = 0, r = 0, g = 0, bl = 0;
+                    for (int k = 0; k < 4; k++) {
+                        u8 v = p[(y * 2 + (k >> 1)) * 32 + x * 2 + (k & 1)];
+                        if (!v) continue;
+                        n++;
+                        r += (rgb[v] >> 16) & 255; g += (rgb[v] >> 8) & 255; bl += rgb[v] & 255;
+                    }
+                    pic[y * 16 + x] = n < 2 ? NO_DOT : (u32)((r / n) << 16 | (g / n) << 8 | (bl / n));
+                }
+        }
+    }
+    free(b);
+    fclose(f);
+    return pic;
+}
+
 static IconCache *icon_get(int i)
 {
     if (!icache) {
@@ -1008,18 +1063,7 @@ static IconCache *icon_get(int i)
             u32 bo = rd32(h, 0x68);
             static u8 b[0x440];
             if (bo && fseek(f, (long)bo, SEEK_SET) == 0 && fread(b, 1, sizeof(b), f) == sizeof(b)) {
-                for (int ty = 0; ty < 4; ty++)
-                    for (int tx = 0; tx < 4; tx++)
-                        for (int py = 0; py < 8; py++)
-                            for (int px = 0; px < 8; px++) {
-                                u8 v = b[0x20 + (ty * 4 + tx) * 32 + py * 4 + px / 2];
-                                c->px[(ty * 8 + py) * 32 + tx * 8 + px] = (px & 1) ? v >> 4 : v & 15;
-                            }
-                for (int k = 0; k < 16; k++) {
-                    u16 v = b[0x220 + k * 2] | (b[0x221 + k * 2] << 8);
-                    int r = (v & 31) * 255 / 31, gg = ((v >> 5) & 31) * 255 / 31, bl = ((v >> 10) & 31) * 255 / 31;
-                    c->rgb[k] = (u32)(r << 16 | gg << 8 | bl);
-                }
+                banner_unpack(b, c->px, c->rgb);
                 c->has = 1;
                 int o = 0;
                 for (int k = 0; k < 128 && o < 38; k++) {
@@ -1038,7 +1082,7 @@ static IconCache *icon_get(int i)
     return c;
 }
 
-static u8 icon_colour(u32 rgb, int x, int y)
+u8 icon_colour(u32 rgb, int x, int y)
 {
     if (!colour_ui()) return photo_px(rgb, x, y);
     int r = (int)((rgb >> 16) & 255), g = (int)((rgb >> 8) & 255), b = (int)(rgb & 255);
@@ -1195,11 +1239,8 @@ static void click_arcade_tiles(Window *wn, int cx, int cy)
             int idx = arc_scroll + i;
             if (idx >= arc_count()) break;
             if (in_rect(cx, cy, x0 + i * AT_STEP - 4, ty - 4, AT_SIZE + 8, AT_SIZE + 8)) {
-                if (idx == arc_sel && idx == arc_last_row && frame - arc_last_frame < 25) {
-                    arc_last_row = -1;
-                    arcade_play(idx);
-                    return;
-                }
+                int twice = idx == arc_sel && idx == arc_last_row && frame - arc_last_frame < 25;
+                gdrag_start(&arc_list()[idx], idx, twice, cx, cy);
                 arc_sel = idx;
                 arc_last_row = idx;
                 arc_last_frame = frame;
@@ -1323,11 +1364,8 @@ void click_arcade(Window *wn, int cx, int cy)
     } else if (in_rect(cx, cy, wn->x + 2, ly, wn->w - 16, rows * ROW_H)) {
         int idx = arc_scroll + (cy - ly) / ROW_H;
         if (idx >= arc_count()) return;
-        if (idx == arc_last_row && frame - arc_last_frame < 25) {
-            arc_last_row = -1;
-            arcade_play(idx);
-            return;
-        }
+        int twice = idx == arc_last_row && frame - arc_last_frame < 25;
+        gdrag_start(&arc_list()[idx], idx, twice, cx, cy);
         arc_sel = idx;
         arc_last_row = idx;
         arc_last_frame = frame;

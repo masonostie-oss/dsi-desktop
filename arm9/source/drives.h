@@ -26,6 +26,8 @@ extern int fdrag_sy;
 
 void load_dir(void);
 int is_nds(const char *name);
+int is_txt(const char *name);
+const char *open_path(const char *path);
 void path_in_cwd(char *out, size_t outsz, const char *name);
 void finder_clamp_scroll(const Window *wn);
 void draw_small_file_icon(int x, int y, int dir, u8 fg, u8 bg);

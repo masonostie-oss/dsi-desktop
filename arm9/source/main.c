@@ -38,8 +38,8 @@ int main(int argc, char **argv)
     keysSetRepeat(20, 4);
     cursor_init();
     sound_init();
-    icons_tidy();
     settings_load();
+    icons_load();
     if (wall == WP_PICTURE && !(sd_ok && wall_pic[0] && wall_load(wall_pic))) wall = 0;
     theme_apply();
     {
@@ -383,17 +383,25 @@ int main(int argc, char **argv)
             }
         }
 
-        // ---- dragging a desktop icon
-        if (idrag >= 0 && idrag_tick(cx, cy, (held & CLICK_KEYS) != 0)) redraw_top = 1;
+        // ---- dragging a game out of Arcade
+        if (gdrag_tick(cx, cy, (held & CLICK_KEYS) != 0)) redraw_top = 1;
 
-        // ---- dragging a file to the trash
+        // ---- dragging a desktop icon
+        if (idrag >= 0 && idrag_tick(cx, cy, (held & CLICK_KEYS) != 0, &sel)) redraw_top = 1;
+
+        // ---- dragging a file to the Trash or the desktop
         if (fdrag_idx >= 0) {
             if (held & CLICK_KEYS) {
                 int dx = cx - fdrag_sx, dy = cy - fdrag_sy;
                 if (dx * dx + dy * dy > 16) fdrag_active = 1;
             } else {
-                if (fdrag_active && over_trash(cx, cy))
+                if (fdrag_active && over_trash(cx, cy)) {
                     ask_delete(fdrag_idx);
+                } else if (fdrag_active && cy >= MENU_H && win_at(cx, cy) < 0) {
+                    char p[PATH_LEN];                  // onto the desktop: a shortcut
+                    path_in_cwd(p, sizeof(p), ents[fdrag_idx].name);
+                    shortcut_add(p, cx - ICON_W / 2, cy - ICON_H / 2);
+                }
                 fdrag_idx = -1;
                 fdrag_active = 0;
             }

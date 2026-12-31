@@ -10,6 +10,8 @@
 #define ARC_KIND_APP  0
 #define ARC_KIND_GAME 1
 #define ARC_KIND_DSIWARE 2
+#define ARC_KIND_GBA  4
+#define NO_DOT 0xFFFFFFFFu   // a see-through dot in game_pic()
 
 // The two tabs at the top of the window
 #define ARC_TAB_NDS 0
@@ -41,6 +43,10 @@ u8 arc_kind_of(const char *path);
 int file_exists(const char *p);
 const char *arc_play_game(Game *g, u8 k);
 void arcade_play(int i);
+void arcade_double(int i);
+int is_gba(const char *name);
+u32 *game_pic(const char *path);
+u8 icon_colour(u32 rgb, int x, int y);
 int arcade_play_path(const char *path);
 void arc_clamp_scroll(const Window *wn);
 void at_keep_visible(const Window *wn);

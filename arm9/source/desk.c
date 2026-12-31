@@ -198,36 +198,8 @@ static void draw_drag_ghost(int cx, int cy, const Ent *e)
     text(x + 11, y + 2, nm, BLACK);
 }
 
-static int last_icon = -1, last_click_frame = -1000;
-
-// Desktop icons can be moved: hold L (or A) on one and move the pointer.
-int idrag = -1;                      // the icon that is held, or -1
-static int idrag_active = 0;         // moved far enough to count
-static int idrag_sx, idrag_sy, idrag_dx, idrag_dy;
-
-// Once a frame while an icon is held; returns 1 when the desktop should redraw.
-int idrag_tick(int cx, int cy, int held)
-{
-    int dx = cx - idrag_sx, dy = cy - idrag_sy;
-    if (held) {
-        if (!idrag_active && dx * dx + dy * dy <= 16) return 0;
-        idrag_active = 1;
-        return 1;
-    }
-    int i = idrag, was = idrag_active;
-    idrag = -1;
-    idrag_active = 0;
-    if (!was) return 0;
-    last_icon = -1;                  // letting go is not half of a double click
-    if (win_at(cx, cy) >= 0) {       // it would be lost behind that window
-        sound_beep();
-        return 1;
-    }
-    icon_drop(i, cx - idrag_dx, cy - idrag_dy);
-    settings_save();
-    sound_tick();
-    return 1;
-}
+int last_icon = -1;
+static int last_click_frame = -1000;
 
 void render_top(int cx, int cy, int sel)
 {
@@ -243,19 +215,12 @@ void render_top(int cx, int cy, int sel)
     draw_link_status();
 
     int trash_hot = fdrag_active && over_trash(cx, cy);
-    for (int i = 0; i < NUM_ICONS; i++)
-        if (i != idrag || !idrag_active)
-            draw_icon_with_label(&icons[i], i == sel || (i == ICON_TRASH && trash_hot));
+    draw_desk_icons(cx, cy, sel, trash_hot);
 
-    for (int i = 0; i < nwins; i++)
+    for (int i = 0; i < nwins && !gdrag_active; i++)
         draw_window(&wins[i], i == nwins - 1);
 
-    if (idrag >= 0 && idrag_active) {       // on top of everything while it moves
-        Icon ic = icons[idrag];
-        ic.x = cx - idrag_dx;
-        ic.y = cy - idrag_dy;
-        draw_icon_with_label(&ic, 1);
-    }
+    draw_desk_drag(cx, cy);
     if (fdrag_active && fdrag_idx >= 0 && fdrag_idx < nents)
         draw_drag_ghost(cx, cy, &ents[fdrag_idx]);
 
@@ -344,18 +309,13 @@ void click(int cx, int cy, int *sel)
     }
 
     int hit = -1;
-    for (int i = 0; i < NUM_ICONS; i++)
+    for (int i = 0; i < nicons; i++)
         if (icon_hit(i, cx, cy)) hit = i;
 
     if (hit >= 0 && hit == last_icon && frame - last_click_frame < 25) {
-        open_window(icons[hit].name);
+        icon_open(hit);
     } else if (hit >= 0) {
-        idrag = hit;                 // might become a drag
-        idrag_active = 0;
-        idrag_sx = cx;
-        idrag_sy = cy;
-        idrag_dx = cx - icons[hit].x;
-        idrag_dy = cy - icons[hit].y;
+        idrag_start(hit, cx, cy);
     }
     last_icon = hit;
     last_click_frame = frame;

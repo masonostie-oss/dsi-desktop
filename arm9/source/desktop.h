@@ -56,5 +56,6 @@
 #include "wallpaper.h"
 #include "camera.h"
 #include "spaces.h"
+#include "deskicons.h"
 
 #endif // DESKTOP_H__

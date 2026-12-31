@@ -98,6 +98,7 @@ With Docker: `docker run --rm -v $PWD:/work -w /work skylyrac/blocksds:slim-v2.1
 |---|---|
 | `arm9/source/main.c`, `desk.c` | Starting up, the main loop, and putting the desktop together |
 | `arm9/source/ui.c`, `icons.c` | Drawing: boxes, the font, icons, theme colours |
+| `arm9/source/deskicons.c` | Desktop icons and shortcuts: the grid, moving them, cleaning up |
 | `arm9/source/windows.c`, `menus.c`, `dialogs.c`, `keyboard.c` | Windows, the menu bar, boxes that ask something, and the bottom screen |
 | `arm9/source/notebook.c`, `drives.c`, `arcade.c`, `paint.c`, ... | One file for each app |
 | `arm9/source/desktop.h` | Brings in the headers the desktop's own files share |

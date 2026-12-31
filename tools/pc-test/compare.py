@@ -28,6 +28,7 @@ def go(bin,seed,tag):
     c=f'cards/f{tag}{seed}'; d=f'out/f{tag}{seed}'; shutil.rmtree(d,ignore_errors=True); os.makedirs(d)
     subprocess.run([sys.executable,os.path.join(HERE,'mkcard.py'),c]); 
     if seed%4==1: open(c+'/_nds/dsi-desktop.cfg','w').write('THEME=%d\nWALLPAPER=%d\n'%(seed%4,seed%5))
+    if seed%5<2: open(c+'/_nds/dsi-desktop-icons.txt','w').write('1 sd:/roms/nds/Moon Miner.nds\n7 sd:/notes\n14 sd:/notes/TODO.txt\n8 sd:/gone.txt\n35 @WEB\n')
     e=dict(os.environ,SIM_LOG='1'); 
     if seed%7==0: e['SIM_DS']='1'
     p=subprocess.run([bin,c,d],input=script(seed),capture_output=True,text=True,env=e,errors='replace',timeout=300)

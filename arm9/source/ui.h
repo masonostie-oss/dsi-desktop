@@ -39,16 +39,6 @@ enum { TH_CLASSIC, TH_RETRO, TH_CYBER, TH_MONO, TH_N };
 #define WP_BUILTIN 5
 #define WP_PICTURE WP_BUILTIN
 
-typedef struct {
-    const u16 *bits;
-    const char *name;
-    int x, y;
-} Icon;
-
-#define ICON_TRASH 1
-
-#define NUM_ICONS 10
-
 extern u8 back_top[49152];
 extern u8 back_bot[49152];
 extern u8 *dst;
@@ -64,7 +54,6 @@ extern int wall_w;
 extern int wall_h;
 extern u8 *wall_cache;
 extern int wall_cache_ok;
-extern Icon icons[NUM_ICONS];
 
 void rect(int x, int y, int w, int h, u8 c);
 void wall_invalidate(void);
@@ -81,12 +70,6 @@ void text(int x, int y, const char *s, u8 c);
 void clip_copy(char *out, size_t outsz, const char *s, int max_chars);
 u8 icon_px(const u16 *icon, int i, int j);
 void blit_icon(const u16 *icon, int x, int y, int invert);
-int icon_hit(int i, int x, int y);
-void draw_icon_with_label(const Icon *ic, int selected);
-void icons_tidy(void);
-void icons_check(void);
-int icon_moved(int i);
-void icon_drop(int i, int x, int y);
 
 static inline void px(int x, int y, u8 c)
 {

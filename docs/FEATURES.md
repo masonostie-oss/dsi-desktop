@@ -3,7 +3,8 @@
 The full list, app by app. The [README](../README.md) has the short version.
 
 - Top screen: menu bar, desktop with icons and a wallpaper, arrow cursor
-- Desktop icons: double-click to open one, or hold L (or A) on it and move the pointer to put it somewhere else. It lands on the nearest free place and stays there (ICON_ lines in the settings file). VIEW > TIDY UP ICONS puts them all back
+- Desktop icons: double-click to open one, or hold L (or A) on it and move the pointer to put it somewhere else. Icons sit in a 6 x 6 grid and land in the nearest free place; where they are is kept in sd:/_nds/dsi-desktop-icons.txt. VIEW > CLEAN UP DESKTOP puts the apps back at the sides and lines the shortcuts up between them
+- Shortcuts: drag a file, folder or game out of Drives, or a game out of Arcade (list or tiles), and drop it on the desktop. Drives also has FILE > MAKE SHORTCUT. Opening one opens the file, or starts the game the way Arcade does, with the same per-game options; DS games show their own icon. A shortcut only points at its file: dragging it onto the Trash removes the shortcut and never touches the file. Renaming or moving the file on the desktop keeps the shortcut working; if the file is gone, it says so. There is room for 26
 - Draggable windows with a striped title bar and close box
 - Up to two windows open at once. Click a window to bring it to the front; opening a third closes the one at the back
 - Bottom screen: an on-screen keyboard laid out like a phone's: letters on the first page; 123 for numbers and common punctuation; #+= for the rest. SHIFT works as before: tap once for one capital, twice quickly for caps lock. A strip of arrow keys sits above the letters to move the Notebook's cursor, and the letter you're pressing pops up above your finger. There's also an absolute-position trackpad, with a KEYS/PAD tab to switch

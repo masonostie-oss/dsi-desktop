@@ -8,7 +8,7 @@
 #   icon DRIVES       open a desktop icon       shot NAME     save a picture of both screens
 #   down / dragto X Y / up                      drag something
 import sys,subprocess,os
-IC=dict(DRIVES=(238,24),TRASH=(238,172),NOTEBOOK=(19,24),ARCADE=(238,52),SETTINGS=(238,80),TIME=(238,108),CAMERA=(19,52),UTILITIES=(19,80),LISTEN=(19,108),WEB=(19,136))
+IC=dict(DRIVES=(233,24),TRASH=(233,172),NOTEBOOK=(23,24),ARCADE=(233,53),SETTINGS=(233,83),TIME=(233,112),CAMERA=(23,53),UTILITIES=(23,83),LISTEN=(23,112),WEB=(23,142))
 K={}
 for i,c in enumerate('qwertyuiop'):K[c]=(14+25*i,49)
 for i,c in enumerate('asdfghjkl'):K[c]=(26+25*i,86)
