@@ -71,6 +71,10 @@ void draw_button(int x, int y, int w, const char *label)
     u8 f = key_fill(label);
     rect(x, y, w, NB_H, BLACK);
     rect(x + 1, y + 1, w - 2, NB_H - 2, f);
+    px(x, y, WHITE);                       // soft corners
+    px(x + w - 1, y, WHITE);
+    px(x, y + NB_H - 1, WHITE);
+    px(x + w - 1, y + NB_H - 1, WHITE);
     text(x + (w - text_w(label)) / 2, y + 2, label, key_ink(f));
 }
 

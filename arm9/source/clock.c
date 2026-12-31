@@ -428,7 +428,7 @@ void draw_time_body(const Window *wn)
     for (int i = 0; i < 4; i++) {
         int tx = x + tm_tab_x[i], tw = tm_tab_x[i + 1] - tm_tab_x[i];
         int on = (i == tm_tab);
-        rect(tx, y + TM_TAB_Y, tw, TM_TAB_H, on ? BLACK : WHITE);
+        rect(tx, y + TM_TAB_Y, tw, TM_TAB_H, on ? HI : WHITE);
         if (i > 0) rect(tx, y + TM_TAB_Y, 1, TM_TAB_H, BLACK);
         text(tx + (tw - text_w(tm_tab_names[i])) / 2, y + TM_TAB_Y + 3, tm_tab_names[i], on ? WHITE : BLACK);
     }

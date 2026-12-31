@@ -368,7 +368,7 @@ void draw_memos_body(const Window *wn)
     for (int i = 0; i < MM_ROWS && memo_scroll + i < nmemos; i++) {
         int k = memo_scroll + i;
         int on = (k == memo_sel);
-        rect(x + 2, ly + i * ROW_H, w - 4, ROW_H, on ? BLACK : WHITE);
+        rect(x + 2, ly + i * ROW_H, w - 4, ROW_H, on ? HI : WHITE);
         char nm[MEMO_NAME_LEN];
         clip_copy(nm, sizeof(nm), memos[k].name, (w - 40) / 4);
         size_t nl = strlen(nm);

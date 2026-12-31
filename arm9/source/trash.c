@@ -20,7 +20,7 @@ void draw_trash_body(const Window *wn)
     for (int i = 0; i < TRW_ROWS && tr_scroll + i < tr_n; i++) {
         int k = tr_scroll + i;
         int on = (k == tr_sel);
-        rect(x + 2, ly + i * ROW_H, wn->w - (more ? 16 : 4), ROW_H, on ? BLACK : WHITE);
+        rect(x + 2, ly + i * ROW_H, wn->w - (more ? 16 : 4), ROW_H, on ? HI : WHITE);
         char nm[64];
         clip_copy(nm, sizeof(nm), tr_names[k], (wn->w - (more ? 24 : 12)) / 4);
         text(x + 6, ly + i * ROW_H + 1, nm, on ? WHITE : BLACK);

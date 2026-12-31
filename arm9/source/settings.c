@@ -362,10 +362,10 @@ static void draw_wifi_tab(const Window *wn)
         int ry = top + r * WF_ROW_H;
         int on = strcmp(a->ssid, wf_sel) == 0;
         u8 fg = on ? WHITE : BLACK;
-        if (on) rect(x + 7, ry, wn->w - 24, WF_ROW_H, BLACK);
+        if (on) rect(x + 7, ry, wn->w - 24, WF_ROW_H, HI);
         int lv = wf_level(a->rssi);                      // signal bars
         for (int b = 0; b < 3; b++)
-            rect(x + 10 + b * 3, ry + 7 - b * 2, 2, 2 + b * 2, b < lv ? fg : (on ? BLACK : WHITE));
+            rect(x + 10 + b * 3, ry + 7 - b * 2, 2, 2 + b * 2, b < lv ? fg : (on ? HI : WHITE));
         for (int b = lv; b < 3; b++)
             rect(x + 10 + b * 3, ry + 7, 2, 1, fg);
         static const char *const sec[4] = { "OPEN", "WEP", "WPA!", "WPA2" };

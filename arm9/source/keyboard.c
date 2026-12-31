@@ -150,6 +150,17 @@ static int key_is_fn(const Key *k)
            k->c == KC_PAGE_123 || k->c == KC_PAGE_SYM || (k->c >= KC_LEFT && k->c <= KC_DOWN);
 }
 
+// A solid arrow for the arrow keys, centred on (x, y).
+static void draw_key_arrow(int x, int y, char c, u8 ink)
+{
+    for (int r = 0; r < 4; r++) {
+        if (c == KC_UP)    rect(x - 1 - r, y - 2 + r, 2 * r + 2, 1, ink);
+        if (c == KC_DOWN)  rect(x - 1 - r, y + 1 - r, 2 * r + 2, 1, ink);
+        if (c == KC_LEFT)  rect(x - 2 + r, y - 1 - r, 1, 2 * r + 2, ink);
+        if (c == KC_RIGHT) rect(x + 1 - r, y - 1 - r, 1, 2 * r + 2, ink);
+    }
+}
+
 static void draw_key(const Key *k, int pressed)
 {
     int on = pressed || (k->c == KC_SHIFT && shift_state);
@@ -164,6 +175,10 @@ static void draw_key(const Key *k, int pressed)
     px(k->x + 1, k->y + 1, BLACK); px(k->x + k->w - 2, k->y + 1, BLACK);
     px(k->x + 1, k->y + k->h - 2, BLACK); px(k->x + k->w - 2, k->y + k->h - 2, BLACK);
 
+    if (k->c >= KC_LEFT && k->c <= KC_DOWN) {
+        draw_key_arrow(k->x + k->w / 2, k->y + k->h / 2, k->c, on ? WHITE : BLACK);
+        return;
+    }
     char b[2] = { shift_state ? k->sc : k->c, 0 };
     const char *label = k->label ? k->label : b;
     if (k->c == KC_SHIFT && shift_state == 2) label = "CAPS";

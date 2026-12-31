@@ -104,7 +104,7 @@ void draw_menu_titles(void)
     for (int m = 0; m < NMENUS; m++) {
         int x = menus[m].x, w = menu_title_w(m);
         int on = (m == menu_open);
-        if (on) rect(x, 0, w, MENU_H - 1, BLACK);
+        if (on) rect(x, 0, w, MENU_H - 1, HI);
         if (menus[m].title)
             text(x + 2, 3, menus[m].title, on ? WHITE : BLACK);
         else if (colour_ui() && !on) {      // a little striped badge
@@ -128,7 +128,7 @@ void draw_open_menu(int cx, int cy)
     int hot = menu_item_at(m, cx, cy);
     for (int i = 0; i < menus[m].n; i++) {
         int iy = y + 2 + i * MENU_ITEM_H;
-        if (i == hot) rect(x + 1, iy, w - 2, MENU_ITEM_H, BLACK);
+        if (i == hot) rect(x + 1, iy, w - 2, MENU_ITEM_H, HI);
         text(x + 8, iy + 2, menus[m].items[i].label, i == hot ? WHITE : BLACK);
     }
 }

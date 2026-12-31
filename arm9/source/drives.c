@@ -203,7 +203,7 @@ void draw_finder_body(const Window *wn)
         int ry = list_y + i * ROW_H;
         int sel = (idx == fsel);
         u8 fg = sel ? WHITE : BLACK;
-        u8 bg = sel ? BLACK : WHITE;
+        u8 bg = sel ? HI : WHITE;
 
         rect(x + 2, ry, w - 16, ROW_H, bg);
         draw_small_file_icon(x + 5, ry + 1, ents[idx].dir, fg, bg);

@@ -1227,7 +1227,7 @@ void draw_arcade_body(const Window *wn)
     // tabs: DS AND DSI / GBA, then the count or the latest message
     for (int t = 0; t < 2; t++) {
         int tx = x + ARC_TAB_X(t), on = (t == arc_tab);
-        rect(tx, y + TITLE_H + 1, ARC_TAB_W, 9, on ? BLACK : WHITE);
+        rect(tx, y + TITLE_H + 1, ARC_TAB_W, 9, on ? HI : WHITE);
         frame_rect(tx, y + TITLE_H + 1, ARC_TAB_W, 9, BLACK);
         const char *lb = t ? "GBA" : "DS + DSI";
         text(tx + (ARC_TAB_W - text_w(lb)) / 2, y + TITLE_H + 3, lb, on ? WHITE : BLACK);
@@ -1252,7 +1252,7 @@ void draw_arcade_body(const Window *wn)
         if (idx >= ngot) break;
         int ry = ly + i * ROW_H;
         int sel = (idx == arc_sel);
-        u8 fg = sel ? WHITE : BLACK, bg = sel ? BLACK : WHITE;
+        u8 fg = sel ? WHITE : BLACK, bg = sel ? HI : WHITE;
         rect(x + 2, ry, w - 16, ROW_H, bg);
         u8 k = arc_kind(idx);
         draw_small_cart_icon(x + 5, ry + 1, k == ARC_KIND_GBA ? 2 : k == ARC_KIND_GAME, fg, bg);

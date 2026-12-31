@@ -247,7 +247,7 @@ void draw_listen_body(const Window *wn)
         if (idx >= nsongs) break;
         int ry = ly + i * ROW_H;
         int sel = (idx == lis_sel);
-        u8 fg = sel ? WHITE : BLACK, bg = sel ? BLACK : WHITE;
+        u8 fg = sel ? WHITE : BLACK, bg = sel ? HI : WHITE;
         rect(x + 2, ry, w - 16, ROW_H, bg);
         if (idx == lis_cur && music_state() != MUSIC_STOPPED) {
             // a small speaker-ish triangle marks the song that is playing
