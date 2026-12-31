@@ -211,7 +211,7 @@ static const char default_facts[] =
 "\n"
 "@theme\n"
 "ask: change the theme | change the colors | dark mode | change the look\n"
-"say: Open Settings and tap LOOK, then tap THEME. There's Classic Mac, DSi Retro, Cyber Terminal and OWL Mono.\n"
+"say: Open Settings and tap LOOK, then tap THEME. There's Classic Mac, DSi Retro, Cyber Terminal, OWL Mono and Ostie Works.\n"
 "\n"
 "@copy-paste\n"
 "ask: copy a file | move a file | paste a file | copy and paste | cut a file\n"

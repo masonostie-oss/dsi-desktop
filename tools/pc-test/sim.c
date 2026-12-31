@@ -60,7 +60,7 @@ static u32 keybit(const char *s) { u32 m = 0; char t[64]; snprintf(t, 64, "%s", 
     for (char *q = strtok(t, "+"); q; q = strtok(NULL, "+")) for (int i = 0; i < 14; i++) if (!strcmp(q, kn[i])) m |= 1u << i; return m; }
 static int goto_xy(int x, int y)      // like a thumb on the d-pad
 {
-    int cx = sx + 1, cy = sy + 1; held &= ~0xF0u;
+    int cx = sx, cy = sy; held &= ~0xF0u;
     if (step > 200) return 1;           // the pointer is not free (the camera is on)
     if (cx < x - 1) held |= KEY_RIGHT; else if (cx > x + 1) held |= KEY_LEFT;
     if (cy < y - 1) held |= KEY_DOWN; else if (cy > y + 1) held |= KEY_UP;
@@ -139,8 +139,10 @@ static void mic_frame(void)
 }
 bool cameraInit(void) { return false; } void cameraDeinit(void) {} bool cameraSelect(CameraDevice d) { return false; }
 bool cameraStartTransfer(void *a, u8 m, u8 n) { return false; } void cameraStopTransfer(void) {} bool cameraTransferActive(void) { return false; }
-void sound_init(void) {} void sound_startup(void) {} void sound_tick(void) {} void sound_trash(void) {}
 static void say(const char *w) { if (getenv("SIM_LOG")) fprintf(stderr, "%6ld %s\n", nframe, w); }
+void sound_init(void) {} void sound_startup(int t) { say(tune_name(t)); } void sound_tick(void) {} void sound_trash(void) {}
+void sound_done(void) { say("done"); }
+const char *tune_name(int i) { static const char *const n[] = { "SUNRISE", "NIGHT OWL", "FIRST CHIME" }; return n[i]; }
 void sound_beep(void) { say("beep"); } void sound_alarm(void) { say("alarm"); } void sound_blip(int n) {} void sound_stop_all(void) {} void sound_set_ui(int on) {}
 
 // a pretend song that is 3:20 long

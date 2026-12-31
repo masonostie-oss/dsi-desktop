@@ -3,6 +3,7 @@
 // The desktop itself: shared state, the menu-bar battery, the pointer, putting the top screen together, clicks and power saving.
 
 #include "desktop.h"
+#include "pointers.h"
 
 int frame = 0;
 int sd_ok = 0;
@@ -116,71 +117,42 @@ void desk_mem_init(void)
     }
 }
 
-static const u8 cursor_mask[11] = {
-    0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE, 0xF0, 0xD0, 0x88, 0x08
-};
-
 // The pointer is a hardware sprite on the top screen, so moving it costs
-// nothing and the desktop doesn't have to be redrawn. The sprite image is made
-// from cursor_mask: black arrow, 1-pixel white outline, transparent elsewhere.
-#define CUR_SPR_W 16
+// nothing and the desktop doesn't have to be redrawn.
+int pointer = 0;                      // Settings > LOOK > POINTER
 static u16 *cursor_gfx;
+
+const char *pointer_name(void) { return pointers[pointer].name; }
+
+void cursor_set(void)
+{
+    if (!cursor_gfx) return;
+    const Pointer *p = &pointers[pointer];
+    for (int i = 0; i < 4; i++) SPRITE_PALETTE[1 + i] = rgb15_of(p->rgb[i]);
+    // 256-colour sprites are stored as 8x8 tiles, 64 bytes each, row-major
+    // tiles; VRAM needs 16-bit writes, so pack two pixels per write.
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x += 2) {
+            const char *c = p->px[y] + x;
+            int t = (y / 8) * 2 + x / 8;
+            u16 a = c[0] == '.' ? 0 : (u16)(c[0] - 'a' + 1), b = c[1] == '.' ? 0 : (u16)(c[1] - 'a' + 1);
+            cursor_gfx[t * 32 + (y & 7) * 4 + (x & 7) / 2] = (u16)(a | (b << 8));
+        }
+}
 
 void cursor_init(void)
 {
     vramSetBankB(VRAM_B_MAIN_SPRITE);
     oamInit(&oamMain, SpriteMapping_1D_32, false);
     cursor_gfx = oamAllocateGfx(&oamMain, SpriteSize_16x16, SpriteColorFormat_256Color);
-    SPRITE_PALETTE[1] = RGB15(31, 31, 31);
-    SPRITE_PALETTE[2] = RGB15(0, 0, 0);
-
-    // pixel (x, y) of the 16x16 image is cursor pixel (x - 1, y - 1)
-    u8 img[16][16];
-    memset(img, 0, sizeof(img));
-    for (int j = 0; j < 11; j++)
-        for (int i = 0; i < 8; i++)
-            if ((cursor_mask[j] >> (7 - i)) & 1)
-                for (int oy = 0; oy <= 2; oy++)
-                    for (int ox = 0; ox <= 2; ox++)
-                        img[j + oy][i + ox] = 1;
-    for (int j = 0; j < 11; j++)
-        for (int i = 0; i < 8; i++)
-            if ((cursor_mask[j] >> (7 - i)) & 1)
-                img[j + 1][i + 1] = 2;
-
-    // 256-colour sprites are stored as 8x8 tiles, 64 bytes each, row-major
-    // tiles; VRAM needs 16-bit writes, so pack two pixels per write.
-    for (int ty = 0; ty < 2; ty++)
-        for (int tx = 0; tx < 2; tx++)
-            for (int y = 0; y < 8; y++)
-                for (int x = 0; x < 8; x += 2) {
-                    int t = ty * 2 + tx;
-                    u8 a = img[ty * 8 + y][tx * 8 + x];
-                    u8 b = img[ty * 8 + y][tx * 8 + x + 1];
-                    cursor_gfx[t * 32 + y * 4 + x / 2] = a | (b << 8);
-                }
+    cursor_set();
 }
 
 void cursor_place(int cx, int cy, int show)
 {
-    oamSet(&oamMain, 0, cx - 1, cy - 1, 0, 0, SpriteSize_16x16,
+    oamSet(&oamMain, 0, cx, cy, 0, 0, SpriteSize_16x16,
            SpriteColorFormat_256Color, cursor_gfx, -1, false, !show,
            false, false, false);
-}
-
-// Old software cursor, kept for reference; the sprite replaces it.
-static __attribute__((unused)) void draw_cursor(int cx, int cy)
-{
-    for (int oy = -1; oy <= 1; oy++)
-        for (int ox = -1; ox <= 1; ox++)
-            for (int j = 0; j < 11; j++)
-                for (int i = 0; i < 8; i++)
-                    if ((cursor_mask[j] >> (7 - i)) & 1)
-                        px(cx + i + ox, cy + j + oy, WHITE);
-    for (int j = 0; j < 11; j++)
-        for (int i = 0; i < 8; i++)
-            if ((cursor_mask[j] >> (7 - i)) & 1)
-                px(cx + i, cy + j, BLACK);
 }
 
 // A file being dragged toward the trash: outline + name next to the cursor.

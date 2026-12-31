@@ -476,7 +476,7 @@ int copy_tick(void)
             else if (cj_short) snprintf(m, sizeof(m), "ONLY %d COPIED: TOO MANY", cj_files);
             else snprintf(m, sizeof(m), "COPIED");
             set_finder_msg(m);
-            if (cj_files && !cj_failed && !cj_short) sound_tick(); else sound_beep();
+            if (cj_files && !cj_failed && !cj_short) sound_done(); else sound_beep();
             return 1;
         }
         cj_in = fopen(cj[cj_i].from, "rb");

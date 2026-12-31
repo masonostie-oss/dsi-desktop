@@ -284,6 +284,7 @@ static void cam_snap(void)
     free(yuv);
     if (fclose(f) != 0) ok = 0;
     if (!ok) { unlink(path); sound_beep(); }         // no broken photo left in Album
+    else sound_done();
     char m[40];
     snprintf(m, sizeof(m), ok ? "SAVED PHOTO%03d.BMP" : "SAVE FAILED", n);
     cam_say(m);

@@ -34,7 +34,7 @@
 #define PYELLOW 14
 #define PPURPLE 15
 
-enum { TH_CLASSIC, TH_RETRO, TH_CYBER, TH_MONO, TH_N };
+enum { TH_CLASSIC, TH_RETRO, TH_CYBER, TH_MONO, TH_OSTIE, TH_N };
 
 #define WP_BUILTIN 5
 #define WP_PICTURE WP_BUILTIN
@@ -44,8 +44,8 @@ extern u8 back_bot[49152];
 extern u8 *dst;
 extern int theme;
 extern int btn_lights;
-extern const char *const theme_names[4];
-extern const u32 theme_rgb[4][13];
+extern const char *const theme_names[TH_N];
+extern const u32 theme_rgb[TH_N][13];
 extern const char *const wp_names[5];
 extern int wall;
 extern char wall_pic[48];
@@ -58,6 +58,7 @@ extern int wall_cache_ok;
 void rect(int x, int y, int w, int h, u8 c);
 void wall_invalidate(void);
 void theme_apply(void);
+u16 rgb15_of(u32 c);
 u8 key_fill(const char *label);
 u8 key_ink(u8 fill);
 void frame_rect(int x, int y, int w, int h, u8 c);

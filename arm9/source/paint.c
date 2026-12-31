@@ -204,7 +204,7 @@ int paint_save(void)
     else if (n) snprintf(msg, sizeof(msg), "SAVED DRAW%d", n);
     else snprintf(msg, sizeof(msg), "SAVED");
     if (ok && !paint_file[0]) snprintf(paint_file, sizeof(paint_file), "%s", path);   // SAVE again updates it
-    if (ok) paint_is_saved();
+    if (ok) { paint_is_saved(); sound_done(); }
     set_paint_msg(msg);
     return ok;
 }

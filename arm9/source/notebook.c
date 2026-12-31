@@ -254,6 +254,7 @@ int note_save(void)
         return 0;
     }
     note_is_saved();
+    sound_done();
     set_status("SAVED");
     return 1;
 }

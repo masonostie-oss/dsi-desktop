@@ -22,7 +22,7 @@ DSi Desktop is homebrew that turns a DSi into a tiny classic-Mac-style computer:
 
 ## Highlights
 
-- **Desktop and windows**: drag windows with the stylus or the d-pad cursor, a menu bar with File, Edit, View and Special menus, a clock and battery gauge, four themes and your own wallpaper.
+- **Desktop and windows**: drag windows with the stylus or the d-pad cursor, a menu bar with File, Edit, View and Special menus, a clock and battery gauge, five themes, three pointers and your own wallpaper.
 - **Drives**: browse the SD card, cut, copy, paste, rename, sort, undo, and a Trash you can put things back from.
 - **Notebook**: a text editor with a cursor, selection, undo and a clipboard. Notes are plain .txt files.
 - **Arcade**: play your DS, DSi, DSiWare and GBA games (through nds-bootstrap and GBARunner), as a list or as big tiles with each game's own icon. Per-game CPU, DSi-mode and language options.

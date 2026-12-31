@@ -10,7 +10,13 @@ int set_bright = 4;     // 1..5
 int dim_secs = 60;      // battery saver: dim after this many idle seconds (0 = never)
 int wifi_idle_off = 1;  // battery saver: Wi-Fi off after two idle minutes
 static int ui_sounds = 1;      // clicks and beeps
-int startup_chime = 1;
+int startup_chime = 1;       // 0 off, 1 a different one each time, 2.. always that one
+
+static const char *chime_word(void)
+{
+    return startup_chime == 0 ? "OFF" : startup_chime == 1 ? "SURPRISE ME" : tune_name(startup_chime - 2);
+}
+
 int set_volume = 3;     // 0 (off)..4 (max)
 int clock24 = 0;        // 0: 12-hour clock with AM/PM, 1: 24-hour
 static int ed_year, ed_mon, ed_day, ed_hour, ed_min;
@@ -51,7 +57,8 @@ void settings_load(void)
             if (sscanf(line, "DIM=%d", &v) == 1 && v >= 0 && v <= 3600) dim_secs = v;
             if (sscanf(line, "WIFIIDLE=%d", &v) == 1) wifi_idle_off = v ? 1 : 0;
             if (sscanf(line, "UISOUNDS=%d", &v) == 1) ui_sounds = v ? 1 : 0;
-            if (sscanf(line, "CHIME=%d", &v) == 1) startup_chime = v ? 1 : 0;
+            if (sscanf(line, "CHIME=%d", &v) == 1 && v >= 0 && v < 2 + TUNE_N) startup_chime = v;
+            if (sscanf(line, "POINTER=%d", &v) == 1 && v >= 0 && v < POINTER_N) pointer = v;
             if (sscanf(line, "TZ=%d", &v) == 1 && v >= -12 * 60 && v <= 14 * 60) { tz_min = v; tz_known = 1; }
             int a, h, m, on;
             if (sscanf(line, "ALARM%d=%d:%d,%d", &a, &h, &m, &on) == 4 && a >= 1 && a <= NALARMS &&
@@ -65,6 +72,7 @@ void settings_load(void)
     }
     apply_volume();
     sound_set_ui(ui_sounds);
+    cursor_set();
 }
 
 void settings_save(void)
@@ -78,7 +86,8 @@ void settings_save(void)
     fprintf(f, "DIM=%d\nWIFIIDLE=%d\nUISOUNDS=%d\nCHIME=%d\n", dim_secs, wifi_idle_off,
             ui_sounds, startup_chime);
     if (tz_known) fprintf(f, "TZ=%d\n", tz_min);
-    fprintf(f, "THEME=%d\nBUTTONS=%d\nWALL=%d\nARCVIEW=%d\n", theme, btn_lights, wall, arc_view);
+    fprintf(f, "THEME=%d\nBUTTONS=%d\nWALL=%d\nARCVIEW=%d\nPOINTER=%d\n", theme, btn_lights, wall, arc_view,
+            pointer);
     if (wall == WP_PICTURE) fprintf(f, "WALLPIC=%s\n", wall_pic);
     for (int i = 0; i < NALARMS; i++)
         fprintf(f, "ALARM%d=%02d:%02d,%d\n", i + 1, alarms[i].h, alarms[i].m, alarms[i].on);
@@ -439,7 +448,7 @@ void draw_settings_body(const Window *wn)
         char wn_[20];
         clip_copy(wn_, sizeof(wn_), wall_name(), 15);
         st_row(x, y + SR(2), "WALLPAPER", wn_);
-        text(x + 8, y + SR(3) + 2, "TAP FOR THE NEXT. DRAWINGS COME LAST.", BLACK);
+        st_row(x, y + SR(3), "POINTER", pointer_name());
         static const u8 sw[8] = { WHITE, BLACK, DESK, DESK2, HI, GOLD, CORAL, MINT };
         for (int i = 0; i < 8 && colour_ui(); i++) {
             frame_rect(x + 8 + i * 12, y + SR(4), 10, 9, BLACK);
@@ -451,7 +460,7 @@ void draw_settings_body(const Window *wn)
         draw_level_bar(x + ST_BAR_X, y + SR(0), 4, set_volume, "VOLUME");
         if (set_volume == 0) text(x + ST_BAR_X + 4 * 12 + 14, y + SR(0) + 2, "OFF", BLACK);
         st_row(x, y + SR(1), "CLICKS + BEEPS", ui_sounds ? "ON" : "OFF");
-        st_row(x, y + SR(2), "STARTUP CHIME", startup_chime ? "ON" : "OFF");
+        st_row(x, y + SR(2), "STARTUP TUNE", chime_word());
         text(x + 8, y + SR(3) + 2, "VOLUME SETS MUSIC AND ALARMS TOO.", BLACK);
         break;
     case SET_CLOCK: {
@@ -535,6 +544,10 @@ void click_settings(Window *wn, int cx, int cy)
         } else if (st_row_hit(wn, 2, cx, cy)) {
             wall_next();
             settings_save();
+        } else if (st_row_hit(wn, 3, cx, cy)) {
+            pointer = (pointer + 1) % POINTER_N;
+            cursor_set();
+            settings_save();
         }
         break;
     case SET_SOUND:
@@ -548,7 +561,8 @@ void click_settings(Window *wn, int cx, int cy)
             sound_tick();
             settings_save();
         } else if (st_row_hit(wn, 2, cx, cy)) {
-            startup_chime = !startup_chime;
+            startup_chime = (startup_chime + 1) % (2 + TUNE_N);
+            if (startup_chime >= 2) sound_startup(startup_chime - 2);      // hear it
             settings_save();
         }
         break;

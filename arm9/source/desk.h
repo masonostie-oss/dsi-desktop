@@ -9,7 +9,7 @@
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "1.2 TEST 2"
+#define BUILD_TAG "1.2 TEST 3"
 
 #define BATT_W 15   // menu-bar battery, with its nub
 
@@ -37,6 +37,10 @@ int battery_charging(void);
 void draw_battery(int x, int y);
 void set_finder_msg(const char *s);
 void desk_mem_init(void);
+#define POINTER_N 3
+extern int pointer;
+const char *pointer_name(void);
+void cursor_set(void);
 void cursor_init(void);
 void cursor_place(int cx, int cy, int show);
 void render_top(int cx, int cy, int sel);

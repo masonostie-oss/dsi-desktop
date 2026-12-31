@@ -19,7 +19,7 @@ void rect(int x, int y, int w, int h, u8 c)
 
 int theme = TH_CLASSIC;
 int btn_lights = 1;         // 1 = traffic lights, 0 = the classic close box
-const char *const theme_names[TH_N] = { "CLASSIC MAC", "DSI RETRO", "CYBER TERMINAL", "OWL MONO" };
+const char *const theme_names[TH_N] = { "CLASSIC MAC", "DSI RETRO", "CYBER TERMINAL", "OWL MONO", "OSTIE WORKS" };
 // 0xRRGGBB for each colour role, WHITE..SILVER (ACCENT is the profile's own)
 const u32 theme_rgb[TH_N][NROLES] = {
     // paper     ink       red       blue      yellow    -         desk      desk2     hi        gold      coral     mint      silver
@@ -27,9 +27,10 @@ const u32 theme_rgb[TH_N][NROLES] = {
     { 0xFFFFFF, 0x000000, 0xFF0000, 0x0031FF, 0xFFD100, 0, 0x00A8E8, 0xCCEEFA, 0x00A8E8, 0xFFD100, 0xE63946, 0x4CB648, 0xCBD5DC },
     { 0xF4F6F8, 0x111315, 0xFF0000, 0x0031FF, 0xFFB000, 0, 0x008080, 0xCFE5E5, 0x008080, 0xFFB000, 0xD9534F, 0x3A9D5D, 0xC4CBD1 },
     { 0xFFFFFF, 0x000000, 0xFF0000, 0x0031FF, 0xF8D850, 0, 0x000000, 0x000000, 0x000000, 0xFFFFFF, 0x000000, 0x000000, 0xFFFFFF },
+    { 0xF4F4F0, 0x111113, 0xEC3B45, 0x1E5FD9, 0xFACC15, 0, 0x47556A, 0xDCDCD6, 0x1E293B, 0xFACC15, 0xE0243A, 0x15801C, 0xC8C8C0 },
 };
 
-static u16 rgb15_of(u32 c)
+u16 rgb15_of(u32 c)
 {
     return RGB15(((c >> 16) & 255) >> 3, ((c >> 8) & 255) >> 3, (c & 255) >> 3);
 }

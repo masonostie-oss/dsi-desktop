@@ -76,7 +76,13 @@ int main(int argc, char **argv)
     }
     irqSet(IRQ_VBLANK, vbl_handler);
     irqEnable(IRQ_VBLANK);
-    if (startup_chime) sound_startup();
+    if (startup_chime == 1) {                // any of the tunes, but never the last one again
+        int t = (prof_get("tune.last") + 1 + (int)((u32)time(NULL) % (TUNE_N - 1))) % TUNE_N;
+        prof_set("tune.last", t);
+        sound_startup(t);
+    } else if (startup_chime) {
+        sound_startup(startup_chime - 2);
+    }
 
     int mode = MODE_KEYS;
     int cx = W / 2, cy = H / 2;
