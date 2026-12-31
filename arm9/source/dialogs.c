@@ -310,7 +310,7 @@ static void menu_do(int action)
         case MA_INSERT_DATE: insert_date_time(); break;
         case MA_CLEAR_NOTE:
             note_snapshot(0);
-            note_len = 0; note[0] = 0; note_scroll = 0; note_set_cursor(0);
+            note_clear();
             open_window("NOTEBOOK");
             set_status("NOTE CLEARED");
             break;

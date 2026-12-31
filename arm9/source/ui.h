@@ -69,7 +69,7 @@ void text_s(int x, int y, const char *s, u8 c, int sc);
 int  text_w(const char *s);
 void text(int x, int y, const char *s, u8 c);
 void clip_copy(char *out, size_t outsz, const char *s, int max_chars);
-u8 icon_px(const u16 *icon, int i, int j);
+const u8 *icon_dots(const u16 *icon);
 void blit_icon(const u16 *icon, int x, int y, int invert);
 
 static inline void px(int x, int y, u8 c)

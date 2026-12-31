@@ -31,7 +31,7 @@ int icon_hit(int i, int x, int y);
 void icon_open(int i);
 int shortcut_add(const char *path, int x, int y);
 void shortcut_selected(void);
-void draw_desk_icons(int cx, int cy, int sel, int trash_hot);
+void draw_desktop(int cx, int cy, int sel, int trash_hot);
 void draw_desk_drag(int cx, int cy);
 void idrag_start(int i, int cx, int cy);
 int idrag_tick(int cx, int cy, int held, int *sel);

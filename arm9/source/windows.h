@@ -49,6 +49,7 @@ int is_calc(const Window *wn);
 int is_paint(const Window *wn);
 int is_memos(const Window *wn);
 int is_xfer(const Window *wn);
+int win_hidden(int i);
 void draw_window(const Window *wn, int active);
 Window *open_window(const char *title);
 

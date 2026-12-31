@@ -177,7 +177,7 @@ void render_top(int cx, int cy, int sel)
 {
     dst = back_top;
 
-    draw_wallpaper();
+    draw_desktop(cx, cy, sel, fdrag_active && over_trash(cx, cy));
 
     rect(0, 0, W, MENU_H - 1, WHITE);
     rect(0, MENU_H - 1, W, 1, BLACK);
@@ -186,11 +186,8 @@ void render_top(int cx, int cy, int sel)
     draw_menu_clock();
     draw_link_status();
 
-    int trash_hot = fdrag_active && over_trash(cx, cy);
-    draw_desk_icons(cx, cy, sel, trash_hot);
-
     for (int i = 0; i < nwins && !gdrag_active; i++)
-        draw_window(&wins[i], i == nwins - 1);
+        if (!win_hidden(i)) draw_window(&wins[i], i == nwins - 1);
 
     draw_desk_drag(cx, cy);
     if (fdrag_active && fdrag_idx >= 0 && fdrag_idx < nents)

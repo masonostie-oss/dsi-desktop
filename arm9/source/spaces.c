@@ -223,10 +223,11 @@ static const u16 *sp_icon_of(const char *name)
 
 static void blit_icon_2x(const u16 *icon, int x, int y)
 {
+    const u8 *dot = icon_dots(icon);
     for (int j = 0; j < ICON_H; j++)
         for (int i = 0; i < ICON_W; i++)
         {
-            u8 c = icon_px(icon, i, j);
+            u8 c = dot[j * ICON_W + i];
             if (c != WHITE) rect(x + i * 2, y + j * 2, 2, 2, c);
         }
 }

@@ -10,11 +10,27 @@ u8 back_top[W * H] ALIGN(32);
 u8 back_bot[W * H] ALIGN(32);
 u8 *dst = back_top; // which buffer px() draws into
 
-void rect(int x, int y, int w, int h, u8 c)
+// Nearly everything on screen goes through here, so it runs as ARM code from
+// the fast memory. Boxes are cut to the screen once, then filled a row at a time.
+ITCM_CODE ARM_CODE void rect(int x, int y, int w, int h, u8 c)
 {
-    for (int j = 0; j < h; j++)
-        for (int i = 0; i < w; i++)
-            px(x + i, y + j, c);
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (w > W - x) w = W - x;
+    if (h > H - y) h = H - y;
+    if (w <= 0 || h <= 0) return;
+    u8 *row = dst + y * W + x;
+    u32 four = c * 0x01010101u;
+    for (; h--; row += W) {
+        u8 *p = row, *end = row + w;
+        while (((uintptr_t)p & 3) && p < end) *p++ = c;
+        for (; end - p >= 16; p += 16) {
+            u32 *q = (u32 *)p;
+            q[0] = four; q[1] = four; q[2] = four; q[3] = four;
+        }
+        for (; end - p >= 4; p += 4) *(u32 *)p = four;
+        while (p < end) *p++ = c;
+    }
 }
 
 int theme = TH_CLASSIC;
@@ -132,10 +148,25 @@ int text_w_s(const char *s, int sc)
     return n ? n * 4 * sc - sc : 0;
 }
 
+// One letter at its normal size, all of it on the screen.
+ITCM_CODE ARM_CODE static void glyph(u8 *out, const u8 *g, u8 c)
+{
+    for (int j = 0; j < FONT_ROWS; j++, out += W) {
+        int b = g[j];
+        if (b & 4) out[0] = c;
+        if (b & 2) out[1] = c;
+        if (b & 1) out[2] = c;
+    }
+}
+
 void char_s(int x, int y, char ch, u8 c, int sc)
 {
     int g = glyph_index(ch);
     if (g <= 0) return; // unknown or space
+    if (sc == 1 && x >= 0 && y >= 0 && x <= W - 3 && y <= H - FONT_ROWS) {
+        glyph(dst + y * W + x, font[g], c);
+        return;
+    }
     for (int j = 0; j < FONT_ROWS; j++)
         for (int i = 0; i < 3; i++)
             if ((font[g][j] >> (2 - i)) & 1)
@@ -191,7 +222,7 @@ static const IconAccent icon_accents[] = {
     { icon_picture, 2, 3, 3, 4, 1, GOLD },   // the sun
 };
 
-u8 icon_px(const u16 *icon, int i, int j)
+static u8 icon_colour_of(const u16 *icon, int i, int j)
 {
     int bit = (icon[j] >> (ICON_W - 1 - i)) & 1;
     if (colour_ui())
@@ -204,11 +235,29 @@ u8 icon_px(const u16 *icon, int i, int j)
     return bit ? BLACK : WHITE;
 }
 
+// The coloured dots of an icon, a row after a row. Worked out once and kept.
+const u8 *icon_dots(const u16 *icon)
+{
+    static struct { const u16 *icon; u8 mono, dot[ICON_H * ICON_W]; } kept[32];
+    static int next = 0;
+    u8 mono = !colour_ui();
+    for (int k = 0; k < 32; k++)
+        if (kept[k].icon == icon && kept[k].mono == mono) return kept[k].dot;
+    int k = next;
+    next = (next + 1) & 31;
+    kept[k].icon = icon;
+    kept[k].mono = mono;
+    for (int j = 0; j < ICON_H; j++)
+        for (int i = 0; i < ICON_W; i++) kept[k].dot[j * ICON_W + i] = icon_colour_of(icon, i, j);
+    return kept[k].dot;
+}
+
 void blit_icon(const u16 *icon, int x, int y, int invert)
 {
+    const u8 *dot = icon_dots(icon);
     for (int j = 0; j < ICON_H; j++)
         for (int i = 0; i < ICON_W; i++) {
             if (invert) px(x + i, y + j, (u8)(((icon[j] >> (ICON_W - 1 - i)) & 1) ^ 1));
-            else px(x + i, y + j, icon_px(icon, i, j));
+            else px(x + i, y + j, dot[j * ICON_W + i]);
         }
 }

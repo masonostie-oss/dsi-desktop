@@ -94,6 +94,20 @@ static int is_about(const Window *wn)    { return strcmp(wn->title, "ABOUT") == 
 int is_memos(const Window *wn)    { return strcmp(wn->title, "VOICE MEMOS") == 0; }
 int is_xfer(const Window *wn)     { return strcmp(wn->title, "FILE TRANSFER") == 0; }
 
+// Is this window, shadow and all, behind another one?
+int win_hidden(int i)
+{
+    const Window *a = &wins[i];
+    int r = a->x + a->w + 2, b = a->y + a->h + 2;
+    if (r > W) r = W;
+    if (b > H) b = H;
+    for (int k = i + 1; k < nwins; k++) {
+        const Window *f = &wins[k];
+        if (f->x <= a->x && f->y <= a->y && f->x + f->w >= r && f->y + f->h >= b) return 1;
+    }
+    return 0;
+}
+
 void draw_window(const Window *wn, int active)
 {
     int x = wn->x, y = wn->y, w = wn->w, h = wn->h;

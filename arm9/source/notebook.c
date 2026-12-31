@@ -58,8 +58,26 @@ u32 sum_of(const void *p, size_t n)
     return h;
 }
 
+// ---- where the rows of a long note start
+// Finding a row means wrapping every word before it, so the start of each
+// 32nd row is kept. An edit only forgets the rows after it.
+#define ROW_STEP 32
+static int row_mark[NOTE_MAX_DSI / ROW_STEP + 2];   // the first letter of row 0, 32, 64...
+static int row_marks = 0, row_cols = 0, row_last = -1;  // row_last: the last row, or -1
+static int note_ver = 0;                            // goes up with every edit
+
+// The note is different from letter `at` on.
+static void note_touched(int at)
+{
+    note_ver++;
+    row_last = -1;
+    // a word is looked at as far as a window is wide, so keep well clear
+    while (row_marks && row_mark[row_marks - 1] > at - 512) row_marks--;
+}
+
 static void note_is_saved(void)
 {
+    note_ver++;
     note_saved_len = note_len;
     note_saved_sum = sum_of(note, (size_t)note_len);
 }
@@ -68,7 +86,12 @@ static void note_is_saved(void)
 int note_changed(void)
 {
     if (!note_path[0]) return note_len > 0;
-    return note_len != note_saved_len || sum_of(note, (size_t)note_len) != note_saved_sum;
+    static int ver = -1, was = 0;                   // adding up 64 KB takes a while: once an edit
+    if (ver != note_ver) {
+        ver = note_ver;
+        was = note_len != note_saved_len || sum_of(note, (size_t)note_len) != note_saved_sum;
+    }
+    return was;
 }
 
 void note_set_cursor(int i)
@@ -110,6 +133,7 @@ void note_undo_do(void)
     char *t = note_load_buf;
     memcpy(t, note, note_len + 1);
     int tl = note_len, tc = note_cur;
+    note_touched(0);
     memcpy(note, note_undo, note_undo_len + 1);
     note_len = note_undo_len;
     memcpy(note_undo, t, tl + 1);
@@ -122,6 +146,7 @@ void note_undo_do(void)
 
 static void note_delete_range(int a, int b)
 {
+    note_touched(a);
     memmove(note + a, note + b, note_len - b + 1);
     note_len -= b - a;
     note_set_cursor(a);
@@ -132,6 +157,7 @@ static int note_insert(const char *t, int n)
     int a, b;
     if (note_sel(&a, &b)) note_delete_range(a, b);
     if (note_len + n > NOTE_MAX) { set_status("NOTE IS FULL"); sound_beep(); return 0; }
+    note_touched(note_cur);
     memmove(note + note_cur + n, note + note_cur, note_len - note_cur + 1);
     memcpy(note + note_cur, t, n);
     note_len += n;
@@ -199,8 +225,19 @@ void note_type(char c)
     note_follow = 1;
 }
 
+// Edit > CLEAR NOTE
+void note_clear(void)
+{
+    note_touched(0);
+    note_len = 0;
+    note[0] = 0;
+    note_scroll = 0;
+    note_set_cursor(0);
+}
+
 void note_new(void)
 {
+    note_touched(0);
     note_len = 0;
     note[0] = 0;
     note_path[0] = 0;
@@ -283,6 +320,7 @@ int note_load(const char *path)
         else if (buf[i] == '\n') lf++;
     }
     note_crlf = lf && cr == lf && pairs == lf;
+    note_touched(0);
     note_len = 0;
     for (size_t i = from; i < n; i++)
         if (!note_crlf || buf[i] != '\r') note[note_len++] = buf[i];
@@ -356,10 +394,52 @@ static void np_next(NPos *p, int cols)
     np_wrap(p, cols);
 }
 
+// Wrap the whole note once, keeping the marks and the number of rows.
+static void note_layout(int cols)
+{
+    if (cols != row_cols) { row_marks = 0; row_last = -1; row_cols = cols; }
+    if (row_last >= 0) return;
+    NPos p;
+    if (!row_marks) {
+        np_begin(&p, cols);
+        row_mark[row_marks++] = p.i;
+    } else {
+        p.i = row_mark[row_marks - 1];
+        p.row = (row_marks - 1) * ROW_STEP;
+        p.col = 0;
+    }
+    while (p.i < note_len) {
+        np_next(&p, cols);
+        if (p.row >= row_marks * ROW_STEP && p.col == 0 && row_marks < (int)(sizeof(row_mark) / sizeof(row_mark[0]))) row_mark[row_marks++] = p.i;
+    }
+    row_last = p.row;
+}
+
+// Start at the kept row before this one, or before this letter.
+static void np_near_row(NPos *p, int cols, int row)
+{
+    note_layout(cols);
+    int k = row < 0 ? 0 : row / ROW_STEP;
+    if (k >= row_marks) k = row_marks - 1;
+    p->i = row_mark[k];
+    p->row = k * ROW_STEP;
+    p->col = 0;
+}
+static void np_near_letter(NPos *p, int cols, int i)
+{
+    note_layout(cols);
+    int k = 0, end = row_marks;                     // the last mark at or before i
+    while (end - k > 1) {
+        int mid = (k + end) / 2;
+        if (row_mark[mid] <= i) k = mid; else end = mid;
+    }
+    np_near_row(p, cols, k * ROW_STEP);
+}
+
 static void note_rowcol(int idx, int cols, int *row, int *col)
 {
     NPos p;
-    np_begin(&p, cols);
+    np_near_letter(&p, cols, idx);
     while (p.i < idx && p.i < note_len) np_next(&p, cols);
     *row = p.row;
     *col = p.col;
@@ -369,7 +449,7 @@ static void note_rowcol(int idx, int cols, int *row, int *col)
 static int note_index_at(int row, int col, int cols)
 {
     NPos p;
-    np_begin(&p, cols);
+    np_near_row(&p, cols, row);
     int best = -1;
     while (1) {
         if (p.row > row) break;
@@ -393,7 +473,8 @@ static int note_line_of(int upto, int cols)
 static void notes_clamp_scroll(const Window *wn)
 {
     int rows = notes_rows(wn);
-    int last = note_line_of(note_len, notes_cols(wn));
+    note_layout(notes_cols(wn));
+    int last = row_last;
     if (note_follow) {
         int cr = note_line_of(note_cur, notes_cols(wn));
         if (note_scroll > cr) note_scroll = cr;
@@ -420,7 +501,7 @@ void draw_notes_body(const Window *wn)
     note_sel(&sa, &sb);
     int active = (wn == front_win());
     NPos p;
-    np_begin(&p, cols);
+    np_near_row(&p, cols, note_scroll);
     while (1) {
         int vr = p.row - note_scroll;
         if (vr >= rows) break;

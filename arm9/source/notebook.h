@@ -46,6 +46,7 @@ void note_type(char c);
 void note_new(void);
 int note_save(void);
 int note_changed(void);
+void note_clear(void);
 void note_open(const char *path);
 void note_ask_new(void);
 u32 sum_of(const void *p, size_t n);

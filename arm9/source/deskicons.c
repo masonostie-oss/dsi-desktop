@@ -20,6 +20,7 @@ static const Icon app_icons[NUM_APP_ICONS] = {
 };
 Icon icons[MAX_ICONS];
 int nicons = 0;
+int desk_ver = 0;                    // goes up when any icon changes
 
 #define CELL_W 42
 #define CELL_CHARS 10                // letters of a name that fit in a cell
@@ -72,6 +73,7 @@ static void icons_path(char *out, size_t n)
 
 static void icons_save(void)
 {
+    desk_ver++;
     if (!sd_ok) return;
     char p[64];
     icons_path(p, sizeof(p));
@@ -130,6 +132,7 @@ static void shortcut_remove(int i)
 
 void icons_load(void)
 {
+    desk_ver++;
     memcpy(icons, app_icons, sizeof(app_icons));
     nicons = NUM_APP_ICONS;
     if (!sd_ok) return;
@@ -305,13 +308,14 @@ static void blit_icon_clear(const u16 *bits, int x, int y, int invert, int rim)
 {
     u16 m[ICON_H + 2];
     icon_shape(bits, m);
+    const u8 *dot = icon_dots(bits);
     for (int j = 0; j < ICON_H + 2; j++) {
         u16 near = m[j] | (m[j] << 1) | (m[j] >> 1);
         u16 up = j ? m[j - 1] : 0, dn = j <= ICON_H ? m[j + 1] : 0;
         near |= up | dn;
         for (int i = 0; i < ICON_W + 2; i++) {
             if ((m[j] >> i) & 1) {
-                u8 c = icon_px(bits, i - 1, j - 1);
+                u8 c = dot[(j - 1) * ICON_W + i - 1];
                 if (invert && colour_ui()) c = c == WHITE ? HI : c == HI ? WHITE : c;
                 else if (invert) c = c == BLACK ? WHITE : BLACK;
                 px(x + i - 1, y + j - 1, c);
@@ -381,14 +385,33 @@ static void draw_icon_at(const Icon *ic, int x, int y, int selected)
     text(lx, ly, name, ink);
 }
 
-void draw_desk_icons(int cx, int cy, int sel, int trash_hot)
+static void draw_desk_icons(int sel, int trash_hot)
 {
-    if (idrag >= NUM_APP_ICONS && over_trash(cx, cy)) trash_hot = 1;
     for (int i = 0; i < nicons; i++)
         if (i != sel && i != idrag)
             draw_icon_at(&icons[i], cell_x(icons[i].cell), cell_y(icons[i].cell), i == ICON_TRASH && trash_hot);
     if (sel >= 0 && sel < nicons && (sel != idrag || !idrag_active))      // its name may cover others
         draw_icon_at(&icons[sel], cell_x(icons[sel].cell), cell_y(icons[sel].cell), 1);
+}
+
+// The wallpaper with every icon on it. It only changes when an icon does, so
+// a picture of it is kept and the usual redraw is one copy.
+void draw_desktop(int cx, int cy, int sel, int trash_hot)
+{
+    static u8 *kept = NULL;
+    static int was[6];
+    if (idrag >= NUM_APP_ICONS && over_trash(cx, cy)) trash_hot = 1;
+    int now[6] = { desk_ver, sel, idrag, idrag_active, trash_hot, 1 };
+    if (kept && wall_cache_ok && !memcmp(now, was, sizeof(now))) {
+        memcpy(dst, kept, W * H);
+        return;
+    }
+    draw_wallpaper();
+    draw_desk_icons(sel, trash_hot);
+    if (!kept) kept = malloc(W * H);
+    if (!kept) return;                       // short of memory: drawn each time
+    memcpy(kept, dst, W * H);
+    memcpy(was, now, sizeof(was));
 }
 
 int icon_hit(int i, int x, int y)

@@ -25,19 +25,32 @@ static int at_root(void)
     return colon[1] == 0 || (colon[1] == '/' && colon[2] == 0);
 }
 
-static void add_ent(const char *name, int dir)
+// The size comes with the name in BlocksDS's folder list. Asking for each
+// file by name instead makes the card search the whole folder every time.
+static u32 listed_size(const struct dirent *e)
+{
+#ifdef __arm__
+    return (u32)((const struct libnds_dirent *)e)->file_size;
+#else
+    struct stat st;                          // the PC test
+    return stat(e->d_name, &st) == 0 ? (u32)st.st_size : 0;
+#endif
+}
+
+static u32 file_time(const char *name)
+{
+    struct stat st;
+    return stat(name, &st) == 0 ? (u32)st.st_mtime : 0;
+}
+
+static void add_ent(const char *name, int dir, u32 size)
 {
     if (nents >= MAX_ENTS) return;
     if (strlen(name) > NAME_MAX_LEN - 1) return; // can't hold it, so don't show a wrong name
     strcpy(ents[nents].name, name);
     ents[nents].dir = (u8)dir;
-    ents[nents].size = 0;
-    ents[nents].mtime = 0;
-    struct stat st;
-    if (strcmp(name, "..") && stat(name, &st) == 0) {
-        ents[nents].size = (u32)st.st_size;
-        ents[nents].mtime = (u32)st.st_mtime;
-    }
+    ents[nents].size = size;
+    ents[nents].mtime = fsort == 2 && strcmp(name, "..") ? file_time(name) : 0;    // only asked for when needed
     nents++;
 }
 
@@ -88,6 +101,42 @@ void load_dir(void)
     fdrag_follow();
 }
 
+// Folders stay first; each group is sorted the chosen way. A list of numbers
+// is sorted, and the entries then move once each: they are 268 bytes.
+static int ent_order(const void *a, const void *b)
+{
+    int i = *(const u16 *)a, j = *(const u16 *)b, c = 0;
+    const Ent *x = &ents[i], *y = &ents[j];
+    if (x->dir != y->dir) return y->dir - x->dir;
+    if (fsort == 1) c = (x->size < y->size) - (x->size > y->size);
+    else if (fsort == 2) c = (x->mtime < y->mtime) - (x->mtime > y->mtime);
+    else c = strcasecmp(x->name, y->name);
+    return c ? c : i - j;
+}
+
+static void sort_ents(int first)
+{
+    int n = nents - first;
+    u16 *order = n > 1 ? malloc((size_t)n * sizeof(u16)) : NULL;
+    if (!order) return;
+    for (int i = 0; i < n; i++) order[i] = (u16)(first + i);
+    qsort(order, (size_t)n, sizeof(u16), ent_order);
+    for (int i = 0; i < n; i++) {            // follow each ring of moves round
+        if (order[i] == first + i) continue;
+        Ent t = ents[first + i];
+        int at = i;
+        while (order[at] != first + i) {
+            int from = order[at] - first;
+            ents[first + at] = ents[first + from];
+            order[at] = (u16)(first + at);
+            at = from;
+        }
+        ents[first + at] = t;
+        order[at] = (u16)(first + at);
+    }
+    free(order);
+}
+
 // Returns 1 when a cut-short save (*.new) is among the files.
 static int read_dir(void)
 {
@@ -100,45 +149,33 @@ static int read_dir(void)
         strcpy(cwd_str, "?");
 
     if (!at_root())
-        add_ent("..", 1);
+        add_ent("..", 1, 0);
 
     DIR *d = opendir(".");
     if (!d) return 0;
 
-    // pass 0: folders first, pass 1: files
-    for (int pass = 0; pass < 2; pass++) {
-        rewinddir(d);
+    // One reading finds everything. Only a folder with more than fits is read
+    // again, folders first, so none of those are left out.
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass == 1) {
+            if (nents < MAX_ENTS) break;
+            nents = at_root() ? 0 : 1;
+        }
+        if (pass) rewinddir(d);
         struct dirent *e;
         while ((e = readdir(d)) != NULL) {
             music_keepalive();
             if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
                 continue;
             int is_dir = (e->d_type == DT_DIR);
-            if (is_dir == (pass == 0))
-                add_ent(e->d_name, is_dir);
-            if (pass && !is_dir && is_cut_short(e->d_name)) cut_short = 1;
+            if (pass == 0 || is_dir == (pass == 1))
+                add_ent(e->d_name, is_dir, is_dir ? 0 : listed_size(e));
+            if (!is_dir && is_cut_short(e->d_name)) cut_short = 1;
         }
     }
     closedir(d);
 
-    // folders stay first; each group is sorted the chosen way
-    int first = (nents && !strcmp(ents[0].name, "..")) ? 1 : 0;
-    for (int i = first + 1; i < nents; i++) {          // insertion sort: lists are short
-        Ent t = ents[i];
-        int j = i;
-        while (j > first) {
-            Ent *e = &ents[j - 1];
-            int before;
-            if (e->dir != t.dir) before = t.dir > e->dir;
-            else if (fsort == 1) before = t.size > e->size;
-            else if (fsort == 2) before = t.mtime > e->mtime;
-            else before = strcasecmp(t.name, e->name) < 0;
-            if (!before) break;
-            ents[j] = ents[j - 1];
-            j--;
-        }
-        ents[j] = t;
-    }
+    sort_ents(nents && !strcmp(ents[0].name, "..") ? 1 : 0);
     return cut_short;
 }
 
@@ -290,8 +327,8 @@ void get_info(void)
     snprintf(dlg_info[1], sizeof(dlg_info[1]), "KIND: %s", kind);
     if (e->dir) snprintf(dlg_info[2], sizeof(dlg_info[2]), "SIZE: -");
     else snprintf(dlg_info[2], sizeof(dlg_info[2]), "SIZE: %lu BYTES", (unsigned long)e->size);
-    time_t tt = (time_t)e->mtime;
-    struct tm *g = e->mtime ? gmtime(&tt) : NULL;
+    time_t tt = (time_t)file_time(e->name);
+    struct tm *g = tt ? gmtime(&tt) : NULL;
     if (g) snprintf(dlg_info[3], sizeof(dlg_info[3]), "CHANGED: %04d-%02d-%02d %02d:%02d", g->tm_year + 1900,
                     g->tm_mon + 1, g->tm_mday, g->tm_hour, g->tm_min);
     else snprintf(dlg_info[3], sizeof(dlg_info[3]), "CHANGED: ?");
