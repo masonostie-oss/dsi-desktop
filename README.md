@@ -86,11 +86,11 @@ The desktop keeps its own files in `sd:/_nds/` (settings in `dsi-desktop.cfg`, P
 
 ## Building
 
-1. Install [BlocksDS](https://blocksds.github.io/docs/) (the Wonderful Toolchain, or the `skylyrac/blocksds` Docker image).
+1. Install [BlocksDS](https://blocksds.github.io/docs/) 2.1.0 or newer (the Wonderful Toolchain, or the `skylyrac/blocksds` Docker image).
 2. Run `make` in the repository. This builds the ARM7 and ARM9 programs and the small launcher, and makes `dsi-desktop.nds`.
 3. Test in [melonDS](https://melonds.kuribo64.net/) set up as a DSi, or on hardware.
 
-With Docker: `docker run --rm -v $PWD:/work -w /work skylyrac/blocksds:slim-latest make`
+With Docker: `docker run --rm -v $PWD:/work -w /work skylyrac/blocksds:slim-v2.1.0 make`
 
 ## Project layout
 

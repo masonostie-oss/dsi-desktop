@@ -112,6 +112,9 @@ int main(int argc, char *argv[])
     irqInit();
     fifoInit();
 
+    // The clock below, sleep() and Wi-Fi all count time with this
+    systemCounterSetup();
+
     installSoundFIFO();
     installSystemFIFO(); // Sleep mode, storage, firmware...
     if (isDSiMode())
@@ -119,8 +122,6 @@ int main(int argc, char *argv[])
     installWifiFIFO();   // the Web app and internet clock
     fifoSetValue32Handler(IPC_CH, ipc_handler, NULL);
     fifoSetDatamsgHandler(TIME_CH, time_handler, NULL);
-    if (isDSiMode())
-        installCameraFIFO();
 
     // Initialize Maxmod. It uses timer 0 internally.
     mmInstall(FIFO_MAXMOD);
@@ -129,11 +130,11 @@ int main(int argc, char *argv[])
     // console is pressed. It has no effect in a DS.
     setPowerButtonCB(power_button_callback);
 
-    // Read current date from the RTC and setup an interrupt to update the time
-    // regularly. The interrupt simply adds one second every time, it doesn't
-    // read the date. Reading the RTC is very slow, so it's a bad idea to do it
+    // Read current date from the RTC and setup a task to update the time
+    // regularly. The task simply adds one second every time, it doesn't read
+    // the date. Reading the RTC is very slow, so it's a bad idea to do it
     // frequently.
-    initClockIRQTimer(LIBNDS_DEFAULT_TIMER_RTC);
+    initClockIRQSystemTask();
 
     // Now that the FIFO is setup we can start sending input data to the ARM9.
     irqSet(IRQ_VBLANK, vblank_handler);
