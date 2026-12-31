@@ -143,6 +143,11 @@ void paint_track(const Window *wn, int cx, int cy, int drawing)
     paint_track_xy(cx - (wn->x + PT_CX), cy - (wn->y + PT_CY), drawing);
 }
 
+int paint_on_canvas(const Window *wn, int cx, int cy)
+{
+    return in_rect(cx, cy, wn->x + PT_CX, wn->y + PT_CY, PAINT_W, PAINT_H);
+}
+
 void set_paint_msg(const char *s)
 {
     clip_copy(paint_msg, sizeof(paint_msg), s, (int)sizeof(paint_msg) - 1);
@@ -326,7 +331,7 @@ void click_paint(Window *wn, int cx, int cy)
 int paint_on_pad(int mode)
 {
     Window *fw = front_win();
-    return mode == MODE_PAD && fw && is_paint(fw) && !confirm_open;
+    return mode == MODE_PAD && fw && is_paint(fw) && !confirm_open && !dlg_kind;
 }
 
 // big buttons: x, y, w for each action

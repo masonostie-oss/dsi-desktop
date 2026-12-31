@@ -22,7 +22,7 @@ u32 sim_reg; vu16 sim_vcount; OamState oamMain;
 PERSONAL_DATA sim_personal = { 4, 3, 14, { 'S','A','M' }, 3 };
 static u16 vram_a[256 * 256], vram_c[256 * 256], spr[128];
 static int sx, sy, shide = 1, bmp16;
-static u32 held, prev, touch_x, touch_y;
+static u32 held, prev, touch_x, touch_y; static int finger;
 static long nframe;
 static time_t now0 = 1798730820;    // Thu Dec 31 2026, 3:27 PM
 static int dsimode = 1, writes_fail_after = -1;
@@ -78,6 +78,8 @@ static void next_line(void)
         snprintf(sarg, sizeof sarg, "%s", r);
         if (sscanf(r, "%d %d %d", &a1, &a2, &a3) < 1) { char w[64]; sscanf(r, "%63s %d", w, &a1); }
         if (!strcmp(cmd, "shot")) { shot(sarg); continue; }
+        if (!strcmp(cmd, "finger")) { finger = 1; touch_x = a1; touch_y = a2; continue; }   // stays down
+        if (!strcmp(cmd, "lift")) { finger = 0; continue; }
         if (!strcmp(cmd, "fail_writes")) { writes_fail_after = a1; continue; }
         break;
     }
@@ -98,7 +100,7 @@ static void run_script(void)
     else die("unknown command");
 }
 static u32 rpt; static int rptn;
-void scanKeys(void) { prev = held; if (nframe > 400000) die("too long"); run_script(); if (held != prev) rptn = 0; else rptn++;
+void scanKeys(void) { prev = held; if (nframe > 400000) die("too long"); run_script(); if (finger) held |= KEY_TOUCH; if (held != prev) rptn = 0; else rptn++;
     rpt = (held & ~prev) | (held && rptn >= 20 && (rptn - 20) % 4 == 0 ? held : 0); }
 u32 keysHeld(void) { return held; } u32 keysDown(void) { return held & ~prev; }
 u32 keysUp(void) { return prev & ~held; } u32 keysDownRepeat(void) { return rpt; }

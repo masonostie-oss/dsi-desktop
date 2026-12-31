@@ -4,6 +4,9 @@
 
 #include "desktop.h"
 
+// What a finger on the bottom screen is touching: a tab's page or Paint's canvas.
+static int touch_surface(int mode) { return paint_on_pad(mode) ? 100 : mode; }
+
 static int launch_wait = 0;   // frames to wait so "LAUNCHING" is seen
 static void launch_soon(void)
 {
@@ -87,7 +90,8 @@ int main(int argc, char **argv)
     int mode = MODE_KEYS;
     int cx = W / 2, cy = H / 2;
     int sel = -1;
-    int touch_started_in_tabs = 0;
+    int touch_started_in_tabs = 0, touch_on = 0;
+    int pen_on = 0;            // this press began on Paint's canvas
     int held_key = -1, held_frames = 0;
 
     // Redraw a screen only when something on it may have changed. Nothing
@@ -249,6 +253,7 @@ int main(int argc, char **argv)
 
             if (down & KEY_TOUCH) {
                 touch_started_in_tabs = (t.py < TAB_H);
+                touch_on = touch_surface(mode);
                 if (touch_started_in_tabs) {
                     mode = t.px * NTABS / W;
                     if (mode >= NTABS) mode = NTABS - 1;
@@ -256,7 +261,9 @@ int main(int argc, char **argv)
                 }
             }
 
-            if (!touch_started_in_tabs) {
+            // A finger that was down when the screen under it changed (Paint just
+            // opened, a box came up) does nothing more until it is lifted.
+            if (!touch_started_in_tabs && touch_on == touch_surface(mode)) {
                 if (paint_on_pad(mode)) {
                     paint_pad_touch(t.px, t.py, (down & KEY_TOUCH) != 0);
                     pad_painting = 1;
@@ -349,8 +356,14 @@ int main(int argc, char **argv)
         // ---- click: L or A (A is skipped when it just stopped an alarm or
         // answered PopPol)
         u32 click_down = down & (a_used ? KEY_L : CLICK_KEYS);
-        if (click_down)
+        if (click_down) {
+            // the click that opens Paint, or a box or menu over it, isn't a stroke
+            Window *pw = front_win();
+            pen_on = pw && is_paint(pw) && menu_open < 0 && !confirm_open && !dlg_kind &&
+                     win_at(cx, cy) == nwins - 1 && paint_on_canvas(pw, cx, cy);
             click(cx, cy, &sel);
+        }
+        if (!(held & CLICK_KEYS)) pen_on = 0;
 
         // ---- painting: hold L, or draw with the stylus in PAD mode
         int painting = 0;
@@ -360,7 +373,7 @@ int main(int argc, char **argv)
                 painting = 1;                  // the stroke is handled above
             } else if (pw && is_paint(pw) && !dragging && menu_open < 0 && !confirm_open && !dlg_kind &&
                 win_at(cx, cy) == nwins - 1) {
-                int pen = (held & CLICK_KEYS) != 0;
+                int pen = pen_on;
                 paint_track(pw, cx, cy, pen);
                 painting = pen;
             } else if (pw && is_paint(pw)) {
