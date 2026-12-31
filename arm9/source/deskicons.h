@@ -27,6 +27,7 @@ extern int gdrag_active;
 void icons_load(void);
 void icons_clean_up(void);
 void icons_follow(const char *from, const char *to);
+int icon_spot(const char *app, int *x, int *y);
 int icon_hit(int i, int x, int y);
 void icon_open(int i);
 int shortcut_add(const char *path, int x, int y);

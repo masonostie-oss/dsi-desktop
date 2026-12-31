@@ -34,6 +34,7 @@ int main(int argc, char **argv)
     vramSetBankC(VRAM_C_SUB_BG);
     int bg_bot = bgInitSub(3, BgType_Bmp8, BgSize_B8_256x256, 0, 0);
     u8 *fb_bot = (u8 *)bgGetGfxPtr(bg_bot);
+    screen_bot = fb_bot;
     theme_apply();
 
     sd_ok = fatInitDefault();
@@ -169,7 +170,7 @@ int main(int argc, char **argv)
                 int r = apps[i]->tick();
                 if (r == 2 || (r && find_win(apps[i]->title) >= 0)) redraw_top = 1;
             }
-        if (tip_tick()) redraw_top = 1;
+        if (tip_tick() || zoom_running()) redraw_top = 1;
         if (ring_kind != RING_NONE) {
             if (down & KEY_A) { ring_stop(0); a_used = 1; }
             if ((frame & 7) == 0) redraw_top = 1;      // wobble the clock icon
@@ -377,6 +378,10 @@ int main(int argc, char **argv)
         prev_cy = cy;
         prev_pressed = pressed_key;
 
+        static int was_shut = 0;
+        if (lid_is_shut()) redraw_top = redraw_bot = 0;     // nobody can see it
+        else if (was_shut) redraw_top = redraw_bot = 1;
+        was_shut = lid_is_shut();
         if (shot_pending) redraw_top = redraw_bot = 1;
         if (redraw_top) {
             render_top(cx, cy, sel);

@@ -42,6 +42,7 @@ void note_copy_sel(int cut);
 void note_paste(void);
 void note_select_all(void);
 void note_move(int key, int extend);
+int note_find(const char *what);
 void note_type(char c);
 void note_new(void);
 int note_save(void);

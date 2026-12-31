@@ -612,6 +612,57 @@ void click_notes(Window *wn, int cx, int cy)
     }
 }
 
+// ---- EDIT > FIND
+// Looks from the cursor on, then from the top, and selects what it finds.
+// Capitals don't matter. 1 = found, 2 = found from the top again, 0 = no.
+int note_find(const char *what)
+{
+    int n = (int)strlen(what), a, b;
+    int from = note_sel(&a, &b) ? a + 1 : note_cur, last = note_len - n;
+    for (int turn = 0; turn < 2; turn++) {
+        int i = turn ? 0 : from, end = turn ? (from - 1 < last ? from - 1 : last) : last;
+        for (; i <= end; i++) {
+            if (tolower((u8)note[i]) != tolower((u8)what[0]) || strncasecmp(note + i, what, (size_t)n)) continue;
+            note_set_cursor(i + n);
+            note_anchor = i;
+            note_edit_kind = 0;
+            return turn + 1;
+        }
+    }
+    return 0;
+}
+
+// FILE > WORD COUNT, of the selection too.
+static void count_words(int i, int end, int *words, int *letters)
+{
+    int in = 0;
+    *words = *letters = 0;
+    for (; i < end; i++) {
+        if (note_nowidth(i)) continue;
+        int space = note[i] == ' ' || note[i] == '\n' || note[i] == '\t';
+        if (!space && !in) (*words)++;
+        in = !space;
+        if (note[i] != '\n') (*letters)++;
+    }
+}
+
+static void menu_count(void)
+{
+    int w, l, a, b, lines = note_len > 0;
+    for (int i = 0; i < note_len - 1; i++) lines += note[i] == '\n';
+    memset(dlg_info, 0, sizeof(dlg_info));
+    clip_copy(dlg_info[0], sizeof(dlg_info[0]), note_path[0] ? file_name_of(note_path) : "A NEW NOTE", (DLG_W - 20) / 4);
+    count_words(0, note_len, &w, &l);
+    snprintf(dlg_info[1], sizeof(dlg_info[1]), "%d WORD%s", w, w == 1 ? "" : "S");
+    snprintf(dlg_info[2], sizeof(dlg_info[2]), "%d LETTER%s, WITH THE SPACES", l, l == 1 ? "" : "S");
+    snprintf(dlg_info[3], sizeof(dlg_info[3]), "%d LINE%s", lines, lines == 1 ? "" : "S");
+    if (note_sel(&a, &b)) {
+        count_words(a, b, &w, &l);
+        snprintf(dlg_info[4], sizeof(dlg_info[4]), "SELECTED: %d WORD%s", w, w == 1 ? "" : "S");
+    }
+    dlg_kind = DLGK_INFO;
+}
+
 // ---- the app
 static void menu_open_note(void)  { open_folder("Documents", "DOUBLE-CLICK A NOTE"); }
 static void menu_save(void)       { note_save(); }
@@ -641,9 +692,11 @@ static int notes_front(Window *wn, const Pointing *p)
 const App app_notebook = {
     .title = "NOTEBOOK", .icon = icon_notes, .w = 150, .h = 100, .space = 2,
     .file = { { "NEW NOTE", note_ask_new }, { "OPEN NOTE...", menu_open_note }, { "SAVE NOTE", menu_save },
-              { "SAVE AS NEW", menu_save_new }, { "RENAME NOTE...", rename_note }, { "CLOSE WINDOW", close_front } },
+              { "SAVE AS NEW", menu_save_new }, { "RENAME NOTE...", rename_note }, { "WORD COUNT", menu_count },
+              { "CLOSE WINDOW", close_front } },
     .edit = { { "UNDO", note_undo_do }, { "CUT", menu_cut }, { "COPY", menu_copy }, { "PASTE", note_paste },
-              { "SELECT ALL", note_select_all }, { "INSERT DATE AND TIME", insert_date_time },
+              { "SELECT ALL", note_select_all }, { "FIND...", ask_find }, { "FIND NEXT", find_next },
+              { "INSERT DATE AND TIME", insert_date_time },
               { "CLEAR NOTE", menu_clear } },
     .draw = draw_notes_body, .click = click_notes, .type = notes_type, .arrow = note_move,
     .scroll = notes_scroll, .front = notes_front,

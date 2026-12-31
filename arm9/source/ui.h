@@ -41,6 +41,7 @@ enum { TH_CLASSIC, TH_RETRO, TH_CYBER, TH_MONO, TH_OSTIE, TH_N };
 
 extern u8 back_top[49152];
 extern u8 back_bot[49152];
+extern u8 *screen_bot;                 // what the bottom screen shows
 extern u8 *dst;
 extern int theme;
 extern int btn_lights;

@@ -26,6 +26,7 @@ static int cam_msg_until = 0;
 #define ALB_MAX 128
 static char (*alb_names)[40] = NULL;
 static int alb_n = 0, alb_i = 0;
+static int alb_sure = 0;               // TRASH was pressed once: until when a second press counts
 static char alb_dir[PATH_LEN] = "";           // "" = <card>/Pictures
 static char alb_want[40] = "";                // show this one first
 
@@ -200,6 +201,17 @@ static void cam_switch(void)
     cam_apply_mirror(0);
 }
 
+// SAVING... has to be on the screen before the photo is written, because
+// nothing else is drawn until it is.
+static void cam_saving(void)
+{
+    cam_say("SAVING...");
+    render_cam_bottom();
+    DC_FlushRange(back_bot, W * H);
+    swiWaitForVBlank();
+    dmaCopy(back_bot, screen_bot, W * H);
+}
+
 // Take a 640 x 480 photo and save it. The top screen shows it while saving.
 static void cam_snap(void)
 {
@@ -239,6 +251,7 @@ static void cam_snap(void)
     cameraStopTransfer();
     DC_InvalidateRange(yuv, 640 * 480 * 2);
     sound_tick();
+    cam_saving();
 
     FILE *f = fopen(path, "wb");
     if (!f) {
@@ -307,7 +320,7 @@ static void cam_apply_mirror(int showing_photo)
     REG_BG3X = m ? (W - 1) << 8 : 0;
 }
 
-static int cam_nbuttons(void) { return cam_view == 0 ? 5 : 3; }
+static int cam_nbuttons(void) { return cam_view == 0 ? 5 : 4; }
 
 static const char *cam_label(int i)
 {
@@ -324,7 +337,7 @@ static const char *cam_label(int i)
         }
     }
     static const char *l[3] = { "< PREV", "NEXT >", "WALLPAPER" };
-    return l[i];
+    return i < 3 ? l[i] : frame < alb_sure ? "REALLY?" : "TRASH";
 }
 
 static void cam_button_rect(int i, int *bx, int *by, int *bw, int *bh)
@@ -334,11 +347,11 @@ static void cam_button_rect(int i, int *bx, int *by, int *bw, int *bh)
         *bx = 166; *bw = 82; *bh = 22; *by = CB_Y + (i - 1) * 26;
         return;
     }
-    static const int xs[3] = { 8, 132, 8 }, ws[3] = { 116, 116, 240 };
+    static const int xs[4] = { 8, 132, 8, 132 };
     *bx = xs[i];
-    *bw = ws[i];
-    *by = i == 2 ? CB_Y + CB_H + 6 : CB_Y;
-    *bh = i == 2 ? 24 : CB_H;
+    *bw = 116;
+    *by = i >= 2 ? CB_Y + CB_H + 6 : CB_Y;
+    *bh = i >= 2 ? 24 : CB_H;
 }
 
 void render_cam_bottom(void)
@@ -380,7 +393,7 @@ void render_cam_bottom(void)
         text(8, hy, "A, L OR R: SNAP   X: SWITCH CAMERA", BLACK);
         text(8, hy + 9, "Y: ALBUM     B: BACK TO THE DESKTOP", BLACK);
     } else {
-        text(8, hy, "LEFT / RIGHT: OTHER PICTURES", BLACK);
+        text(8, hy, "LEFT / RIGHT: OTHER PICTURES   X: TRASH", BLACK);
         text(8, hy + 9, "Y: CAMERA     B: BACK TO THE DESKTOP", BLACK);
     }
     if (frame < cam_msg_until) {
@@ -399,8 +412,33 @@ static void cam_shutter(void)
     cam_snap();
 }
 
+// Put the picture that shows in the Trash. The first press only asks.
+static void alb_trash(void)
+{
+    if (frame >= alb_sure) {
+        alb_sure = frame + 180;
+        cam_say("PRESS IT AGAIN TO PUT THIS IN THE TRASH");
+        return;
+    }
+    alb_sure = 0;
+    char d[PATH_LEN], p[PATH_LEN + 48];
+    alb_dir_path(d, sizeof(d));
+    snprintf(p, sizeof(p), "%s/%s", d, alb_names[alb_i]);
+    const char *busy = file_busy(p);
+    if (busy || !trash_move(p)) { cam_say(busy ? busy : "COULDN'T MOVE IT"); sound_beep(); return; }
+    sound_trash();
+    if (find_win("DRIVES") >= 0) load_dir();
+    if (find_win("TRASH") >= 0) trash_scan();
+    alb_scan();
+    if (alb_i >= alb_n) alb_i = alb_n - 1;
+    if (alb_i < 0) alb_i = 0;
+    alb_show();
+    cam_say("IT'S IN THE TRASH: PUT BACK UNDOES IT");
+}
+
 static void cam_action(int i)
 {
+    if (cam_view == 1 && i != 3) alb_sure = 0;
     if (cam_view == 0) {
         if (i == 0) cam_shutter();
         else if (i == 1) cam_switch();
@@ -410,6 +448,7 @@ static void cam_action(int i)
     } else if (alb_n) {
         if (i == 0) { alb_i = (alb_i + alb_n - 1) % alb_n; alb_show(); }
         else if (i == 1) { alb_i = (alb_i + 1) % alb_n; alb_show(); }
+        else if (i == 3) alb_trash();
         else if (alb_dir[0]) {
             cam_say("ONLY PICTURES CAN BE WALLPAPER");
         } else {
@@ -458,6 +497,8 @@ int cam_frame(u32 down, int tx, int ty)
         if (down & KEY_LEFT) { cam_action(0); changed = 1; }
         if (down & KEY_RIGHT) { cam_action(1); changed = 1; }
         if (down & KEY_A) { cam_action(2); changed = 1; }
+        if (down & KEY_X) { cam_action(3); changed = 1; }
+        if (frame == alb_sure) changed = 1;
     }
     if (frame == cam_msg_until) changed = 1;
     return changed;

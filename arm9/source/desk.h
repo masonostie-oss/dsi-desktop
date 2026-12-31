@@ -9,7 +9,7 @@
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "1.2 TEST 6"
+#define BUILD_TAG "1.2 TEST 7"
 
 #define BATT_W 15   // menu-bar battery, with its nub
 
@@ -45,7 +45,9 @@ void cursor_init(void);
 void cursor_place(int cx, int cy, int show);
 void render_top(int cx, int cy, int sel);
 extern int click_raised;
+extern int click_px, click_py, click_at;
 void click(int cx, int cy, int *sel);
 int power_tick(u32 held, u32 down);
+int lid_is_shut(void);
 
 #endif // DESK_H__

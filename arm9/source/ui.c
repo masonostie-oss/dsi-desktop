@@ -8,6 +8,7 @@
 
 u8 back_top[W * H] ALIGN(32);
 u8 back_bot[W * H] ALIGN(32);
+u8 *screen_bot;
 u8 *dst = back_top; // which buffer px() draws into
 
 // Nearly everything on screen goes through here, so it runs as ARM code from

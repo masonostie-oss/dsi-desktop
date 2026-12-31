@@ -95,6 +95,9 @@ int trash_move(const char *path)
     mkdir(td, 0777);
     free_name(to, sizeof(to), td, file_name_of(path));
     if (rename(path, to) != 0) return 0;
+    // the open note or drawing (or the folder it's in) went: it's unsaved now
+    if (path_under(note_path, path)) note_path[0] = 0;
+    if (path_under(paint_file, path)) paint_file[0] = 0;
     safe_drop(path);                     // a cut-short save of it goes too, or it would come back
     snprintf(trash_last, sizeof(trash_last), "%s", to);
     snprintf(idx, sizeof(idx), "%s/.where.txt", td);
@@ -115,10 +118,6 @@ void ask_delete(int idx)
     if (!trash_move(path)) { set_finder_msg("COULDN'T MOVE IT TO THE TRASH"); sound_beep(); return; }
     du_set(DU_TRASH, path, trash_last);
     sound_trash();
-    // the open note or drawing (or the folder it's in) went: it's unsaved now
-    size_t pl = strlen(path);
-    if (note_path[0] && !strncmp(note_path, path, pl) && (!note_path[pl] || note_path[pl] == '/')) note_path[0] = 0;
-    if (paint_file[0] && !strncmp(paint_file, path, pl) && (!paint_file[pl] || paint_file[pl] == '/')) paint_file[0] = 0;
     int keep = fscroll;
     load_dir();
     fscroll = keep;

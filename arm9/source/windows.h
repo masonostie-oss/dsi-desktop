@@ -39,7 +39,8 @@ void draw_arrow_box(int bx, int by, int up);
 void draw_button(int x, int y, int w, const char *label);
 const char *file_name_of(const char *path);
 int win_hidden(int i);
-void draw_window(const Window *wn, int active);
+void draw_windows(void);
+int zoom_running(void);
 Window *open_window(const char *title);
 
 #endif // WINDOWS_H__

@@ -13,6 +13,10 @@
 
 void before_losing(int what, void (*go)(void));
 void save_yes(void);
+void ask_first(const char *title, const char *what, const char *more, const char *yes, void (*go)(void));
+void ask_find(void);
+void find_next(void);
+void find_type(char c);
 void ask_password(const char *ssid);
 void pw_type(char c);
 void ask_rename(const char *path);

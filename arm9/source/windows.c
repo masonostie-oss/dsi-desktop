@@ -37,8 +37,6 @@ void close_win(int i)
     nwins--;
 }
 
-void close_front(void) { if (nwins) close_win(nwins - 1); }
-
 // Topmost window under (x, y), or -1.
 int win_at(int x, int y)
 {
@@ -93,7 +91,7 @@ int win_hidden(int i)
     return 0;
 }
 
-void draw_window(const Window *wn, int active)
+static void draw_window(const Window *wn, int active)
 {
     int x = wn->x, y = wn->y, w = wn->w, h = wn->h;
 
@@ -135,6 +133,57 @@ void draw_window(const Window *wn, int active)
     }
 
     wn->app->draw(wn);
+}
+
+// ---- the outline that grows out of an icon when a window opens, and shrinks
+// back when it closes, like the old Mac's
+#define ZOOM_T 9
+static int zoom_from = -1000, zoom_in;       // zoom_in: opening
+static int zs_x, zs_y, zb_x, zb_y, zb_w, zb_h;       // the small end, and the window that closed
+
+static void zoom_start(const Window *wn, int opening)
+{
+    if (!icon_spot(wn->title, &zs_x, &zs_y)) { zs_x = wn->x + wn->w / 2; zs_y = wn->y + wn->h / 2; }
+    if (opening && frame - click_at < 3) { zs_x = click_px; zs_y = click_py; }
+    zoom_in = opening;
+    zoom_from = frame;
+    zb_x = wn->x; zb_y = wn->y; zb_w = wn->w; zb_h = wn->h;
+}
+
+// 1 while there is something to draw, and once more to take the last one away.
+int zoom_running(void) { return frame - zoom_from <= ZOOM_T; }
+static int zoom_hides_front(void) { return zoom_in && frame - zoom_from < ZOOM_T; }
+
+static void draw_zoom(void)
+{
+    int age = frame - zoom_from;
+    if (age < 0 || age >= ZOOM_T) return;
+    const Window *f = front_win();
+    if (zoom_in && f) { zb_x = f->x; zb_y = f->y; zb_w = f->w; zb_h = f->h; }
+    for (int k = 0; k < 3; k++) {                        // three at a time, one inside the other
+        int t = age - k + 1;
+        if (t < 0 || t > ZOOM_T) continue;
+        if (!zoom_in) t = ZOOM_T - t;
+        int w = 12 + (zb_w - 12) * t / ZOOM_T, h = 8 + (zb_h - 8) * t / ZOOM_T;
+        int x = zs_x - 6 + (zb_x - zs_x + 6) * t / ZOOM_T, y = zs_y - 4 + (zb_y - zs_y + 4) * t / ZOOM_T;
+        frame_rect(x + 1, y + 1, w - 2, h - 2, WHITE);
+        frame_rect(x, y, w, h, BLACK);
+    }
+}
+
+void draw_windows(void)
+{
+    int hide = zoom_hides_front();
+    for (int i = 0; i < nwins - hide; i++)
+        if (hide || !win_hidden(i)) draw_window(&wins[i], i == nwins - 1);
+    draw_zoom();
+}
+
+void close_front(void)
+{
+    if (!nwins) return;
+    zoom_start(front_win(), 0);
+    close_win(nwins - 1);
 }
 
 // A new window goes a little down and right of the others, in the first of
@@ -189,5 +238,6 @@ Window *open_window(const char *title)
     int sw = wn->w < W - 4 ? 2 : 0, sh = wn->h < H - MENU_H - 4 ? 2 : 0;      // the shadow shows too
     if (wn->x + wn->w + sw > W) wn->x = W - wn->w - sw;
     if (wn->y + wn->h + sh > H) wn->y = H - wn->h - sh;
+    zoom_start(wn, 1);
     return wn;
 }

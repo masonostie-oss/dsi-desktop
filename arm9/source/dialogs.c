@@ -175,6 +175,63 @@ void save_yes(void)
     save_next();
 }
 
+// ---- a question with one way forward: "Remove this bookmark?"
+static const char *ask_title, *ask_yes;
+static void (*ask_go)(void);
+
+void ask_first(const char *title, const char *what, const char *more, const char *yes, void (*go)(void))
+{
+    ask_title = title;
+    ask_yes = yes;
+    ask_go = go;
+    clip_copy(dlg_info[0], sizeof(dlg_info[0]), what, (DLG_W - 20) / 4);
+    clip_copy(dlg_info[1], sizeof(dlg_info[1]), more, (DLG_W - 20) / 4);
+    dlg_kind = DLGK_ASK;
+}
+
+// ---- Notebook's EDIT > FIND
+static char find_text[33];
+static int find_old;                 // still the last search: typing starts a new one
+
+void ask_find(void)
+{
+    dlg_info[0][0] = 0;
+    find_old = 1;
+    dlg_kind = DLGK_FIND;
+}
+
+static void do_find(void)
+{
+    if (!find_text[0]) { sound_beep(); return; }
+    int r = note_find(find_text);
+    if (!r) {
+        snprintf(dlg_info[0], sizeof(dlg_info[0]), "IT ISN'T IN THIS NOTE.");
+        dlg_kind = DLGK_FIND;
+        sound_beep();
+        return;
+    }
+    dlg_kind = DLGK_NONE;
+    open_window("NOTEBOOK");
+    set_status(r == 2 ? "FOUND, BACK AT THE TOP" : "FOUND");
+}
+
+void find_next(void)
+{
+    if (find_text[0]) do_find();
+    else ask_find();
+}
+
+void find_type(char c)
+{
+    size_t n = strlen(find_text);
+    dlg_info[0][0] = 0;
+    if (find_old && c >= 32) n = 0;
+    find_old = 0;
+    if (c == '\b') { if (n) find_text[n - 1] = 0; return; }
+    if (c == '\n') { do_find(); return; }
+    if (c >= 32 && c < 127 && n < sizeof(find_text) - 1) { find_text[n] = c; find_text[n + 1] = 0; }
+}
+
 void draw_dialog(void)
 {
     if (dlg_kind == DLGK_NONE) return;
@@ -220,6 +277,24 @@ void draw_dialog(void)
         for (int i = 0; i < 5; i++) text(DLG_X + 10, DLG_Y + 7 + i * 8, dlg_info[i], BLACK);
         draw_button(DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, "CLOSE");
         draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "PLAY");
+        frame_rect(DLG_DELETE_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
+    } else if (dlg_kind == DLGK_ASK) {
+        text_s(DLG_X + 10, DLG_Y + 8, ask_title, BLACK, 2);
+        text(DLG_X + 10, DLG_Y + 25, dlg_info[0], BLACK);
+        text(DLG_X + 10, DLG_Y + 33, dlg_info[1], BLACK);
+        draw_button(DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, "CANCEL");
+        draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, ask_yes);
+        frame_rect(DLG_CANCEL_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
+    } else if (dlg_kind == DLGK_FIND) {
+        text_s(DLG_X + 10, DLG_Y + 6, "FIND", BLACK, 2);
+        text(DLG_X + 70, DLG_Y + 9, "TYPE ON KEYS, ENTER = FIND", BLACK);
+        frame_rect(DLG_X + 8, DLG_Y + 22, DLG_W - 16, 11, BLACK);
+        char shown[40];
+        snprintf(shown, sizeof(shown), "%s%s", find_text, (frame & 16) ? "_" : "");
+        text(DLG_X + 11, DLG_Y + 25, shown, BLACK);
+        text(DLG_X + 10, DLG_BTN_Y + 2, dlg_info[0], BLACK);
+        draw_button(DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, "CANCEL");
+        draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "FIND");
         frame_rect(DLG_DELETE_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
     } else if (dlg_kind == DLGK_INFO) {
         for (int i = 0; i < 5; i++) text(DLG_X + 10, DLG_Y + 7 + i * 8, dlg_info[i], BLACK);
@@ -267,6 +342,15 @@ void dialog_click(int cx, int cy)
     if (dlg_kind == DLGK_NDS) {
         if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
         else if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) nds_box_play();
+        return;
+    }
+    if (dlg_kind == DLGK_ASK || dlg_kind == DLGK_FIND) {
+        if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
+        else if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) {
+            if (dlg_kind == DLGK_FIND) { do_find(); return; }
+            dlg_kind = DLGK_NONE;
+            ask_go();
+        }
         return;
     }
     if (dlg_kind == DLGK_INFO) {

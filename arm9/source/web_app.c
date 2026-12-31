@@ -154,20 +154,53 @@ static void web_build_home(const Window *wn)
     web_addr[0] = 0;
 }
 
+// What went wrong, in plain words, and what may help.
+enum { FIX_WIFI = 1, FIX_SEARCH = 2, FIX_READER = 4, FIX_AGAIN = 8 };
+static const struct { const char *says, *title, *why; int fix; } web_errors[] = {
+    { "CAN'T FIND THAT SITE", "No site by that name", "Check the spelling of the address, or search for it.", FIX_SEARCH | FIX_AGAIN },
+    { "SITE DIDN'T ANSWER", "The site didn't answer", "It may be busy or gone, or only work over https.", FIX_AGAIN | FIX_READER },
+    { "SITE IS TOO SLOW", "The site is too slow", "It started to answer and then stopped.", FIX_AGAIN | FIX_READER },
+    { "ODD ANSWER FROM SITE", "That didn't make sense", "The site answered with something that isn't a web page.", FIX_READER },
+    { "TOO MANY REDIRECTS", "Sent around in circles", "The site keeps pointing to another address.", FIX_READER },
+    { "NO KNOWN WI-FI NEARBY", "Not on Wi-Fi", "None of the networks this DSi knows is in range.", FIX_WIFI | FIX_AGAIN },
+    { "NO SAVED WI-FI", "Not on Wi-Fi", "This DSi doesn't know a network yet.", FIX_WIFI },
+    { "NOT IN RANGE", "Not on Wi-Fi", "That network is out of range.", FIX_WIFI | FIX_AGAIN },
+    { "CAN'T JOIN. WRONG PASSWORD?", "Not on Wi-Fi", "The network said no. The password may be wrong.", FIX_WIFI },
+    { "CAN'T CONNECT", "Not on Wi-Fi", "The network is there, but it didn't let the DSi in.", FIX_WIFI | FIX_AGAIN },
+    { "WI-FI WON'T START", "Wi-Fi won't start", "Restarting the desktop usually helps.", FIX_AGAIN },
+};
+
 static void web_build_error(const Window *wn, const char *what)
 {
     if (!web_scratch) web_scratch = malloc(WEB_SCRATCH);
     if (!web_scratch) return;
-    char w[64], addr[NET_URL_MAX + 64];
-    html_escape(w, sizeof(w), what);
+    const char *title = "Couldn't open the page", *why = what;
+    int fix = FIX_AGAIN;
+    for (unsigned i = 0; i < sizeof(web_errors) / sizeof(web_errors[0]); i++)
+        if (!strcmp(what, web_errors[i].says)) {
+            title = web_errors[i].title;
+            why = web_errors[i].why;
+            fix = web_errors[i].fix;
+        }
+    static char w[160], addr[NET_URL_MAX + 64], enc[NET_URL_MAX * 3];
+    html_escape(w, sizeof(w), why);
     html_escape(addr, sizeof(addr), web_cur);
-    snprintf(web_scratch, WEB_SCRATCH,
-             "<h1>Couldn't open the page</h1><p>%s</p><p>%s</p>"
-             "<p>Some things to try: check the address, try again in a moment, "
-             "or open it through <a href=\"http://frogfind.com/\">FrogFind</a>. "
-             "If Wi-Fi didn't connect, check that a connection is saved in the "
-             "DSi's own Internet settings.</p><p><a href=\"about:home\">Back to DSi Web</a></p>",
-             w, addr);
+    size_t o = 0;                       // the address, safe to put inside another one
+    const char *bare = (fix & FIX_SEARCH) && strstr(web_cur, "://") ? strstr(web_cur, "://") + 3 : web_cur;
+    for (const char *s = bare; *s && o + 4 < sizeof(enc); s++) {
+        if (isalnum((unsigned char)*s) || strchr("-._~", *s)) enc[o++] = *s;
+        else o += (size_t)snprintf(enc + o, 4, "%%%02X", (unsigned char)*s);
+    }
+    enc[o] = 0;
+    char *h = web_scratch;
+    size_t n = WEB_SCRATCH;
+    o = (size_t)snprintf(h, n, "<h1>%s</h1><p>%s</p><p>%s</p><ul>", title, addr, w);
+    if (fix & FIX_WIFI) o += (size_t)snprintf(h + o, n - o, "<li><a href=\"about:wifi\">Open Settings &gt; WI-FI</a></li>");
+    if (fix & FIX_AGAIN) o += (size_t)snprintf(h + o, n - o, "<li><a href=\"%s\">Try again</a></li>", addr);
+    if (fix & FIX_SEARCH) o += (size_t)snprintf(h + o, n - o, "<li><a href=\"http://frogfind.com/?q=%s\">Search for it</a></li>", enc);
+    if ((fix & FIX_READER) && !strstr(web_cur, "frogfind.com"))
+        o += (size_t)snprintf(h + o, n - o, "<li><a href=\"http://frogfind.com/read.php?a=%s\">Open it through FrogFind's reader</a></li>", enc);
+    snprintf(h + o, n - o, "<li><a href=\"about:home\">Back to DSi Web</a></li></ul>");
     web_show_html(web_scratch, wn);
     web_state = WS_ERROR;
 }
@@ -204,6 +237,24 @@ static Window *web_win(void)
     return i >= 0 ? &wins[i] : NULL;
 }
 
+static int book_going = -1;
+static void book_remove(void)
+{
+    int i = book_going;
+    if (i < 0 || i >= web_nbooks) return;
+    for (int k = i; k < web_nbooks - 1; k++) {
+        memcpy(web_books[k], web_books[k + 1], NET_URL_MAX);
+        memcpy(web_book_names[k], web_book_names[k + 1], WEB_TITLE_MAX);
+    }
+    web_nbooks--;
+    set_web_msg("BOOKMARK REMOVED");
+    books_save();
+    int keep = web_scroll;
+    web_build_home(web_win());
+    web_scroll = keep;
+    if (web_win()) web_clamp_scroll(web_win());
+}
+
 // Go to an address (or "about:..." page). push = remember the current page
 // for BACK.
 void web_go(const char *typed, int push)
@@ -216,15 +267,15 @@ void web_go(const char *typed, int push)
     if (strncmp(typed, "about:del?", 10) == 0) {
         int i = atoi(typed + 10);
         if (i >= 0 && i < web_nbooks) {
-            for (int k = i; k < web_nbooks - 1; k++) {
-                memcpy(web_books[k], web_books[k + 1], NET_URL_MAX);
-                memcpy(web_book_names[k], web_book_names[k + 1], WEB_TITLE_MAX);
-            }
-            web_nbooks--;
-            books_save();
-            set_web_msg("BOOKMARK REMOVED");
+            book_going = i;
+            ask_first("REMOVE BOOKMARK?", web_book_names[i], web_books[i], "REMOVE", book_remove);
         }
-        web_build_home(wn);
+        return;
+    }
+    if (strcmp(typed, "about:wifi") == 0) {
+        set_tab = SET_WIFI;
+        open_window("SETTINGS");
+        net_scan_start();
         return;
     }
     if (push && strcmp(web_cur, typed) != 0) {
@@ -330,8 +381,11 @@ int web_tick(void)
             web_scroll = 0;
             web_state = WS_PAGE;
             if (r >= 400) {
-                char m[32];
-                snprintf(m, sizeof(m), "THE SITE SAID %d", r);
+                char m[48];
+                snprintf(m, sizeof(m), "%s (%d)", r == 404 || r == 410 ? "THE SITE HAS NO SUCH PAGE" :
+                         r == 401 || r == 403 ? "THE SITE WON'T SHOW THIS PAGE" :
+                         r == 429 ? "THE SITE SAYS: NOT SO FAST" :
+                         r >= 500 ? "THE SITE HAS A PROBLEM" : "THE SITE SAID NO", r);
                 set_web_msg(m);
             }
         } else {

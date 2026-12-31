@@ -186,8 +186,7 @@ void render_top(int cx, int cy, int sel)
     draw_menu_clock();
     draw_link_status();
 
-    for (int i = 0; i < nwins && !gdrag_active; i++)
-        if (!win_hidden(i)) draw_window(&wins[i], i == nwins - 1);
+    if (!gdrag_active) draw_windows();
 
     draw_desk_drag(cx, cy);
     if (fdrag_active && fdrag_idx >= 0 && fdrag_idx < nents)
@@ -207,8 +206,13 @@ int dragging = 0, drag_dx = 0, drag_dy = 0;
 int click_raised = 0;       // the click also brought its window to the front
 int last_row = -1, last_row_frame = -1000;
 
+int click_px, click_py, click_at = -1000;     // where and when the last click was
+
 void click(int cx, int cy, int *sel)
 {
+    click_px = cx;
+    click_py = cy;
+    click_at = frame;
     if (click_ring(cx, cy) || tip_click(cx, cy)) return;
     if (dlg_kind != DLGK_NONE) { dialog_click(cx, cy); return; }
     if (confirm_open) {
@@ -231,7 +235,7 @@ void click(int cx, int cy, int *sel)
         // a back window has no close box drawn, so a click there only raises it
         if (was_front && btn_lights && cy < wn->y + TITLE_H && cx >= wn->x + 4 && cx < wn->x + 32) {
             int b = (cx - (wn->x + 4)) / 9;
-            if (b == 0) close_win(nwins - 1);
+            if (b == 0) close_front();
             else if (b == 1) send_to_back(nwins - 1);
             else {
                 wn->x = (W - wn->w) / 2;
@@ -239,7 +243,7 @@ void click(int cx, int cy, int *sel)
                 if (wn->y < MENU_H) wn->y = MENU_H;
             }
         } else if (was_front && !btn_lights && in_rect(cx, cy, wn->x + 5, wn->y + 1, 9, 9)) {
-            close_win(nwins - 1);
+            close_front();
         } else if (cy < wn->y + TITLE_H) {
             dragging = 1;
             drag_dx = cx - wn->x;
@@ -294,6 +298,8 @@ static int keep_running(void)
 {
     return music_state() == MUSIC_PLAYING || tmr_state == 1 || ring_kind != RING_NONE || rec_on || xf_state == 2;
 }
+
+int lid_is_shut(void) { return lid_shut; }
 
 // Once a frame, right after scanKeys(). Returns 1 when this frame's input
 // only woke the screens and should be ignored.

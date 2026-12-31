@@ -414,6 +414,18 @@ void draw_desktop(int cx, int cy, int sel, int trash_hot)
     memcpy(was, now, sizeof(was));
 }
 
+// The middle of an app's icon. 0 when it has none on the desktop.
+int icon_spot(const char *app, int *x, int *y)
+{
+    for (int i = 0; i < nicons; i++)
+        if (!icons[i].path && !strcmp(icons[i].name, app)) {
+            *x = cell_x(icons[i].cell) + ICON_W / 2;
+            *y = cell_y(icons[i].cell) + ICON_H / 2;
+            return 1;
+        }
+    return 0;
+}
+
 int icon_hit(int i, int x, int y)
 {
     char name[48];

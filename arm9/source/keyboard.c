@@ -99,6 +99,7 @@ int dlg_kind = DLGK_NONE;
 int type_char(char ch)
 {
     if (dlg_kind == DLGK_RENAME) { ren_type(ch); return 1; }
+    if (dlg_kind == DLGK_FIND) { find_type(ch); return 1; }
     if (dlg_kind == DLGK_PASSWORD) { pw_type(ch); return 1; }
     if (dlg_kind == DLGK_SAVE && ch == '\n') { save_yes(); return 1; }
     if (dlg_kind != DLGK_NONE || confirm_open) return 0;

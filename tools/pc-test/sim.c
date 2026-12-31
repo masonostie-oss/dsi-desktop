@@ -157,7 +157,7 @@ void music_pause(void) { mfrom = music_pos(); mst = 2; } void music_resume(void)
 void music_stop(void) { mst = 0; } void music_close(void) { mst = 0; } int music_update(void) { return 0; } void music_keepalive(void) {}
 int music_state(void) { return mst; } const char *music_path(void) { return mst ? mpath : ""; } u32 music_len(void) { return 200 * 32000; } u32 music_rate(void) { return 32000; } int music_stereo(void) { return 1; }
 
-// Wi-Fi: a pretend network; pages come from <card>/web.html
+// Wi-Fi: a pretend network; pages come from <card>/web.html. SIM_NET="SITE DIDN'T ANSWER" or SIM_NET=404 makes them fail
 static net_state_t nst; static int nfet; static char *nbody; static u32 nlen; static char nurl[512];
 void net_saved_load(const char *p) {} void net_forget(const char *s) {} int net_is_saved(const char *s) { return !strcmp(s, "HOME WIFI"); }
 void net_scan_start(void) { nst = NET_SCANNING; }
@@ -167,8 +167,8 @@ void net_connect(void) { nst = NET_ONLINE; } net_state_t net_state(void) { retur
 const char *net_state_text(void) { return nst == NET_ONLINE ? "ONLINE" : "WI-FI IS OFF"; } void net_off(void) { nst = NET_OFF; }
 FILE *__real_fopen(const char *, const char *);
 int net_fetch(const char *u) { snprintf(nurl, sizeof nurl, "%s", u); char p[300]; snprintf(p, 300, "%s/web.html", card); FILE *f = __real_fopen(p, "rb"); free(nbody); nbody = calloc(1, 200000); nlen = f ? fread(nbody, 1, 199999, f) : 0; if (f) fclose(f); nfet = 1; if (getenv("SIM_LOG")) fprintf(stderr, "%6ld GET %s\n", nframe, u); return 0; }
-int net_fetch_busy(void) { return 0; } int net_fetch_result(void) { return nfet ? 200 : 0; } u32 net_fetch_bytes(void) { return nlen; }
-const char *net_fetch_error(void) { return ""; } const char *net_final_url(void) { return nurl; } const char *net_content_type(void) { return "text/html"; }
+int net_fetch_busy(void) { return 0; } int net_fetch_result(void) { const char *e = getenv("SIM_NET"); return !nfet ? 0 : e ? (atoi(e) ? atoi(e) : -1) : 200; } u32 net_fetch_bytes(void) { return nlen; }
+const char *net_fetch_error(void) { const char *e = getenv("SIM_NET"); return e ? e : ""; } const char *net_final_url(void) { return nurl; } const char *net_content_type(void) { return "text/html"; }
 char *net_body(u32 *l) { *l = nlen; return nbody; } void net_fetch_cancel(void) {} int net_time_start(void) { return 0; } int net_time_result(time_t *u) { return 0; }
 void net_route_url(char *o, size_t n, const char *t) { snprintf(o, n, "%s%s", strstr(t, "://") ? "" : "http://", t); }
 static xfer_info_t xi; static int xon;
