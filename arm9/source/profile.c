@@ -25,7 +25,7 @@ static int profile_name(char *out, int n)
     return o;
 }
 
-// The same with only the first letter a capital ("MASON" -> "Mason"), for
+// The same with only the first letter a capital ("SAM" -> "Sam"), for
 // PopPol, who writes in mixed case.
 int profile_name_word(char *out, int n)
 {
@@ -64,7 +64,7 @@ u16 profile_colour(void)
     return col[PersonalData->theme & 15];
 }
 
-// "MASON'S DSI - BIRTHDAY MAR 4" (or a birthday greeting)
+// "SAM'S DSI - BIRTHDAY MAR 14" (or a birthday greeting)
 void profile_line(char *buf, size_t n)
 {
     char nm[16];
