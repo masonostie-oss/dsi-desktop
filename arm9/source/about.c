@@ -20,7 +20,7 @@ static void draw_about(const Window *wn)
     int x = wn->x + 8, y = wn->y + AB_Y;
     char buf[40];
     text_s(x, y, "DSI DESKTOP", BLACK, 2);
-    snprintf(buf, sizeof(buf), "BUILD %s  -  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
+    snprintf(buf, sizeof(buf), "VERSION %s  -  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
     text(x, y + 16, buf, BLACK);
 
     // whose DSi this is, with a swatch of their favourite colour

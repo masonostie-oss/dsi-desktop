@@ -1209,11 +1209,12 @@ int tip_tick(void)
 #define TIP_W   (W - 2 * TIP_X)
 
 // Where the bubble's bottom edge is. It sits at the bottom of the screen,
-// or under the menu bar when that keeps it off the front window's buttons.
+// or under the menu bar when that keeps it off the front window's buttons
+// (About has its tabs there, and only words at the bottom).
 static int tip_bottom(int bh)
 {
     const Window *f = front_win();
-    if (f && f->y > MENU_H && f->y + f->h + 2 > H - 6 - bh && f->x < W - TIP_X && f->x + f->w > TIP_X)
+    if (f && f->app != &app_about && f->y > MENU_H && f->y + f->h + 2 > H - 6 - bh && f->x < W - TIP_X && f->x + f->w > TIP_X)
         return MENU_H + 4 + (bh > 28 ? bh : 28);
     if (f && f->y <= MENU_H && f->y + f->h > H - 6 && f->x < W - TIP_X && f->x + f->w > TIP_X)
         return H - 18;                          // a window as tall as the screen: above its last row

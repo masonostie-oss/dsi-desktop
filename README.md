@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop.png" width="256" alt="The desktop with Notebook and Drives open">
+  <img src="docs/screenshots/desktop.png" width="256" alt="The desktop with Notebook open and shortcuts to games and files">
   <img src="docs/screenshots/arcade-tiles.png" width="256" alt="Arcade's tiles view with each game's own icon">
   <img src="docs/screenshots/poppol.png" width="256" alt="PopPol answering a question">
 </p>
@@ -22,14 +22,16 @@ DSi Desktop is homebrew that turns a DSi into a tiny classic-Mac-style computer:
 
 ## Highlights
 
-- **Desktop and windows**: drag windows with the stylus or the d-pad cursor, a menu bar with File, Edit, View and Special menus, a clock and battery gauge, five themes, three pointers and your own wallpaper.
+- **Desktop and windows**: up to six windows, icons you can move, shortcuts to files and games, a menu bar with File, Edit, View and Special menus, a clock and battery gauge, five themes, three pointers and your own wallpaper.
+- **Nothing gets lost**: it asks before unsaved work goes, finishes open files before leaving, and backs up a note you haven't saved, so it can offer it back after a crash or a power cut.
+- **Activity**: see what is running (copies, music, File Transfer, Wi-Fi), stop any of it, check the card's free space and read the latest messages again.
 - **Drives**: browse the SD card, cut, copy, paste, rename, sort, undo, and a Trash you can put things back from.
-- **Notebook**: a text editor with a cursor, selection, undo and a clipboard. Notes are plain .txt files.
+- **Notebook**: a text editor with a cursor, selection, undo, find and a clipboard. Notes are plain .txt files.
 - **Arcade**: play your DS, DSi, DSiWare and GBA games (through nds-bootstrap and GBARunner), as a list or as big tiles with each game's own icon. Per-game CPU, DSi-mode and language options.
 - **Listen**: a background music player for WAV files. Keeps playing with the lid shut.
 - **Camera**: take photos with either camera, a selfie timer and an album. Any photo can be your wallpaper.
 - **Utilities**: Calculator, Paint (colours, fill, undo), Voice Memos, and File Transfer (send files between the DSi and any web browser over Wi-Fi).
-- **Time**: clock, four alarms, a timer and a stopwatch. The clock can set itself from the internet.
+- **Time**: clock, four alarms, a timer and a stopwatch. The clock can set itself from the internet. Alarms ring while the desktop is running; they can't wake a DSi that is asleep, switched off or in a game.
 - **Web**: a simple text browser with a list of sites that work well on a DSi, plus bookmarks.
 - **Settings**: display, look, sound, clock, Wi-Fi (WPA2 networks too), PopPol and system tabs. Nothing is ever written to the DSi's internal memory.
 - **PopPol**: a small robot helper. Hold SELECT and type a question; he opens apps, starts games by name, and explains how things work. A tiny neural network, running on the DSi itself, works out what you mean.
@@ -38,7 +40,7 @@ Every feature, app by app: [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Screenshots
 
-Both screens, rendered from the same drawing code on a PC at 2x:
+Both screens, drawn by the desktop's own code on a PC at 2x (the games and files are made up):
 
 | Desktop | Arcade tiles | PopPol |
 |:---:|:---:|:---:|
@@ -47,6 +49,8 @@ Both screens, rendered from the same drawing code on a PC at 2x:
 | ![Settings](docs/screenshots/settings.png) | ![Voice Memos](docs/screenshots/voice-memos.png) | ![File Transfer](docs/screenshots/file-transfer.png) |
 | **Paint** | **Time** | **Spaces** |
 | ![Paint](docs/screenshots/paint.png) | ![Time](docs/screenshots/time.png) | ![Spaces](docs/screenshots/spaces.png) |
+| **Activity** | **Six windows** | **The Ostie Works theme** |
+| ![Activity](docs/screenshots/activity.png) | ![Six windows and the View menu](docs/screenshots/windows.png) | ![The Ostie Works theme](docs/screenshots/ostie-works.png) |
 
 ## Meet PopPol
 
@@ -69,7 +73,7 @@ You need a DSi (or DSi XL) with homebrew access: [Unlaunch](https://dsi.cfw.guid
 
 Leaving the desktop is always one press away: **START** offers TWiLight Menu++, Unlaunch's menu, or shut down.
 
-The desktop keeps its own files in `sd:/_nds/` (settings in `dsi-desktop.cfg`, PopPol in `poppol/`), new notes in `Documents`, drawings, photos and screenshots in `Pictures`, and voice memos in `Music/Memos`. Deleted files wait in `_trash` until you empty the Trash.
+The desktop keeps its own files in `sd:/_nds/` (settings in `dsi-desktop.cfg`, PopPol in `poppol/`), new notes in `Documents`, drawings, photos and screenshots in `Pictures`, and voice memos in `Music/Memos`. Deleted files wait in `_trash` until you empty the Trash. If it ever crashes, a screen says so and A restarts the DSi.
 
 ## Controls
 
@@ -77,7 +81,7 @@ The desktop keeps its own files in `sd:/_nds/` (settings in `dsi-desktop.cfg`, P
 |---|---|
 | Stylus | Tap keys on KEYS; on PAD, move the cursor to where you touch |
 | L or A | Click; twice quickly to open |
-| Hold L/A | Drag a window, or drag a file to the Trash |
+| Hold L/A | Drag a window or an icon, or drag a file to the Trash or the desktop |
 | D-pad | Move the cursor |
 | Y / B | Scroll the front window (Y with nothing to scroll shows Spaces) |
 | SELECT | Tap: switch KEYS / PAD. Hold: call PopPol |
@@ -102,6 +106,7 @@ With Docker: `docker run --rm -v $PWD:/work -w /work skylyrac/blocksds:slim-v2.1
 | `arm9/source/windows.c`, `menus.c`, `dialogs.c`, `keyboard.c` | Windows, the menu bar, boxes that ask something, and the bottom screen |
 | `arm9/source/notebook.c`, `drives.c`, `arcade.c`, `paint.c`, ... | One file for each app |
 | `arm9/source/app.h`, `apps.c` | What an app is, and the list of them |
+| `arm9/source/messages.c`, `about.c`, `crash.c` | Messages, the Activity page, and the crash screen |
 | `arm9/source/desktop.h` | Brings in the headers the desktop's own files share |
 | `arm9/source/poppol.c` | PopPol's facts file, matching rules and typo fixer |
 | `arm9/source/ppm.arm.c`, `ppm_kern.arm.c` | PopPol's neural network engine (ARM code in ITCM) |
@@ -121,13 +126,13 @@ Every window belongs to an `App` (see `arm9/source/app.h`): a title, an icon, a 
 
 ## Credits
 
-- Built with [BlocksDS](https://github.com/blocksds) (libnds, DSWiFi, Maxmod). The ARM7 program and Makefiles start from BlocksDS templates (Zlib and CC0; headers kept).
+- Built with [BlocksDS](https://github.com/blocksds) 2.1.0 (libnds, DSWiFi, Maxmod). The ARM7 program and Makefiles start from BlocksDS templates (Zlib and CC0; headers kept).
 - Arcade starts games with [nds-bootstrap](https://github.com/DS-Homebrew/nds-bootstrap) and [GBARunner2/3](https://github.com/Gericom/GBARunner2), which you install separately with TWiLight Menu++. They aren't included here.
 - Web pages from https sites and searches go through [FrogFind](http://frogfind.com/).
-- Made by Ostie Works. PopPol is an Ostie Works character.
+- Made by Ostie Works. PopPol is an Ostie Works character. The OSTIE WORKS colours, the feather and PopPol pointers, the startup tunes and the done, error and Trash sounds come from the Ostie Works kit and are part of this repository under its licence. The kit's fonts and wallpapers aren't included.
 
 DSi Desktop isn't affiliated with or endorsed by Nintendo.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The libraries inside the .nds have their own notices in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).

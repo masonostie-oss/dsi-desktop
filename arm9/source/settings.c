@@ -495,7 +495,7 @@ void draw_settings_body(const Window *wn)
         rect(x + 9, y + SR(0) + 2, 4, 4, ACCENT);
         profile_line(buf, sizeof(buf));
         text(x + 17, y + SR(0) + 1, buf, BLACK);
-        snprintf(buf, sizeof(buf), "BUILD %s  -  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
+        snprintf(buf, sizeof(buf), "VERSION %s  -  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
         text(x + 8, y + SR(1) + 2, buf, BLACK);
         (void)nm;
         draw_button(x + 8, y + SR(2), 60, "RESCUE MENU");
