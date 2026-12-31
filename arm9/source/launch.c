@@ -52,17 +52,17 @@ const char *launch_result_str(launch_result_t r)
     {
         case LAUNCH_OK: return "STAGED OK";
         case LAUNCH_ERR_NEEDS_DSI_MODE: return "NEEDS DSI MODE";
-        case LAUNCH_ERR_HEAP_TOO_HIGH: return "HEAP TOO HIGH";
-        case LAUNCH_ERR_OPEN: return "OPEN FAILED";
-        case LAUNCH_ERR_HEADER: return "BAD HEADER";
-        case LAUNCH_ERR_A9_DEST: return "A9 DEST BAD";
-        case LAUNCH_ERR_A7_DEST: return "A7 DEST BAD";
-        case LAUNCH_ERR_A9I_DEST: return "A9I DEST BAD";
-        case LAUNCH_ERR_A7I_DEST: return "A7I DEST BAD";
-        case LAUNCH_ERR_OVERLAP: return "DEST OVERLAP";
-        case LAUNCH_ERR_TOO_BIG: return "TOO BIG";
-        case LAUNCH_ERR_READ: return "READ FAILED";
-        case LAUNCH_ERR_NOT_STAGED: return "STAGE FIRST";
+        case LAUNCH_ERR_HEAP_TOO_HIGH: return "RESTART THE DESKTOP FIRST";
+        case LAUNCH_ERR_OPEN: return "COULDN'T OPEN IT";
+        case LAUNCH_ERR_HEADER: return "NOT A DS PROGRAM";
+        case LAUNCH_ERR_A9_DEST: return "IT CAN'T START FROM HERE (1)";
+        case LAUNCH_ERR_A7_DEST: return "IT CAN'T START FROM HERE (2)";
+        case LAUNCH_ERR_A9I_DEST: return "IT CAN'T START FROM HERE (3)";
+        case LAUNCH_ERR_A7I_DEST: return "IT CAN'T START FROM HERE (4)";
+        case LAUNCH_ERR_OVERLAP: return "IT CAN'T START FROM HERE (5)";
+        case LAUNCH_ERR_TOO_BIG: return "TOO BIG TO START";
+        case LAUNCH_ERR_READ: return "THE CARD COULDN'T READ IT";
+        case LAUNCH_ERR_NOT_STAGED: return "NOTHING TO START";
     }
     return "?";
 }

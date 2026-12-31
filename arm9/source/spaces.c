@@ -44,8 +44,7 @@ static int sp_ready = 0;             // spaces_load() has run
 
 static void set_sp_msg(const char *s)
 {
-    clip_copy(sp_msg, sizeof(sp_msg), s, (int)sizeof(sp_msg));
-    sp_msg_until = frame + 150;
+    message(sp_msg, sizeof(sp_msg), &sp_msg_until, 150, "SPACES", s);
 }
 
 static void spaces_path(char *out, size_t n)

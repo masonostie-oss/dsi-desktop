@@ -54,6 +54,7 @@ const char *jobs_running(void)
 {
     if (rec_on) return "A VOICE MEMO IS RECORDING.";
     if (copy_busy()) return "FILES ARE STILL BEING COPIED.";
+    if (trash_emptying()) return "THE TRASH IS STILL BEING EMPTIED.";
     if (xf_state == 2 && xfer_info()->dir == XFER_RECEIVING) return "A FILE IS STILL ARRIVING.";
     return NULL;
 }
@@ -64,6 +65,8 @@ void finish_files(void)
 {
     memo_finish_now();
     copy_stop();
+    trash_stop();
+    note_backup_drop();
     if (xf_state == 2) { xfer_stop(); xf_state = 0; }
 }
 
@@ -80,6 +83,11 @@ const char *file_busy(const char *path)
 {
     if (memo_recording_to() && path_under(memo_recording_to(), path)) return "IT'S STILL RECORDING";
     if (copy_uses(path)) return "IT'S STILL BEING COPIED";
+    if (trash_emptying()) {
+        char td[64];
+        trash_dir_for(card_root, td, sizeof(td));
+        if (path_under(path, td) || path_under(td, path)) return "THE TRASH IS BEING EMPTIED";
+    }
     if (xf_state == 2 && xfer_info()->dir != XFER_IDLE &&
         (path_is_dir(path) || !strncasecmp(file_name_of(path), (const char *)xfer_info()->name, sizeof(xfer_info()->name) - 1)))
         return "FILE TRANSFER IS USING IT";

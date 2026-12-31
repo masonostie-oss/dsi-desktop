@@ -5,7 +5,10 @@
 #include "desktop.h"
 
 static char (*tr_names)[256];
+static char (*em_names)[256] = NULL;             // what is being emptied, or NULL
 static void trash_put_back(void);
+static void trash_stopped(void);
+static int trash_job(char *out, size_t n);
 
 void draw_trash_body(const Window *wn)
 {
@@ -13,7 +16,8 @@ void draw_trash_body(const Window *wn)
     if (!tr_names) trash_scan();
     if (tr_scroll > tr_n - TRW_ROWS) tr_scroll = tr_n - TRW_ROWS;
     if (tr_scroll < 0) tr_scroll = 0;
-    text(x + 6, y + TITLE_H + 3, tr_n ? "DELETED THINGS WAIT HERE." : "THE TRASH IS EMPTY.", BLACK);
+    char job[40];
+    text(x + 6, y + TITLE_H + 3, trash_job(job, sizeof(job)) ? job : tr_n ? "DELETED THINGS WAIT HERE." : "THE TRASH IS EMPTY.", BLACK);
     rect(x, y + TITLE_H + 10, wn->w, 1, BLACK);
     int ly = y + TITLE_H + 12;
     int more = tr_n > TRW_ROWS;              // room for the scroll arrows
@@ -35,7 +39,7 @@ void draw_trash_body(const Window *wn)
     int by = y + wn->h - NB_Y_FROM_BOTTOM;
     rect(x, by - 3, wn->w, 1, BLACK);
     draw_button(x + 6, by, 48, "PUT BACK");
-    draw_button(x + 58, by, 60, "EMPTY TRASH");
+    draw_button(x + 58, by, 60, em_names ? "STOP" : "EMPTY TRASH");
 }
 
 void click_trash(Window *wn, int cx, int cy)
@@ -43,7 +47,7 @@ void click_trash(Window *wn, int cx, int cy)
     int x = wn->x, y = wn->y;
     int by = y + wn->h - NB_Y_FROM_BOTTOM;
     if (in_rect(cx, cy, x + 6, by, 48, NB_H)) { trash_put_back(); return; }
-    if (in_rect(cx, cy, x + 58, by, 60, NB_H)) { ask_empty_trash(); return; }
+    if (in_rect(cx, cy, x + 58, by, 60, NB_H)) { if (em_names) trash_stopped(); else ask_empty_trash(); return; }
     int ly = y + TITLE_H + 12;
     if (tr_n > TRW_ROWS && in_rect(cx, cy, x + wn->w - 12, ly, 10, 10)) { tr_scroll--; return; }
     if (tr_n > TRW_ROWS && in_rect(cx, cy, x + wn->w - 12, ly + TRW_ROWS * ROW_H - 10, 10, 10)) { tr_scroll++; return; }
@@ -126,28 +130,6 @@ void ask_delete(int idx)
     set_finder_msg("MOVED TO THE TRASH");
 }
 
-// Delete a file or a whole folder, for good. Only used on the Trash.
-static int rm_tree(const char *path, int depth)
-{
-    struct stat st;
-    if (stat(path, &st) != 0) return 0;
-    if (!S_ISDIR(st.st_mode)) return unlink(path) == 0;
-    if (depth > 12) return 0;
-    DIR *d = opendir(path);
-    if (d) {
-        struct dirent *e;
-        char sub[PATH_LEN];
-        while ((e = readdir(d))) {
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-            snprintf(sub, sizeof(sub), "%s/%s", path, e->d_name);
-            rm_tree(sub, depth + 1);
-            music_keepalive();
-        }
-        closedir(d);
-    }
-    return rmdir(path) == 0;
-}
-
 // Everything in _trash is listed (long names and names starting with a dot
 // too), so PUT BACK can reach it all. Only our own index file is left out.
 #define TR_MAX 1024
@@ -186,33 +168,130 @@ void trash_scan(void)
     if (tr_sel >= tr_n) tr_sel = -1;
 }
 
+// ---- emptying it, a little every frame
+// Deletes for good, and only what was in the Trash when EMPTY was pressed:
+// something thrown away meanwhile stays. STOP leaves the rest where it is.
+#define EM_DEEP 13
+static int em_n = 0, em_i = 0, em_deep = 0;      // em_deep: how many folders are open
+static int em_bad = 0;                           // things that wouldn't go
+static DIR *em_dir[EM_DEEP];
+static char em_path[PATH_LEN];                   // what is being deleted now
+
+int trash_emptying(void) { return em_names != NULL; }
+
+static void em_end(void)
+{
+    while (em_deep) closedir(em_dir[--em_deep]);
+    free(em_names);
+    em_names = NULL;
+}
+
+// Delete em_path if it's a file, or go into it if it's a folder.
+static void em_take(int isdir)
+{
+    DIR *d;
+    if (!isdir) em_bad += unlink(em_path) != 0;
+    else if (em_deep < EM_DEEP && (d = opendir(em_path))) { em_dir[em_deep++] = d; return; }
+    else em_bad++;
+    if (em_deep) *strrchr(em_path, '/') = 0;     // back to the folder it was in
+}
+
+static void em_step(void)
+{
+    if (!em_deep) {                              // the next thing in the Trash
+        char td[64];
+        find_card_root();
+        snprintf(td, sizeof(td), "%s_trash", card_root);
+        snprintf(em_path, sizeof(em_path), "%s/%s", td, em_names[em_i++]);
+        em_take(path_is_dir(em_path));
+        return;
+    }
+    struct dirent *e = readdir(em_dir[em_deep - 1]);
+    if (!e) {                                    // this folder is empty now
+        closedir(em_dir[--em_deep]);
+        em_bad += rmdir(em_path) != 0;
+        if (em_deep) *strrchr(em_path, '/') = 0;
+        return;
+    }
+    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) return;
+    size_t l = strlen(em_path);
+    if (l + 1 + strlen(e->d_name) >= sizeof(em_path)) { em_bad++; return; }
+    snprintf(em_path + l, sizeof(em_path) - l, "/%s", e->d_name);
+    em_take(e->d_type == DT_DIR);
+}
+
+static void trash_show_again(void)
+{
+    trash_scan();
+    tr_sel = -1;
+    if (find_win("DRIVES") >= 0) { int keep = fscroll; load_dir(); fscroll = keep; }
+}
+
+static int trash_tick(void)
+{
+    if (!em_names) return 0;
+    int v0 = REG_VCOUNT, room = hands_off() ? 150 : 60, used;
+    do {
+        if (!em_deep && em_i >= em_n) {
+            em_end();
+            trash_show_again();
+            if (!tr_n) {
+                char idx[96];
+                snprintf(idx, sizeof(idx), "%s_trash/.where.txt", card_root);
+                unlink(idx);
+            }
+            sound_trash();
+            set_status(em_bad ? "SOME COULDN'T BE DELETED" : "TRASH EMPTIED");
+            return 1;
+        }
+        em_step();
+        music_keepalive();
+        used = REG_VCOUNT - v0;
+        if (used < 0) used += 263;
+    } while (used < room);
+    if ((frame & 31) || find_win("TRASH") < 0) return 0;
+    trash_scan();
+    return 1;
+}
+
+static int trash_job(char *out, size_t n)
+{
+    if (!em_names) return 0;
+    snprintf(out, n, "EMPTYING THE TRASH: %d OF %d", em_i, em_n);
+    return 1;
+}
+
+void trash_stop(void) { if (em_names) em_end(); }
+static void trash_stopped(void)
+{
+    trash_stop();
+    trash_show_again();
+    set_status("STOPPED: THE REST IS STILL HERE");
+}
+
 static void trash_empty(void)
 {
     char td[64];
+    if (em_names) return;
     find_card_root();
     snprintf(td, sizeof(td), "%s_trash", card_root);
     trash_scan();
-    if (file_busy(td)) { set_status("SOMETHING IN IT IS IN USE"); sound_beep(); return; }
-    int gone = 0;
-    for (int i = 0; i < tr_n; i++) {
-        char p[PATH_LEN];
-        snprintf(p, sizeof(p), "%s/%s", td, tr_names[i]);
-        gone += rm_tree(p, 0);
-    }
-    char idx[96];
-    snprintf(idx, sizeof(idx), "%s/.where.txt", td);
-    unlink(idx);
-    trash_scan();
-    sound_trash();
-    set_status(tr_n ? "SOME COULDN'T BE DELETED" : "TRASH EMPTIED");
-    (void)gone;
-    if (find_win("DRIVES") >= 0) load_dir();
+    const char *busy = file_busy(td);
+    if (busy) { set_status(busy); sound_beep(); return; }
+    if (!tr_n) return;
+    em_names = tr_names;                         // the list is the job's now
+    em_n = tr_n;
+    em_i = em_deep = em_bad = 0;
+    tr_names = NULL;
+    tr_n = tr_cap = 0;
+    tr_sel = -1;
 }
 
 // Put the selected item back where it came from (or at the top of the card
 // if that folder is gone).
 static void trash_put_back(void)
 {
+    if (em_names) { set_status("STOP EMPTYING IT FIRST"); sound_beep(); return; }
     if (tr_sel < 0 || tr_sel >= tr_n) { set_status("PICK SOMETHING FIRST"); sound_beep(); return; }
     char td[64], idx[96], from[PATH_LEN], back[PATH_LEN] = "";
     find_card_root();
@@ -260,6 +339,7 @@ static void trash_put_back(void)
 
 void ask_empty_trash(void)
 {
+    if (em_names) { set_status("STILL EMPTYING IT"); sound_beep(); return; }
     trash_scan();
     if (!tr_n) { set_status("THE TRASH IS EMPTY"); return; }
     confirm_open = 1;
@@ -305,4 +385,5 @@ static int trash_scroll(Window *wn, int dir)
 const App app_trash = {
     .title = "TRASH", .icon = icon_trash, .w = 150, .h = 92,
     .opened = trash_opened, .draw = draw_trash_body, .click = click_trash, .scroll = trash_scroll,
+    .tick = trash_tick, .job = trash_job, .stop = trash_stopped,
 };

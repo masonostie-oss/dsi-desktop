@@ -17,6 +17,7 @@ static void launch_soon(void)
 int main(int argc, char **argv)
 {
     desk_mem_init();
+    crash_init();
 
     // Our own path, so Arcade can tell nds-bootstrap where to come back to.
     if (argc > 0 && argv && argv[0] &&
@@ -61,6 +62,7 @@ int main(int argc, char **argv)
     }
     spaces_load();
     pp_setup();
+    note_backup_find();
     prof_add("boot.count", 1);
     if (prof_get("saver.off")) {             // C17 kept "saver off" in PopPol's profile
         dim_secs = 0;
@@ -287,9 +289,11 @@ int main(int argc, char **argv)
                 unl_hold = 0;
             }
         } else if (dlg_kind != DLGK_NONE) {
-            if (down & KEY_B) dlg_kind = DLGK_NONE;
+            if (down & KEY_B) dialog_b();
         } else if (confirm_open) {
             if (down & KEY_B) confirm_open = 0;
+        } else if (menu_open >= 0 && (down & KEY_B)) {
+            menu_open = -1;
         } else if (fw && fw->app->answer && (down & (KEY_A | KEY_B)) && fw->app->answer(down)) {
             a_used = 1;
         } else if (sdir && fw && fw->app->scroll && fw->app->scroll(fw, sdir)) {

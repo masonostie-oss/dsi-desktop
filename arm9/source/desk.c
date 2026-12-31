@@ -15,8 +15,7 @@ int status_until = 0;
 
 void set_status(const char *s)
 {
-    clip_copy(status_msg, sizeof(status_msg), s, (int)sizeof(status_msg));
-    status_until = frame + 120;
+    message(status_msg, sizeof(status_msg), &status_until, 120, NULL, s);
 }
 
 // FIFO channel shared with arm7/source/main.c (keep the two in sync)
@@ -92,8 +91,7 @@ int finder_msg_until = 0;
 
 void set_finder_msg(const char *s)
 {
-    clip_copy(finder_msg, sizeof(finder_msg), s, (int)sizeof(finder_msg));
-    finder_msg_until = frame + 120;
+    message(finder_msg, sizeof(finder_msg), &finder_msg_until, 120, "DRIVES", s);
 }
 
 // Size the big buffers for the console we are running on.
@@ -283,6 +281,10 @@ void click(int cx, int cy, int *sel)
 
 static int lid_shut = 0, lid_awake = 0;   // lid_awake: shut, but kept running
 static int idle_frames = 0, dimmed = 0, net_idle = 0;
+
+// Nobody has touched a button or the screen for a moment, so work in the
+// background can take more of each second.
+int hands_off(void) { return idle_frames > 30; }
 
 static void screens_dark(int dark)
 {

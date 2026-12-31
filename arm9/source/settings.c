@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Settings and About.
+// Settings.
 
 #include "desktop.h"
 
@@ -155,7 +155,6 @@ void clock_apply(void)
 // ---- tabs along the top of a window (Settings, PopPol), all the same width
 #define WT_TAB_Y (TITLE_H + 1)
 
-#define WT_BODY_Y (TITLE_H + WT_TAB_H + 2)
 
 void draw_win_tabs(const Window *wn, const char *const *names, int n, int sel)
 {
@@ -324,10 +323,9 @@ static char wf_msg[40] = "";
 static int wf_msg_until = 0;
 static int wf_last_row = -1, wf_last_frame = -1000;
 
-static void wf_say(const char *m)
+static void wf_say(const char *s)
 {
-    snprintf(wf_msg, sizeof(wf_msg), "%s", m);
-    wf_msg_until = frame + 180;
+    message(wf_msg, sizeof(wf_msg), &wf_msg_until, 180, "WI-FI", s);
 }
 
 static int wf_level(int rssi)
@@ -613,36 +611,7 @@ static void draw_settings_battery(int x, int y)
     text(x + 8 + BATT_W + 6, y, buf, BLACK);
 }
 
-void draw_about_body(const Window *wn)
-{
-    int x = wn->x + 8, y = wn->y + TITLE_H + 6;
-    char buf[40];
-    text_s(x, y, "DSI DESKTOP", BLACK, 2);
-    snprintf(buf, sizeof(buf), "BUILD %s  -  %s", BUILD_TAG, isDSiMode() ? "DSI MODE" : "DS MODE");
-    text(x, y + 16, buf, BLACK);
-
-    // whose DSi this is, with a swatch of their favourite colour
-    BG_PALETTE[ACCENT] = profile_colour();
-    profile_line(buf, sizeof(buf));
-    rect(x, y + 28, 6, 6, BLACK);
-    rect(x + 1, y + 29, 4, 4, ACCENT);
-    text(x + 9, y + 28, buf, BLACK);
-    static const char *const lines[] = {
-        "", "",
-        "A OR L  CLICK, HOLD TO DRAG",
-        "Y / B   SCROLL UP / DOWN",
-        "Y       SPACES (NOTHING TO SCROLL)",
-        "SELECT  KEYS/PAD, HOLD FOR POPPOL",
-        "START   LEAVE THE DESKTOP", "",
-        "MADE WITH BLOCKSDS. LIBNDS: ZLIB.",
-        "MAXMOD: ISC, (C) M. JOHNSON,",
-        "A. NINO DIAZ, LORENZOOONE.",
-    };
-    for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
-        text(x, y + 28 + (int)i * 8, lines[i], BLACK);
-}
-
-// ---- the apps: Settings, and About
+// ---- the app
 static void settings_opened(Window *wn) { (void)wn; ed_touched = 0; battery_frame = -1000; }
 static int settings_scroll(Window *wn, int dir)
 {
@@ -661,9 +630,4 @@ const App app_settings = {
     .title = "SETTINGS", .icon = icon_gear, .w = 244, .h = 122, .space = 10,
     .opened = settings_opened, .draw = draw_settings_body, .click = click_settings,
     .scroll = settings_scroll, .tick = settings_tick,
-};
-
-const App app_about = {
-    .title = "ABOUT", .w = 160, .h = 134, .hidden = 1,
-    .draw = draw_about_body,
 };

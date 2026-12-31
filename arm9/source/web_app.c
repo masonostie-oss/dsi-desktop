@@ -48,8 +48,7 @@ static const struct { const char *name, *url, *about; } dsi_web[] = {
 
 static void set_web_msg(const char *s)
 {
-    clip_copy(web_msg, sizeof(web_msg), s, (int)sizeof(web_msg) - 1);
-    web_msg_until = frame + 180;
+    message(web_msg, sizeof(web_msg), &web_msg_until, 180, "WEB", s);
 }
 
 static int web_cols(const Window *wn) { return (wn->w - 18) / 4; }
@@ -571,8 +570,7 @@ int sync_msg_until = 0;
 
 static void set_sync_msg(const char *s)
 {
-    snprintf(sync_msg, sizeof(sync_msg), "%s", s);
-    sync_msg_until = frame + 300;
+    message(sync_msg, sizeof(sync_msg), &sync_msg_until, 300, "TIME", s);
 }
 
 // Write a local time (as seconds, read with gmtime) to the clock chip.
@@ -676,9 +674,22 @@ static int web_every_frame(void)
     return web_tick();
 }
 
+static int web_job(char *out, size_t n)
+{
+    if (web_state != WS_WAIT_WIFI && web_state != WS_LOADING) return 0;
+    snprintf(out, n, "LOADING A PAGE");
+    return 1;
+}
+static void web_job_stop(void)
+{
+    net_fetch_cancel();
+    web_build_error(web_win(), "YOU STOPPED IT");
+}
+
 const App app_web = {
     .title = "WEB", .icon = icon_globe, .w = W, .h = H - MENU_H, .space = 4,
     .file = { { "ADD BOOKMARK", web_add_bookmark }, { "HOME PAGE", menu_home }, { "CLOSE WINDOW", close_front } },
     .open = web_open, .draw = draw_web_body, .click = click_web, .type = web_types,
     .scroll = web_scrolls, .front = web_front, .tick = web_every_frame,
+    .job = web_job, .stop = web_job_stop,
 };

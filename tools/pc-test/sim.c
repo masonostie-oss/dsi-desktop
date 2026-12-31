@@ -66,6 +66,8 @@ static int goto_xy(int x, int y)      // like a thumb on the d-pad
     if (cy < y - 1) held |= KEY_DOWN; else if (cy > y + 1) held |= KEY_UP;
     return !(held & 0xF0);
 }
+static int card_full;
+static void (*crash_handler)(void);
 static void next_line(void)
 {
     char line[256];
@@ -77,10 +79,12 @@ static void next_line(void)
         r[strcspn(r, "\n")] = 0;
         snprintf(sarg, sizeof sarg, "%s", r);
         if (sscanf(r, "%d %d %d", &a1, &a2, &a3) < 1) { char w[64]; sscanf(r, "%63s %d", w, &a1); }
-        if (!strcmp(cmd, "shot")) { shot(sarg); continue; }
+        if (!strcmp(cmd, "shot")) { int cf = card_full; card_full = 0; shot(sarg); card_full = cf; continue; }
         if (!strcmp(cmd, "finger")) { finger = 1; touch_x = a1; touch_y = a2; continue; }   // stays down
         if (!strcmp(cmd, "lift")) { finger = 0; continue; }
         if (!strcmp(cmd, "fail_writes")) { writes_fail_after = a1; continue; }
+        if (!strcmp(cmd, "card_full")) { card_full = a1; continue; }
+        if (!strcmp(cmd, "crash")) { have = 0; crash_handler(); }           // as if the program broke
         break;
     }
     have = 1; step = 0;
@@ -217,3 +221,21 @@ int main(int argc, char **argv)
     char *av[] = { "sd:/dsi-desktop.nds", 0 };
     return app_main(1, av);
 }
+
+// the crash screen
+#include <nds/exceptions.h>
+s32 exceptionRegisters[17] = { 1, 2, 3, 0x02345678, [13] = 0x02FF3F00, 0x0201ABCD, 0x02012344 };
+u32 sim_ime;
+void setExceptionHandler(VoidFn h) { crash_handler = h; }
+u16 sim_keyinput(void) { nframe++; scanKeys(); return (u16)~held; }
+
+u8 *getHeapLimit(void) { return (u8 *)0x02FF0000; } u8 *getHeapEnd(void) { return (u8 *)0x02200000; }
+#include <sys/statvfs.h>
+int __wrap_statvfs(const char *p, struct statvfs *v)
+{
+    memset(v, 0, sizeof *v);
+    v->f_bsize = v->f_frsize = 32768; v->f_blocks = 975000; v->f_bfree = v->f_bavail = card_full ? 0 : 421000;
+    return 0;
+}
+size_t __real_fwrite(const void *, size_t, size_t, FILE *);
+size_t __wrap_fwrite(const void *b, size_t s, size_t n, FILE *f) { return card_full ? 0 : __real_fwrite(b, s, n, f); }

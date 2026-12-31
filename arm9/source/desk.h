@@ -49,5 +49,6 @@ extern int click_px, click_py, click_at;
 void click(int cx, int cy, int *sel);
 int power_tick(u32 held, u32 down);
 int lid_is_shut(void);
+int hands_off(void);
 
 #endif // DESK_H__

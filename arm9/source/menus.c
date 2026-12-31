@@ -15,7 +15,8 @@ static void screenshot(void)    { shot_pending = 1; }
 static void leave_box(void)     { dlg_kind = DLGK_LEAVE; }
 static void nothing(void)       { }
 
-static const MenuItem mi_owl[]  = { { "ABOUT DSI DESKTOP", open_about }, { "SETTINGS", open_settings },
+static const MenuItem mi_owl[]  = { { "ABOUT DSI DESKTOP", open_about }, { "ACTIVITY", about_activity },
+                                    { "SETTINGS", open_settings },
                                     { "RESTART DESKTOP", restart_desktop } };
 static const MenuItem mi_spec[] = { { "PLAY/PAUSE MUSIC", listen_toggle }, { "NEXT SONG", next_song },
                                     { "EMPTY TRASH...", ask_empty_trash }, { "TAKE SCREENSHOT (L+R)", screenshot },

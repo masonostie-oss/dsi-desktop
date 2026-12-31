@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Settings and About.
+// Settings.
 
 #ifndef SETTINGS_H__
 #define SETTINGS_H__
@@ -14,6 +14,7 @@
 #define NALARMS 4
 
 #define WT_TAB_H 11
+#define WT_BODY_Y (TITLE_H + WT_TAB_H + 2)     // where a window with tabs starts below them
 
 // ---- Settings: six tabs, like the DSi's own System Settings. Whole-DSi
 // options live here; options for one app live in that app. The clock itself
@@ -47,6 +48,5 @@ void draw_clock_fields(int x, int fy);
 int click_clock_fields(int x, int fy, int cx, int cy);
 void draw_settings_body(const Window *wn);
 void click_settings(Window *wn, int cx, int cy);
-void draw_about_body(const Window *wn);
 
 #endif // SETTINGS_H__

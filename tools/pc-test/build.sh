@@ -13,5 +13,5 @@ for f in "$S"/*.c "$here/sim.c" "$B/brain.s"; do
     gcc $F $([ $n = sim.c ] || echo -Dmain=app_main) -c "$f" -o "$B/$n.o" || touch "$B/failed" &
 done; wait
 [ -e "$B/failed" ] && exit 1
-W=$(for w in fopen opendir stat rename remove unlink rmdir mkdir chdir getcwd time; do echo -n "-Wl,--wrap=$w "; done)
+W=$(for w in fopen opendir stat rename remove unlink rmdir mkdir chdir getcwd time statvfs fwrite; do echo -n "-Wl,--wrap=$w "; done)
 gcc -fsanitize=$SAN $W "$B"/*.o -lm -o "$O"

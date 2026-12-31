@@ -57,7 +57,10 @@ static void memo_path(int i, char *out, size_t n)
     snprintf(out, n, "%s/%s", d, memos[i].name);
 }
 
-static void memo_say(const char *s) { clip_copy(memo_msg, sizeof(memo_msg), s, (int)sizeof(memo_msg) - 1); }
+static void memo_say(const char *s)
+{
+    message(memo_msg, sizeof(memo_msg), NULL, 0, "VOICE MEMOS", s);
+}
 
 // How long a WAV is, from what its header says about the samples. Ours are 8
 // kHz mono, but any song can be put in the Memos folder.
@@ -178,7 +181,7 @@ static void rec_write_queued(int all)
         u32 at = rec_r & (REC_RING - 1);
         if (at + len > REC_RING) len = REC_RING - at;   // up to the end of the ring
         if (fwrite(rec_ring + at, 1, len, rec_f) != len) {
-            memo_say("THE CARD IS FULL");
+            memo_say(not_saved());
             if (rec_stop_frame < 0) soundMicOff();
             rec_stop_frame = frame - 100;   // finish now
             rec_r = rec_w;
@@ -219,7 +222,7 @@ static void memo_record_start(void)
     if (!rec_ring) rec_ring = malloc(REC_RING);
     if (!rec_tmp || !rec_ring) { memo_say("NOT ENOUGH MEMORY"); sound_beep(); return; }
     rec_f = fopen(rec_path, "wb");
-    if (!rec_f) { memo_say("COULDN'T MAKE THE FILE"); sound_beep(); return; }
+    if (!rec_f) { memo_say(not_saved()); sound_beep(); return; }
     u8 h[44];
     wav_header(h, 0);
     fwrite(h, 1, 44, rec_f);
@@ -270,7 +273,7 @@ static void rec_finish(void)
     rec_music_was = 0;
     char m[128];
     u32 secs = rec_bytes / (MEMO_RATE * 2);
-    if (!ok) snprintf(m, sizeof(m), "SAVE FAILED");
+    if (!ok) snprintf(m, sizeof(m), "%s", not_saved());
     else snprintf(m, sizeof(m), "SAVED %s (%lu:%02lu)", file_name_of(rec_path),
                   (unsigned long)(secs / 60), (unsigned long)(secs % 60));
     memo_say(m);
@@ -456,9 +459,18 @@ void click_memos(Window *wn, int cx, int cy)
 // ---- the app
 static void memos_opened(Window *wn) { (void)wn; memo_scanned = 0; }
 
+static int memo_job(char *out, size_t n)
+{
+    if (!rec_on) return 0;
+    u32 s = rec_bytes / (MEMO_RATE * 2);
+    snprintf(out, n, "RECORDING A MEMO %lu:%02lu", (unsigned long)(s / 60), (unsigned long)(s % 60));
+    return 1;
+}
+
 const App app_memos = {
     .title = "VOICE MEMOS", .icon = icon_mic, .w = 180, .h = 126, .space = 12,
     .file = { { "NEW RECORDING", memo_record_toggle }, { "PLAY/STOP", memo_play_toggle },
               { "RENAME...", memo_rename }, { "MOVE TO TRASH", memo_trash }, { "CLOSE WINDOW", close_front } },
     .opened = memos_opened, .draw = draw_memos_body, .click = click_memos, .tick = memo_tick,
+    .job = memo_job, .stop = memo_record_stop,
 };

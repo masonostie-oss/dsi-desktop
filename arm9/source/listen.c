@@ -32,8 +32,7 @@ static u32 lis_seed = 12345;
 
 static void set_lis_msg(const char *s)
 {
-    clip_copy(lis_msg, sizeof(lis_msg), s, (int)sizeof(lis_msg) - 1);
-    lis_msg_until = frame + 150;
+    message(lis_msg, sizeof(lis_msg), &lis_msg_until, 150, "LISTEN", s);
 }
 
 int is_wav(const char *name)
@@ -376,10 +375,17 @@ static void menu_next(void) { listen_skip(1); }
 static void listen_opened(Window *wn) { (void)wn; if (sd_ok) listen_scan(); }     // songs copied since last time
 static int listen_scroll(Window *wn, int dir) { lis_scroll += dir; lis_clamp_scroll(wn); return 1; }
 
+static int listen_job(char *out, size_t n)
+{
+    if (music_state() != MUSIC_PLAYING) return 0;
+    snprintf(out, n, "PLAYING %s", lis_now);
+    return 1;
+}
+
 const App app_listen = {
     .title = "LISTEN", .icon = icon_listen, .w = 200, .h = 140, .space = 5,
     .file = { { "PLAY/PAUSE", listen_toggle }, { "NEXT SONG", menu_next }, { "STOP", music_stop },
               { "CLOSE WINDOW", close_front } },
     .opened = listen_opened, .draw = draw_listen_body, .click = click_listen, .scroll = listen_scroll,
-    .tick = listen_tick,
+    .tick = listen_tick, .job = listen_job, .stop = listen_stop,
 };

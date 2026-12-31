@@ -85,7 +85,7 @@ static void do_rename(void)
     while (n && ren_name[n - 1] == ' ') ren_name[--n] = 0;
     char *nm = ren_name;
     while (*nm == ' ') nm++;
-    if (!*nm) { sound_beep(); return; }
+    if (!*nm) { set_status("TYPE A NAME FIRST"); sound_beep(); return; }
     char to[PATH_LEN];
     const char *slash = strrchr(ren_path, '/');
     int dl = slash ? (int)(slash - ren_path + 1) : 0;
@@ -102,8 +102,9 @@ static void do_rename(void)
     const char *busy = file_busy(ren_path);
     if (busy) { set_status(busy); set_finder_msg(busy); sound_beep(); return; }
     if (rename(ren_path, to) != 0) {
-        set_status("RENAME FAILED");
-        set_finder_msg("RENAME FAILED");
+        const char *why = file_exists(ren_path) ? "THAT NAME DIDN'T WORK" : "IT ISN'T THERE ANY MORE";
+        set_status(why);
+        set_finder_msg(why);
         sound_beep();
         return;
     }
@@ -170,19 +171,28 @@ void before_losing(int what, void (*go)(void))
 void save_yes(void)
 {
     int ok = save_now == LOSE_NOTE ? note_save() : save_now == LOSE_DRAWING ? paint_save() : 1;
-    if (!ok) { snprintf(dlg_info[4], sizeof(dlg_info[4]), "IT COULDN'T BE SAVED. IS THE CARD FULL?"); return; }
+    if (!ok) { snprintf(dlg_info[4], sizeof(dlg_info[4]), "%s.", save_now == LOSE_NOTE || save_now == LOSE_DRAWING ? not_saved() : "IT COULDN'T BE STOPPED"); return; }
     save_left &= ~save_now;
     save_next();
 }
 
 // ---- a question with one way forward: "Remove this bookmark?"
-static const char *ask_title, *ask_yes;
-static void (*ask_go)(void);
+static const char *ask_title, *ask_no, *ask_yes;
+static void (*ask_stay)(void), (*ask_go)(void);
 
 void ask_first(const char *title, const char *what, const char *more, const char *yes, void (*go)(void))
 {
+    ask_two(title, what, more, "CANCEL", yes, NULL, go);
+}
+
+// ...and one where both answers do something. B is the first one.
+void ask_two(const char *title, const char *what, const char *more, const char *no, const char *yes,
+             void (*stay)(void), void (*go)(void))
+{
     ask_title = title;
+    ask_no = no;
     ask_yes = yes;
+    ask_stay = stay;
     ask_go = go;
     clip_copy(dlg_info[0], sizeof(dlg_info[0]), what, (DLG_W - 20) / 4);
     clip_copy(dlg_info[1], sizeof(dlg_info[1]), more, (DLG_W - 20) / 4);
@@ -254,7 +264,8 @@ void draw_dialog(void)
         if (save_now == LOSE_JOBS) {
             text_s(DLG_X + 10, DLG_Y + 8, "STILL WORKING", BLACK, 2);
             text(DLG_X + 10, DLG_Y + 25, jobs_running(), BLACK);
-            text(DLG_X + 10, DLG_Y + 33, rec_on ? "STOPPING KEEPS WHAT IT HAS SO FAR." : "STOPPING LEAVES OUT WHAT ISN'T DONE.", BLACK);
+            text(DLG_X + 10, DLG_Y + 33, rec_on ? "STOPPING KEEPS WHAT IT HAS SO FAR." :
+                 trash_emptying() && !copy_busy() ? "STOPPING LEAVES THE REST IN THE TRASH." : "STOPPING LEAVES OUT WHAT ISN'T DONE.", BLACK);
         } else {
             text_s(DLG_X + 10, DLG_Y + 8, "SAVE CHANGES?", BLACK, 2);
             clip_copy(nm, sizeof(nm), p[0] ? file_name_of(p) : save_now == LOSE_NOTE ? "A NEW NOTE" : "A NEW DRAWING", 44);
@@ -282,9 +293,9 @@ void draw_dialog(void)
         text_s(DLG_X + 10, DLG_Y + 8, ask_title, BLACK, 2);
         text(DLG_X + 10, DLG_Y + 25, dlg_info[0], BLACK);
         text(DLG_X + 10, DLG_Y + 33, dlg_info[1], BLACK);
-        draw_button(DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, "CANCEL");
+        draw_button(DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, ask_no);
         draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, ask_yes);
-        frame_rect(DLG_CANCEL_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
+        frame_rect((ask_stay ? DLG_DELETE_X : DLG_CANCEL_X) - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
     } else if (dlg_kind == DLGK_FIND) {
         text_s(DLG_X + 10, DLG_Y + 6, "FIND", BLACK, 2);
         text(DLG_X + 70, DLG_Y + 9, "TYPE ON KEYS, ENTER = FIND", BLACK);
@@ -331,6 +342,14 @@ void draw_dialog(void)
     }
 }
 
+// B: closes the box, which is its first answer.
+void dialog_b(void)
+{
+    int k = dlg_kind;
+    dlg_kind = DLGK_NONE;
+    if (k == DLGK_ASK && ask_stay) ask_stay();
+}
+
 void dialog_click(int cx, int cy)
 {
     if (dlg_kind == DLGK_SAVE) {
@@ -345,7 +364,7 @@ void dialog_click(int cx, int cy)
         return;
     }
     if (dlg_kind == DLGK_ASK || dlg_kind == DLGK_FIND) {
-        if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
+        if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dialog_b();
         else if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) {
             if (dlg_kind == DLGK_FIND) { do_find(); return; }
             dlg_kind = DLGK_NONE;

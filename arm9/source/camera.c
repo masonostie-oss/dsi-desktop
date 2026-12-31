@@ -39,10 +39,9 @@ static void alb_dir_path(char *out, size_t n)
     snprintf(out, n, "%sPictures", card_root);
 }
 
-static void cam_say(const char *m)
+static void cam_say(const char *s)
 {
-    snprintf(cam_msg, sizeof(cam_msg), "%s", m);
-    cam_msg_until = frame + 240;
+    message(cam_msg, sizeof(cam_msg), &cam_msg_until, 240, "CAMERA", s);
 }
 
 static int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
@@ -256,7 +255,7 @@ static void cam_snap(void)
     FILE *f = fopen(path, "wb");
     if (!f) {
         free(yuv);
-        cam_say("SAVE FAILED");
+        cam_say(not_saved());
         sound_beep();
         cam_restart();                               // back to the live view
         cam_xfer_frame = frame;
@@ -299,8 +298,8 @@ static void cam_snap(void)
     if (!ok) { unlink(path); sound_beep(); }         // no broken photo left in Album
     else sound_done();
     char m[40];
-    snprintf(m, sizeof(m), ok ? "SAVED PHOTO%03d.BMP" : "SAVE FAILED", n);
-    cam_say(m);
+    snprintf(m, sizeof(m), "SAVED PHOTO%03d.BMP", n);
+    cam_say(ok ? m : not_saved());
     for (int i = 0; i < 40; i++) swiWaitForVBlank();   // let the photo be seen
     cam_restart();                                   // back to the live view, from scratch
     cam_xfer_frame = frame;
@@ -586,7 +585,7 @@ void take_screenshot(void)
     }
     if (n >= 1000) { set_status("999 SHOTS: TIDY PICTURES"); sound_beep(); return; }
     FILE *f = fopen(path, "wb");
-    if (!f) { set_status("SCREENSHOT FAILED"); sound_beep(); return; }
+    if (!f) { set_status(not_saved()); sound_beep(); return; }
     u32 row = W * 3, data = row * H * 2;
     fputc('B', f); fputc('M', f);
     put32(f, 54 + data); put32(f, 0); put32(f, 54);
@@ -610,8 +609,8 @@ void take_screenshot(void)
     if (bad) fclose(f);
     if (!ok) unlink(path);                          // no half-written shot left behind
     char m[32];
-    snprintf(m, sizeof(m), ok ? "SAVED SHOT%03d.BMP" : "SCREENSHOT FAILED", n);
-    set_status(m);
+    snprintf(m, sizeof(m), "SAVED SHOT%03d.BMP", n);
+    set_status(ok ? m : not_saved());
     if (ok) sound_tick(); else sound_beep();
 }
 

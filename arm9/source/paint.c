@@ -13,7 +13,7 @@ static int paint_size = 1;         // 1 or 3 pixels
 static int paint_pen = 0;          // the press that is down began on the canvas
 static int paint_down = 0;         // a stroke is in progress
 static int paint_lx, paint_ly;     // last stroke point (canvas coords)
-static char paint_msg[24] = "";
+static char paint_msg[32] = "";
 char paint_file[PATH_LEN] = "";   // the drawing that's open, "" = a new one
 static int paint_msg_until = 0;
 static u32 paint_saved_sum = 0;   // the drawing as it was last opened or saved
@@ -151,8 +151,7 @@ static int paint_on_canvas(const Window *wn, int cx, int cy)
 
 void set_paint_msg(const char *s)
 {
-    clip_copy(paint_msg, sizeof(paint_msg), s, (int)sizeof(paint_msg) - 1);
-    paint_msg_until = frame + 150;
+    message(paint_msg, sizeof(paint_msg), &paint_msg_until, 150, "PAINT", s);
     set_status(s);                       // also in the menu bar
 }
 
@@ -181,7 +180,7 @@ int paint_save(void)
     // a safe save: DRAWn.BMP.new first, then swapped in, so a power cut
     // or a full card never leaves half a drawing over the old one
     FILE *f = safe_open_w(path);
-    if (!f) { set_paint_msg("SAVE FAILED"); sound_beep(); return 0; }
+    if (!f) { set_paint_msg(not_saved()); sound_beep(); return 0; }
     u32 row = (PAINT_W + 3) & ~3u;            // 8 bits per pixel, rows padded to 4
     u32 data = row * PAINT_H, off = 14 + 40 + 64;
     fputc('B', f); fputc('M', f);
@@ -205,8 +204,8 @@ int paint_save(void)
     }
     int ok = safe_commit(f, path);
     if (!ok) sound_beep();
-    char msg[24];
-    if (!ok) snprintf(msg, sizeof(msg), "SAVE FAILED");
+    char msg[32];
+    if (!ok) snprintf(msg, sizeof(msg), "%s", not_saved());
     else if (n) snprintf(msg, sizeof(msg), "SAVED DRAW%d", n);
     else snprintf(msg, sizeof(msg), "SAVED");
     if (ok && !paint_file[0]) snprintf(paint_file, sizeof(paint_file), "%s", path);   // SAVE again updates it

@@ -608,7 +608,18 @@ static int time_every_frame(void)
     return time_tick() ? 2 : 0;
 }
 
+static int timer_job(char *out, size_t n)
+{
+    if (tmr_state != 1) return 0;
+    u32 s = (tmr_left_vbl() + 59) / 60;
+    if (s >= 3600) snprintf(out, n, "TIMER: %lu:%02lu:%02lu LEFT", (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60), (unsigned long)(s % 60));
+    else snprintf(out, n, "TIMER: %lu:%02lu LEFT", (unsigned long)(s / 60), (unsigned long)(s % 60));
+    return 1;
+}
+static void timer_stop(void) { tmr_left = tmr_left_vbl(); tmr_state = 2; }
+
 const App app_time = {
     .title = "TIME", .icon = icon_clock, .w = 200, .h = 112, .space = 6,
     .draw = draw_time_body, .click = click_time, .front = time_front, .tick = time_every_frame,
+    .job = timer_job, .stop = timer_stop,
 };

@@ -43,6 +43,8 @@ typedef struct App {
     int (*front)(Window *wn, const Pointing *p);  // every frame while in front; 1 = draw again
     int (*tick)(void);                 // every frame, open or not: 1 = draw again if it is open,
                                        // 2 = draw the desktop again anyway
+    int (*job)(char *out, size_t n);   // 1 = it is doing something now, and what (About > ACTIVITY)
+    void (*stop)(void);                // stops that
 } App;
 
 extern const App *const apps[];

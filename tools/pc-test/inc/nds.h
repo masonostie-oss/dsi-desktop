@@ -85,3 +85,8 @@ extern vu16 sim_vcount;
 #define soundSetMasterVolume(v) ((void)0)
 #define soundEnable() ((void)0)
 #define swiDelay(n) ((void)0)
+extern u32 sim_ime;
+#define REG_IME sim_ime
+u16 sim_keyinput(void);
+#define REG_KEYINPUT sim_keyinput()
+u8 *getHeapLimit(void); u8 *getHeapEnd(void);

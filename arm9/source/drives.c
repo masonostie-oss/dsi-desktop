@@ -446,6 +446,22 @@ void copy_stop(void)
     cj_n = 0;
 }
 
+static int copy_job(char *out, size_t n)
+{
+    if (!copy_busy()) return 0;
+    int pct = cj_size ? (int)((u64)cj_done * 100 / cj_size) : 0;
+    if (cj_n > 1) snprintf(out, n, "COPYING %d OF %d: %d%%", cj_i + 1 > cj_n ? cj_n : cj_i + 1, cj_n, pct);
+    else snprintf(out, n, "COPYING: %d%%", pct);
+    return 1;
+}
+
+static void copy_stopped(void)
+{
+    copy_stop();
+    load_dir();
+    set_finder_msg("COPY STOPPED");
+}
+
 // Is a copy still reading or writing this file, or something in this folder?
 int copy_uses(const char *path)
 {
@@ -499,7 +515,8 @@ void clip_paste(void)
     if (isdir) load_dir();
 }
 
-// One step of a copy (32 KB). Returns 1 when Drives should redraw.
+// One step of a copy: 32 KB, or 8 KB while you are pressing things, so the
+// pointer stays smooth. Returns 1 when Drives should redraw.
 int copy_tick(void)
 {
     if (!cj_n) return 0;
@@ -507,9 +524,9 @@ int copy_tick(void)
         if (cj_i >= cj_n) {
             cj_n = 0;
             load_dir();
-            char m[32];
-            if (!cj_files) snprintf(m, sizeof(m), "COPY FAILED");
-            else if (cj_failed) snprintf(m, sizeof(m), "%d COPIED, %d FAILED", cj_files, cj_failed);
+            char m[64];
+            if (!cj_files) snprintf(m, sizeof(m), "NOT COPIED: %s", card_why());
+            else if (cj_failed) snprintf(m, sizeof(m), "%d COPIED, %d NOT: %s", cj_files, cj_failed, card_why());
             else if (cj_short) snprintf(m, sizeof(m), "ONLY %d COPIED: TOO MANY", cj_files);
             else snprintf(m, sizeof(m), "COPIED");
             set_finder_msg(m);
@@ -530,11 +547,12 @@ int copy_tick(void)
         fseek(cj_in, 0, SEEK_SET);
         cj_done = 0;
     }
-    size_t got = fread(cj_buf, 1, 32 * 1024, cj_in);
+    size_t want = hands_off() ? 32 * 1024 : 8 * 1024;
+    size_t got = fread(cj_buf, 1, want, cj_in);
     int bad = got && fwrite(cj_buf, 1, got, cj_out) != got;
     if (ferror(cj_in)) bad = 1;
     cj_done += (u32)got;
-    if (got < 32 * 1024 || bad) {
+    if (got < want || bad) {
         fclose(cj_in);
         if (fclose(cj_out) != 0) bad = 1;
         cj_in = cj_out = NULL;
@@ -767,5 +785,5 @@ const App app_drives = {
               { "CLOSE WINDOW", close_front } },
     .edit = { { "UNDO", drives_undo }, { "CUT", menu_cut }, { "COPY", menu_copy }, { "PASTE", clip_paste } },
     .opened = drives_opened, .draw = draw_finder_body, .click = click_finder, .scroll = drives_scroll,
-    .tick = copy_tick,
+    .tick = copy_tick, .job = copy_job, .stop = copy_stopped,
 };

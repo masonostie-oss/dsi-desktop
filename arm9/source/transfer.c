@@ -16,9 +16,11 @@ static char xf_msg[64] = "";
 static u32 xf_seen_card = 0, xf_seen_changes = 0;
 static int xf_last_draw = 0;
 
+static void xf_say(const char *s) { message(xf_msg, sizeof(xf_msg), NULL, 0, "FILE TRANSFER", s); }
+
 static void xfer_begin(void)
 {
-    if (!sd_ok) { snprintf(xf_msg, sizeof(xf_msg), "NO SD CARD"); xf_state = 3; return; }
+    if (!sd_ok) { xf_say("NO SD CARD"); xf_state = 3; return; }
     xf_msg[0] = 0;
     xf_state = 1;
     if (net_poll() != NET_ONLINE) net_connect();
@@ -28,7 +30,7 @@ static void xfer_end(void)
 {
     xfer_stop();
     xf_state = 0;
-    snprintf(xf_msg, sizeof(xf_msg), "STOPPED");
+    xf_say("STOPPED");
 }
 
 static void xfer_addr(char *out, size_t n)
@@ -48,12 +50,12 @@ int xfer_tick(void)
         if (ns == NET_ONLINE) {
             find_card_root();
             if (xfer_start(card_root) == 0) { xf_state = 2; sound_tick(); }
-            else { xf_state = 3; snprintf(xf_msg, sizeof(xf_msg), "COULDN'T START THE SERVER"); }
+            else { xf_state = 3; xf_say("COULDN'T START THE SERVER"); }
             return 1;
         }
         if (ns == NET_FAILED || ns == NET_OFF) {
             xf_state = 3;
-            snprintf(xf_msg, sizeof(xf_msg), "%s", net_state_text());
+            xf_say(net_state_text());
             return 1;
         }
         return open && (frame & 15) == 0;
@@ -63,7 +65,7 @@ int xfer_tick(void)
         if (ns != NET_ONLINE || !xfer_running()) {
             xfer_stop();
             xf_state = 3;
-            snprintf(xf_msg, sizeof(xf_msg), "WI-FI DROPPED. PRESS START AGAIN");
+            xf_say("WI-FI DROPPED. PRESS START AGAIN");
             return 1;
         }
         const volatile xfer_info_t *in = xfer_info();
@@ -154,7 +156,16 @@ void click_xfer(Window *wn, int cx, int cy)
 // ---- the app
 static int xfer_every_frame(void) { return xfer_tick() ? 2 : 0; }     // the menu bar shows it too
 
+static int transfer_job(char *out, size_t n)
+{
+    if (xf_state != 1 && xf_state != 2) return 0;
+    int d = xf_state == 2 ? xfer_info()->dir : XFER_IDLE;
+    snprintf(out, n, d == XFER_RECEIVING ? "A FILE IS ARRIVING" : d != XFER_IDLE ? "SENDING A FILE" : "FILE TRANSFER IS ON");
+    return 1;
+}
+
 const App app_transfer = {
     .title = "FILE TRANSFER", .icon = icon_xfer, .w = 210, .h = 118, .space = 13,
     .draw = draw_xfer_body, .click = click_xfer, .tick = xfer_every_frame,
+    .job = transfer_job, .stop = xfer_end,
 };

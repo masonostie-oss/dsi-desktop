@@ -35,6 +35,8 @@ void du_set(int kind, const char *a, const char *b);
 int trash_move(const char *path);
 void ask_delete(int idx);
 void trash_scan(void);
+int trash_emptying(void);
+void trash_stop(void);
 void ask_empty_trash(void);
 void do_delete(void);
 void draw_confirm(void);

@@ -39,8 +39,7 @@ char own_path[ARC_PATH_LEN] = "";   // where the desktop's .nds lives
 
 void set_arc_msg(const char *s)
 {
-    clip_copy(arc_msg, sizeof(arc_msg), s, (int)sizeof(arc_msg) - 1);
-    arc_msg_until = frame + 180;
+    message(arc_msg, sizeof(arc_msg), &arc_msg_until, 180, "ARCADE", s);
 }
 
 static int str_ieq_n(const char *a, const char *b, size_t n)
@@ -226,6 +225,13 @@ static u8 arc_kind(int i)
 // ---- nds-bootstrap hand-off for retail games
 // Is anything there by that name, file or folder? (fopen can't open a
 // folder, so a folder used to look free and a rename onto it then failed.)
+static const char *no_save_file(void)
+{
+    static char m[32];
+    snprintf(m, sizeof(m), "NO SAVE FILE: %s", card_why());
+    return m;
+}
+
 int file_exists(const char *p)
 {
     struct stat st;
@@ -567,11 +573,11 @@ static const char *arc_start_dsiware(const Game *g)
         !dsiware_save_path(g->path, ".prv", prvp, sizeof(prvp)) ||
         !dsiware_save_path(g->path, ".bnr", bnrp, sizeof(bnrp)))
         return "PATH TOO LONG";
-    if (pub && !file_exists(pubp) && !make_fat12_image(pubp, pub)) return "SAVE FILE FAILED";
-    if (prv && !file_exists(prvp) && !make_fat12_image(prvp, prv)) return "SAVE FILE FAILED";
+    if (pub && !file_exists(pubp) && !make_fat12_image(pubp, pub)) return no_save_file();
+    if (prv && !file_exists(prvp) && !make_fat12_image(prvp, prv)) return no_save_file();
     if (bnr_save && !file_exists(bnrp)) {
         FILE *b = safe_open_w(bnrp);
-        if (!b) return "SAVE FILE FAILED";
+        if (!b) return no_save_file();
         static u8 zero[0x400];
         memset(zero, 0, sizeof(zero));
         zero[0] = 0x03; zero[1] = 0x01;          // banner version 0x0103 (DSi)
@@ -582,7 +588,7 @@ static const char *arc_start_dsiware(const Game *g)
         }
         if (ok) ok = safe_commit(b, bnrp);
         else { fclose(b); safe_drop(bnrp); }
-        if (!ok) return "SAVE FILE FAILED";
+        if (!ok) return no_save_file();
     }
 
     guess_own_path();
@@ -598,7 +604,7 @@ static const char *arc_start_dsiware(const Game *g)
                            "1", "5", "0", "0",
                            "0", "1", own_path };
     int nk = own_path[0] ? 17 : 16;
-    if (!ini_set_keys(ini, keys, vals, nk)) return "INI WRITE FAILED";
+    if (!ini_set_keys(ini, keys, vals, nk)) return not_saved();
 
     launch_result_t r = launch_stage(nbs);
     if (r != LAUNCH_OK) return launch_result_str(r);
@@ -615,7 +621,7 @@ static const char *arc_start_retail(const Game *g)
     if (!file_exists(nbs)) return "NO NDS-BOOTSTRAP IN _NDS";
     snprintf(ini, sizeof(ini), "%s_nds/nds-bootstrap.ini", card_root);
 
-    if (!arc_prepare_save(g->path, sav, sizeof(sav))) return "SAVE FILE FAILED";
+    if (!arc_prepare_save(g->path, sav, sizeof(sav))) return no_save_file();
 
     // Per-game settings TWiLight may have left from the last game go back to
     // their automatic values. QUIT_PATH is only set when we know our path.
@@ -637,7 +643,7 @@ static const char *arc_start_retail(const Game *g)
     const char *vals[] = { g->path, sav, "0", "0", "0", "", "", lang,
                            o.dsi ? "1" : "0", o.cpu ? "1" : "0", o.vram ? "1" : "0", own_path };
     int nk = own_path[0] ? 12 : 11;
-    if (!ini_set_keys(ini, keys, vals, nk)) return "INI WRITE FAILED";
+    if (!ini_set_keys(ini, keys, vals, nk)) return not_saved();
 
     launch_result_t r = launch_stage(nbs);
     if (r != LAUNCH_OK) return launch_result_str(r);
@@ -754,7 +760,7 @@ static const char *arc_start_gba(const Game *g)
     const char *keys[] = { "NDS_PATH", "HOMEBREW_ARG", "RAM_DRIVE_PATH",
                            "DSI_MODE", "BOOST_CPU", "BOOST_VRAM" };
     const char *vals[] = { emu, g->path, "", "0", "1", "0" };
-    if (!ini_set_keys(ini, keys, vals, 6)) return "INI WRITE FAILED";
+    if (!ini_set_keys(ini, keys, vals, 6)) return not_saved();
 
     launch_result_t r = launch_stage_arg(nbs, g->path);
     return r == LAUNCH_OK ? NULL : launch_result_str(r);

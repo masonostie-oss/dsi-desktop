@@ -5,6 +5,7 @@
 #include "desktop.h"
 
 static void note_rowcol(int idx, int cols, int *row, int *col);
+static int note_read(FILE *f);
 static int note_index_at(int row, int col, int cols);
 
 int NOTE_MAX = NOTE_MAX_DS;
@@ -235,7 +236,7 @@ void note_clear(void)
     note_set_cursor(0);
 }
 
-void note_new(void)
+static void note_blank(void)
 {
     note_touched(0);
     note_len = 0;
@@ -246,7 +247,21 @@ void note_new(void)
     note_undo_len = -1;
     note_bom = note_crlf = 0;
     note_is_saved();
-    set_status("NEW NOTE");
+}
+void note_new(void) { note_blank(); set_status("NEW NOTE"); }
+
+// The note as its file has it: the mark at the start and the line ends it came with.
+static int note_write(FILE *f)
+{
+    if (note_bom && fwrite("\xEF\xBB\xBF", 1, 3, f) != 3) return 0;
+    for (int i = 0; i < note_len; ) {                  // whole lines, with the file's own endings
+        const char *nl = note_crlf ? memchr(note + i, '\n', (size_t)(note_len - i)) : NULL;
+        size_t n = nl ? (size_t)(nl - (note + i)) : (size_t)(note_len - i);
+        if (n && fwrite(note + i, 1, n, f) != n) return 0;
+        i += (int)n;
+        if (nl) { if (fwrite("\r\n", 1, 2, f) != 2) return 0; i++; }
+    }
+    return 1;
 }
 
 // Returns 1 when the note is safely on the card.
@@ -273,20 +288,13 @@ int note_save(void)
     FILE *f = safe_open_w(note_path);
     int ok = f != NULL;
     if (ok) {
-        if (note_bom && fwrite("\xEF\xBB\xBF", 1, 3, f) != 3) ok = 0;
-        for (int i = 0; i < note_len && ok; ) {        // whole lines, with the file's own endings
-            const char *nl = note_crlf ? memchr(note + i, '\n', (size_t)(note_len - i)) : NULL;
-            size_t n = nl ? (size_t)(nl - (note + i)) : (size_t)(note_len - i);
-            if (n && fwrite(note + i, 1, n, f) != n) ok = 0;
-            i += (int)n;
-            if (nl) { if (fwrite("\r\n", 1, 2, f) != 2) ok = 0; i++; }
-        }
+        ok = note_write(f);
         if (!ok) { fclose(f); safe_drop(note_path); }
         else ok = safe_commit(f, note_path);
     }
     if (!ok) {
         if (fresh) note_path[0] = 0;                   // it has no file after all
-        set_status("CARD FULL OR LOCKED?");
+        set_status(not_saved());
         sound_beep();
         return 0;
     }
@@ -298,11 +306,19 @@ int note_save(void)
 
 int note_load(const char *path)
 {
-    char *buf = note_load_buf;
-
     FILE *f = fopen(path, "rb");
-    if (!f) { set_status("OPEN FAILED"); return 0; }
+    if (!f) { set_status(cant_read(path)); return 0; }
 
+    if (!note_read(f)) return 0;
+    clip_copy(note_path, sizeof(note_path), path, (int)sizeof(note_path));
+    note_is_saved();
+    return 1;
+}
+
+// Fill the note from an open file, and close it.
+static int note_read(FILE *f)
+{
+    char *buf = note_load_buf;
     // Read one byte past the limit so a file that doesn't fit is refused
     // instead of being cut short (and then saved back truncated).
     size_t n = fread(buf, 1, NOTE_MAX + 1, f);
@@ -330,10 +346,131 @@ int note_load(const char *path)
     note_anchor = -1;
     note_undo_len = -1;
     note_follow = 0;   // show the top of the file
-
-    clip_copy(note_path, sizeof(note_path), path, (int)sizeof(note_path));
-    note_is_saved();
     return 1;
+}
+
+// ---- a backup of what isn't saved yet
+// While a note has changes that aren't on the card, a copy goes to
+// _nds/dsi-desktop-note.bak a few seconds after you stop typing (and at least
+// once a minute). It is taken away when the note is saved, or when you leave
+// the desktop. So the file is only there at the next start after a crash or a
+// power cut, and only then the desktop asks about it.
+static int bk_there = 0;             // the file is on the card
+static int bk_ver = 0;               // the note_ver it holds
+static char bk_name[48];
+static int bk_ask = 0;               // found one at the start: ask about it
+
+static void bk_file(char *out, size_t n)
+{
+    find_card_root();
+    snprintf(out, n, "%s_nds/dsi-desktop-note.bak", card_root);
+}
+
+int note_backed_up(void) { return bk_there && !bk_ask; }
+
+void note_backup_drop(void)
+{
+    char p[64];
+    bk_ver = -1;
+    if (!bk_there || bk_ask) return;             // one that waits for an answer stays
+    bk_file(p, sizeof(p));
+    remove(p);
+    bk_there = 0;
+}
+
+// Read it into the note. Its first line says which file it was, if any.
+static int bk_read(void)
+{
+    char p[64], line[PATH_LEN + 4] = "";
+    bk_file(p, sizeof(p));
+    FILE *f = safe_open_r(p);
+    if (!f) return 0;
+    if (!fgets(line, sizeof(line), f) || strncmp(line, "NOTE ", 5)) { fclose(f); return 0; }
+    line[strcspn(line, "\r\n")] = 0;
+    if (!note_read(f)) return 0;
+    snprintf(note_path, sizeof(note_path), "%s", line + 5);
+    return 1;
+}
+
+static void bk_yes(void)
+{
+    bk_ask = 0;
+    if (!bk_read()) { set_status(cant_read(note_path)); sound_beep(); return; }
+    if (note_path[0] && !file_exists(note_path)) note_path[0] = 0;
+    note_saved_len = -1;                         // it isn't saved
+    note_ver++;
+    bk_ver = note_ver;                           // and this is what the backup has
+    open_window("NOTEBOOK");
+    set_status("HERE IT IS. PRESS SAVE");
+}
+
+// Not wanted: into the Trash as a text file, in case it is after all.
+static void bk_no(void)
+{
+    char td[64], to[PATH_LEN];
+    bk_ask = 0;
+    if (!bk_read()) return;
+    trash_dir_for(card_root, td, sizeof(td));
+    mkdir(td, 0777);
+    free_name(to, sizeof(to), td, note_path[0] ? file_name_of(note_path) : "note.txt");
+    FILE *f = safe_open_w(to);
+    int ok = f && note_write(f);
+    if (f) ok = safe_commit(f, to) && ok;
+    note_blank();
+    if (ok) note_backup_drop();
+    set_status(ok ? "IT'S IN THE TRASH" : not_saved());
+}
+
+// At the start: is there one?
+void note_backup_find(void)
+{
+    if (!sd_ok || !bk_read()) { note_blank(); return; }
+    bk_there = 1;
+    char was[PATH_LEN];
+    snprintf(was, sizeof(was), "%s", note_path);
+    u32 sum = sum_of(note, (size_t)note_len);
+    int len = note_len, same = 0;
+    if (was[0] && file_exists(was) && note_load(was))      // saved just before the power went?
+        same = note_len == len && sum_of(note, (size_t)note_len) == sum;
+    note_blank();
+    if (same || !len) note_backup_drop();
+    else {
+        bk_ask = 1;
+        snprintf(bk_name, sizeof(bk_name), "%s", was[0] ? file_name_of(was) : "A NEW NOTE");
+    }
+}
+
+static int note_tick(void)
+{
+    static int seen = 0, seen_at = 0, since = 0;
+    if (bk_ask) {
+        if (dlg_kind == DLGK_NONE && !confirm_open && !cam_on && frame > 20)
+            ask_two("UNSAVED NOTE FOUND", bk_name, "THE DESKTOP STOPPED BEFORE IT WAS SAVED.", "TRASH IT", "OPEN IT", bk_no, bk_yes);
+        return 0;
+    }
+    if (!sd_ok || note_ver == bk_ver) return 0;
+    if (note_ver != seen) {
+        seen = note_ver;
+        seen_at = frame;
+        if (!since) since = frame;
+        if (bk_there && !note_changed()) { note_backup_drop(); bk_ver = note_ver; since = 0; }
+        return 0;
+    }
+    if (cam_on || rec_on || (frame - seen_at < 5 * 60 && frame - since < 60 * 60)) return 0;
+    since = 0;
+    bk_ver = note_ver;
+    if (!note_changed()) { note_backup_drop(); bk_ver = note_ver; return 0; }
+    char p[64], dir[24];
+    bk_file(p, sizeof(p));
+    snprintf(dir, sizeof(dir), "%s_nds", card_root);
+    mkdir(dir, 0777);
+    FILE *f = safe_open_w(p);
+    if (!f) return 0;
+    fprintf(f, "NOTE %s\n", note_path);
+    int ok = note_write(f);
+    if (!ok) { fclose(f); safe_drop(p); }
+    else if (safe_commit(f, p)) bk_there = 1;
+    return 0;
 }
 
 static char open_next[PATH_LEN];
@@ -699,5 +836,5 @@ const App app_notebook = {
               { "INSERT DATE AND TIME", insert_date_time },
               { "CLEAR NOTE", menu_clear } },
     .draw = draw_notes_body, .click = click_notes, .type = notes_type, .arrow = note_move,
-    .scroll = notes_scroll, .front = notes_front,
+    .scroll = notes_scroll, .front = notes_front, .tick = note_tick,
 };
