@@ -9,7 +9,7 @@
 
 // Shown in the About box so it is obvious which build is running. Bump it
 // whenever a step is delivered.
-#define BUILD_TAG "C28"
+#define BUILD_TAG "1.2 TEST 1"
 
 #define BATT_W 15   // menu-bar battery, with its nub
 
