@@ -4,8 +4,6 @@
 
 #include "desktop.h"
 
-#define MAX_WINS 3
-
 Window wins[MAX_WINS];
 int nwins = 0;
 
@@ -18,14 +16,6 @@ int find_win(const char *title)
     return -1;
 }
 
-int is_finder(const Window *wn) { return strcmp(wn->title, "DRIVES") == 0; }
-int is_notes(const Window *wn)  { return strcmp(wn->title, "NOTEBOOK") == 0; }
-int is_arcade(const Window *wn) { return strcmp(wn->title, "ARCADE") == 0; }
-int is_listen(const Window *wn) { return strcmp(wn->title, "LISTEN") == 0; }
-int is_time(const Window *wn)   { return strcmp(wn->title, "TIME") == 0; }
-int is_poppol(const Window *wn) { return strcmp(wn->title, "POPPOL") == 0; }
-int is_web(const Window *wn)    { return strcmp(wn->title, "WEB") == 0; }
-int is_camera(const Window *wn) { return strcmp(wn->title, "CAMERA") == 0; }
 
 void bring_to_front(int i)
 {
@@ -46,6 +36,8 @@ void close_win(int i)
     for (; i < nwins - 1; i++) wins[i] = wins[i + 1];
     nwins--;
 }
+
+void close_front(void) { if (nwins) close_win(nwins - 1); }
 
 // Topmost window under (x, y), or -1.
 int win_at(int x, int y)
@@ -84,15 +76,8 @@ const char *file_name_of(const char *path)
     return s ? s + 1 : path;
 }
 
-int is_settings(const Window *wn) { return strcmp(wn->title, "SETTINGS") == 0; }
-int is_utilities(const Window *wn) { return strcmp(wn->title, "UTILITIES") == 0; }
-int is_calc(const Window *wn)      { return strcmp(wn->title, "CALCULATOR") == 0; }
-int is_paint(const Window *wn)     { return strcmp(wn->title, "PAINT") == 0; }
 
-static int is_about(const Window *wn)    { return strcmp(wn->title, "ABOUT") == 0; }
 
-int is_memos(const Window *wn)    { return strcmp(wn->title, "VOICE MEMOS") == 0; }
-int is_xfer(const Window *wn)     { return strcmp(wn->title, "FILE TRANSFER") == 0; }
 
 // Is this window, shadow and all, behind another one?
 int win_hidden(int i)
@@ -149,40 +134,27 @@ void draw_window(const Window *wn, int active)
         }
     }
 
-    if (is_notes(wn))
-        draw_notes_body(wn);
-    else if (is_finder(wn))
-        draw_finder_body(wn);
-    else if (is_arcade(wn))
-        draw_arcade_body(wn);
-    else if (is_listen(wn))
-        draw_listen_body(wn);
-    else if (is_time(wn))
-        draw_time_body(wn);
-    else if (is_web(wn))
-        draw_web_body(wn);
-    else if (is_poppol(wn))
-        draw_poppol_body(wn);
-    else if (is_settings(wn))
-        draw_settings_body(wn);
-    else if (is_about(wn))
-        draw_about_body(wn);
-    else if (is_utilities(wn))
-        draw_utilities_body(wn);
-    else if (is_calc(wn))
-        draw_calculator_body(wn);
-    else if (is_paint(wn))
-        draw_paint_body(wn);
-    else if (strcmp(wn->title, "TRASH") == 0)
-        draw_trash_body(wn);
-    else if (is_camera(wn))
-        draw_camera_body(wn);
-    else if (is_memos(wn))
-        draw_memos_body(wn);
-    else if (is_xfer(wn))
-        draw_xfer_body(wn);
-    else
-        text(x + 8, y + TITLE_H + 8, "COMING SOON", BLACK);
+    wn->app->draw(wn);
+}
+
+// A new window goes a little down and right of the others, in the first of
+// these places where no other window's title bar would be covered.
+static void place_window(Window *wn)
+{
+    static const u8 at[MAX_WINS][2] = { { 40, 30 }, { 56, 44 }, { 72, 58 }, { 8, 20 }, { 24, 72 }, { 88, 16 } };
+    int best = 0, most = -1;
+    for (int i = 0; i < MAX_WINS && most < 14; i++) {
+        int x = at[i][0], y = at[i][1], room = 100;
+        if (x + wn->w > W) x = W - wn->w;
+        if (y + wn->h > H) y = H - wn->h;
+        for (int k = 0; k < nwins - 1; k++) {
+            int dx = abs(wins[k].x - x), dy = abs(wins[k].y - y), far = dx > dy ? dx : dy;
+            if (far < room) room = far;
+        }
+        if (room > most) { most = room; best = i; }
+    }
+    wn->x = at[best][0];
+    wn->y = at[best][1];
 }
 
 // Open (or bring forward) the window with this title. When MAX_WINS are
@@ -194,83 +166,26 @@ Window *open_window(const char *title)
         bring_to_front(i);
         return front_win();
     }
+    const App *a = app_find(title);
+    if (!a) return front_win();
 
-    if (nwins == MAX_WINS) close_win(0);
-    spaces_note_app(title);
-    tip_note_open(title);
-
-    // place a new window offset from the one already open
-    Window *wn = &wins[nwins++];
-    wn->title = title;
-    wn->x = 40 + 16 * (nwins - 1);
-    wn->y = 30 + 14 * (nwins - 1);
-    if (is_arcade(wn) && arc_view) {
-        wn->x = 0;
-        wn->y = MENU_H;
-        wn->w = W;
-        wn->h = H - MENU_H;
-    } else if (is_arcade(wn)) {
-        wn->w = 190;
-        wn->h = 140;
-    } else if (is_web(wn)) {
-        wn->w = W;
-        wn->h = H - MENU_H;
-    } else if (is_time(wn)) {
-        wn->w = 200;
-        wn->h = 112;
-    } else if (is_poppol(wn)) {
-        wn->x = 24;
-        wn->y = MENU_H + 6;
-        wn->w = 208;
-        wn->h = 150;
-    } else if (is_listen(wn)) {
-        wn->w = 200;
-        wn->h = 140;
-        if (sd_ok) listen_scan();     // pick up songs copied since last time
-    } else if (is_settings(wn)) {
-        wn->w = 216;
-        wn->h = 112;
-        ed_touched = 0;
-        battery_frame = -1000;
-    } else if (is_about(wn)) {
-        wn->w = 160;
-        wn->h = 134;
-    } else if (is_utilities(wn)) {
-        wn->w = 244;
-        wn->h = 60;
-    } else if (is_calc(wn)) {
-        wn->w = 100;
-        wn->h = 112;
-    } else if (is_xfer(wn)) {
-        wn->w = 210;
-        wn->h = 118;
-    } else if (is_memos(wn)) {
-        wn->w = 180;
-        wn->h = 126;
-        memo_scanned = 0;
-    } else if (is_paint(wn)) {
-        wn->w = 210;
-        wn->h = 140;
-    } else if (is_finder(wn)) {
-        wn->w = 170;
-        wn->h = 120;
-        if (sd_ok) load_dir();
-    } else if (is_notes(wn)) {
-        wn->w = 150;
-        wn->h = 100;
-    } else if (strcmp(title, "TRASH") == 0) {
-        wn->w = 150;
-        wn->h = 92;
-        trash_scan();
-    } else if (is_camera(wn)) {
-        wn->w = 140;
-        wn->h = 58;
-        cam_view = 0;
-        cam_pending = 1;           // opening it goes straight to the camera
-    } else {
-        wn->w = 130;
-        wn->h = 90;
+    if (nwins == MAX_WINS) {                // the one at the back makes room
+        char m[24];
+        snprintf(m, sizeof(m), "CLOSED %s", wins[0].title);
+        set_status(m);
+        close_win(0);
     }
+    spaces_note_app(a->title);
+    tip_note_open(a->title);
+
+    Window *wn = &wins[nwins++];
+    wn->app = a;
+    wn->title = a->title;
+    wn->w = a->w;
+    wn->h = a->h;
+    if (a->x || a->y) { wn->x = a->x; wn->y = a->y; }
+    else place_window(wn);
+    if (a->opened) a->opened(wn);
     if (wn->x + wn->w > W) wn->x = W - wn->w;
     if (wn->y + wn->h > H) wn->y = H - wn->h;
     return wn;

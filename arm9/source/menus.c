@@ -6,75 +6,62 @@
 
 #define NITEMS(a) ((int)(sizeof(a) / sizeof(a[0])))
 
-// OWL, View and Special are always the same. File and Edit follow the front
-// window, so they always act on what you are looking at.
-static const MenuItem mi_owl[]   = { { "ABOUT DSI DESKTOP", MA_ABOUT }, { "SETTINGS", MA_SETTINGS },
-                                     { "RESTART DESKTOP", MA_RESTART } };
-static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_NOTEBOOK },
-                                     { "ARCADE", MA_ARCADE }, { "LISTEN", MA_LISTEN }, { "TIME", MA_TIME },
-                                     { "WEB", MA_WEB }, { "POPPOL", MA_POPPOL },
-                                     { "UTILITIES", MA_UTILITIES }, { "CALCULATOR", MA_CALC },
-                                     { "PAINT", MA_PAINT }, { "VOICE MEMOS", MA_MEMOS },
-                                     { "FILE TRANSFER", MA_XFER },
-                                     { "CAMERA", MA_CAMERA },
-                                     { "TRASH", MA_TRASH }, { "SETTINGS", MA_SETTINGS },
-                                     { "CLEAN UP DESKTOP", MA_CLEAN_UP } };
-static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
-                                     { "EMPTY TRASH...", MA_EMPTY_TRASH }, { "TAKE SCREENSHOT (L+R)", MA_SCREENSHOT },
-                                     { "LEAVE DESKTOP...", MA_LEAVE }, { "SHUT DOWN", MA_SHUTDOWN } };
+// The square, View and Special are always the same. File and Edit belong to
+// the app in front, so they always act on what you are looking at.
+static void open_about(void)    { app_open(&app_about); }
+static void open_settings(void) { app_open(&app_settings); }
+static void next_song(void)     { listen_skip(1); }
+static void screenshot(void)    { shot_pending = 1; }
+static void leave_box(void)     { dlg_kind = DLGK_LEAVE; }
+static void nothing(void)       { }
 
-static const MenuItem mf_note[]   = { { "NEW NOTE", MA_NEW_NOTE }, { "OPEN NOTE...", MA_OPEN_NOTE },
-                                      { "SAVE NOTE", MA_SAVE_NOTE }, { "SAVE AS NEW", MA_SAVE_NEW_NOTE },
-                                      { "RENAME NOTE...", MA_RENAME_NOTE }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mf_paint[]  = { { "NEW DRAWING", MA_NEW_DRAWING }, { "OPEN DRAWING...", MA_OPEN_DRAWING },
-                                      { "SAVE DRAWING", MA_SAVE_DRAWING }, { "SAVE AS NEW", MA_SAVE_NEW_DRAWING },
-                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mf_drives[] = { { "OPEN", MA_OPEN_FILE }, { "GET INFO", MA_GET_INFO },
-                                      { "NEW FOLDER", MA_NEW_FOLDER }, { "RENAME...", MA_RENAME_FILE },
-                                      { "MAKE SHORTCUT", MA_SHORTCUT },
-                                      { "MOVE TO TRASH", MA_DELETE }, { "SORT: NAME/SIZE/DATE", MA_SORT },
-                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem me_drives[] = { { "UNDO", MA_UNDO_DRIVES }, { "CUT", MA_CUT }, { "COPY", MA_COPY }, { "PASTE", MA_PASTE } };
-static const MenuItem mf_camera[] = { { "TAKE PHOTOS", MA_CAMERA }, { "ALBUM", MA_ALBUM },
-                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mf_memos[] = { { "NEW RECORDING", MA_MEMO_REC }, { "PLAY/STOP", MA_MEMO_PLAY },
-                                      { "RENAME...", MA_MEMO_RENAME }, { "MOVE TO TRASH", MA_MEMO_TRASH },
-                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mf_web[]    = { { "ADD BOOKMARK", MA_ADD_BOOKMARK }, { "HOME PAGE", MA_WEB_HOME },
-                                      { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mf_arcade[] = { { "REFRESH GAMES", MA_REFRESH }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mf_listen[] = { { "PLAY/PAUSE", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
-                                      { "STOP", MA_MUSIC_STOP }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem mf_other[]  = { { "NEW NOTE", MA_NEW_NOTE }, { "CLOSE WINDOW", MA_CLOSE_WIN } };
-static const MenuItem me_note[]   = { { "UNDO", MA_UNDO_NOTE }, { "CUT", MA_CUT_TEXT }, { "COPY", MA_COPY_TEXT },
-                                      { "PASTE", MA_PASTE_TEXT }, { "SELECT ALL", MA_SELECT_ALL },
-                                      { "INSERT DATE AND TIME", MA_INSERT_DATE }, { "CLEAR NOTE", MA_CLEAR_NOTE } };
-static const MenuItem me_paint[]  = { { "UNDO", MA_UNDO_DRAWING }, { "CLEAR DRAWING", MA_CLEAR_DRAWING } };
-static const MenuItem me_none[]   = { { "NOTHING TO EDIT HERE", MA_NONE } };
+static const MenuItem mi_owl[]  = { { "ABOUT DSI DESKTOP", open_about }, { "SETTINGS", open_settings },
+                                    { "RESTART DESKTOP", restart_desktop } };
+static const MenuItem mi_spec[] = { { "PLAY/PAUSE MUSIC", listen_toggle }, { "NEXT SONG", next_song },
+                                    { "EMPTY TRASH...", ask_empty_trash }, { "TAKE SCREENSHOT (L+R)", screenshot },
+                                    { "LEAVE DESKTOP...", leave_box }, { "SHUT DOWN", ask_shut_down } };
+static const MenuItem mi_file[] = { { "NEW NOTE", note_ask_new }, { "CLOSE WINDOW", close_front } };
+static const MenuItem mi_none[] = { { "NOTHING TO EDIT HERE", nothing } };
+static MenuItem mi_view[24];        // every app, made from the list in apps.c
 
 Menu menus[NMENUS] = {
     { NULL,      3,  mi_owl,  NITEMS(mi_owl) },     // drawn as the black square
-    { "FILE",    18, mf_other, NITEMS(mf_other) },
-    { "EDIT",    40, me_none, NITEMS(me_none) },
-    { "VIEW",    62, mi_view, NITEMS(mi_view) },
+    { "FILE",    18, mi_file, NITEMS(mi_file) },
+    { "EDIT",    40, mi_none, NITEMS(mi_none) },
+    { "VIEW",    62, mi_view, 0 },
     { "SPECIAL", 84, mi_spec, NITEMS(mi_spec) },
 };
 
-#define SETM(m, arr) do { menus[m].items = arr; menus[m].n = NITEMS(arr); } while (0)
+static void use_menu(int m, const MenuItem *own, const MenuItem *other, int nother)
+{
+    int n = 0;
+    while (own && n < MENU_MAX && own[n].label) n++;
+    menus[m].items = n ? own : other;
+    menus[m].n = n ? n : nother;
+}
 
 void menus_refresh(void)
 {
-    Window *fw = front_win();
-    if (fw && is_notes(fw))       { SETM(1, mf_note);   SETM(2, me_note); }
-    else if (fw && is_paint(fw))  { SETM(1, mf_paint);  SETM(2, me_paint); }
-    else if (fw && is_finder(fw)) { SETM(1, mf_drives); SETM(2, me_drives); }
-    else if (fw && is_camera(fw)) { SETM(1, mf_camera); SETM(2, me_none); }
-    else if (fw && is_web(fw))    { SETM(1, mf_web);    SETM(2, me_none); }
-    else if (fw && is_memos(fw))  { SETM(1, mf_memos);  SETM(2, me_none); }
-    else if (fw && is_arcade(fw)) { SETM(1, mf_arcade); SETM(2, me_none); }
-    else if (fw && is_listen(fw)) { SETM(1, mf_listen); SETM(2, me_none); }
-    else                          { SETM(1, mf_other);  SETM(2, me_none); }
+    if (!menus[MENU_VIEW].n) {
+        int n = 0;
+        for (int i = 0; i < napps && n < NITEMS(mi_view) - 1; i++)
+            if (!apps[i]->hidden) mi_view[n++].label = apps[i]->title;
+        mi_view[n].label = "CLEAN UP DESKTOP";
+        mi_view[n++].run = icons_clean_up;
+        menus[MENU_VIEW].n = n;
+    }
+    const Window *fw = front_win();
+    use_menu(1, fw ? fw->app->file : NULL, mi_file, NITEMS(mi_file));
+    use_menu(2, fw ? fw->app->edit : NULL, mi_none, NITEMS(mi_none));
 }
+
+void menu_run(int m, int i)
+{
+    const MenuItem *it = &menus[m].items[i];
+    if (it->run) it->run();
+    else app_open(app_find(it->label));      // the View menu's apps
+}
+
 #define MENU_ITEM_H 10
 
 int menu_open = -1;
@@ -130,6 +117,16 @@ void draw_open_menu(int cx, int cy)
     for (int i = 0; i < menus[m].n; i++) {
         int iy = y + 2 + i * MENU_ITEM_H;
         if (i == hot) rect(x + 1, iy, w - 2, MENU_ITEM_H, HI);
-        text(x + 8, iy + 2, menus[m].items[i].label, i == hot ? WHITE : BLACK);
+        u8 ink = i == hot ? WHITE : BLACK;
+        text(x + 8, iy + 2, menus[m].items[i].label, ink);
+        int open = m == MENU_VIEW ? find_win(menus[m].items[i].label) : -1;
+        if (open == nwins - 1 && open >= 0) {        // a tick by the window in front
+            static const u8 tick[5] = { 1, 1, 10, 10, 4 };
+            for (int j = 0; j < 5; j++)
+                for (int k = 0; k < 4; k++)
+                    if ((tick[j] >> (3 - k)) & 1) px(x + 3 + k, iy + 2 + j, ink);
+        } else if (open >= 0) {                      // a dot by the others that are open
+            rect(x + 4, iy + 4, 2, 2, ink);
+        }
     }
 }

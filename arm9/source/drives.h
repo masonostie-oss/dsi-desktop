@@ -44,6 +44,7 @@ int copy_busy(void);
 void copy_stop(void);
 int copy_uses(const char *path);
 void path_fix_after_move(const char *from, const char *to);
+void open_folder(const char *name, const char *hint);
 void drives_undo(void);
 void new_folder(void);
 void click_finder(Window *wn, int cx, int cy);

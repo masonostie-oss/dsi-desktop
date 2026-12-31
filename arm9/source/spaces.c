@@ -31,13 +31,6 @@ typedef struct {
     char path[ARC_PATH_LEN];         // games only
 } Space;
 
-// the apps, in the order shown before anything has been used
-static const char *const sp_apps[] = {
-    "DRIVES", "NOTEBOOK", "ARCADE", "WEB", "LISTEN", "TIME",
-    "CALCULATOR", "PAINT", "POPPOL", "SETTINGS", "UTILITIES", "VOICE MEMOS", "FILE TRANSFER",
-};
-#define SP_NAPPS ((int)(sizeof(sp_apps) / sizeof(sp_apps[0])))
-
 static Space spaces[SP_MAX];
 static int nspaces = 0;
 static u32 sp_seq = 0;               // the newest "last" handed out
@@ -125,11 +118,13 @@ static const char *sp_field(const char *s, char *out, size_t n)
 void spaces_load(void)
 {
     nspaces = 0;
-    for (int i = 0; i < SP_NAPPS; i++) {
-        Space *s = &spaces[nspaces++];
-        memset(s, 0, sizeof(*s));
-        clip_copy(s->name, sizeof(s->name), sp_apps[i], SP_NAME_LEN);
-    }
+    for (int at = 1; at < 64; at++)          // in the order shown before anything has been used
+        for (int i = 0; i < napps; i++)
+            if (apps[i]->space == at && nspaces < SP_MAX) {
+                Space *s = &spaces[nspaces++];
+                memset(s, 0, sizeof(*s));
+                clip_copy(s->name, sizeof(s->name), apps[i]->title, SP_NAME_LEN);
+            }
     sp_ready = 1;
 
     char p[64];
@@ -210,15 +205,8 @@ void spaces_note_game(const char *name, const char *path)
 
 static const u16 *sp_icon_of(const char *name)
 {
-    static const struct { const char *name; const u16 *bits; } map[] = {
-        { "DRIVES", icon_hdd }, { "NOTEBOOK", icon_notes }, { "ARCADE", icon_arcade },
-        { "WEB", icon_globe }, { "LISTEN", icon_listen }, { "TIME", icon_clock },
-        { "CALCULATOR", icon_calc }, { "PAINT", icon_paint }, { "SETTINGS", icon_gear },
-        { "UTILITIES", icon_tools }, { "VOICE MEMOS", icon_mic }, { "FILE TRANSFER", icon_xfer },
-    };
-    for (int i = 0; i < (int)(sizeof(map) / sizeof(map[0])); i++)
-        if (strcmp(map[i].name, name) == 0) return map[i].bits;
-    return NULL;
+    const App *a = app_find(name);
+    return a ? a->icon : NULL;
 }
 
 static void blit_icon_2x(const u16 *icon, int x, int y)
@@ -325,14 +313,8 @@ static void spaces_open(int slot)
         arc_tab = ARC_TAB_NDS;
         set_sp_msg("GAME NOT FOUND ON SD");
         sound_beep();
-    } else if (strcmp(s->name, "WEB") == 0) {
-        web_open();
-    } else if (strcmp(s->name, "POPPOL") == 0) {
-        pp_open();
-    } else {
-        // open_window() keeps the title pointer, so hand it the constant
-        for (int k = 0; k < SP_NAPPS; k++)
-            if (strcmp(sp_apps[k], s->name) == 0) open_window(sp_apps[k]);
+    } else if (app_find(s->name)) {
+        app_open(app_find(s->name));
     }
 }
 

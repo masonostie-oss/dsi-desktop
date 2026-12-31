@@ -590,3 +590,15 @@ void click_camera(Window *wn, int cx, int cy)
     if (in_rect(cx, cy, x + 8, y + TITLE_H + 30, 56, NB_H)) { cam_view = 0; cam_pending = 1; }
     else if (in_rect(cx, cy, x + 70, y + TITLE_H + 30, 56, NB_H)) { cam_view = 1; cam_pending = 1; alb_dir[0] = 0; }
 }
+
+// ---- the app
+static void camera_go(void) { cam_view = 0; cam_pending = 1; }
+static void menu_album(void) { cam_view = 1; cam_pending = 1; album_in_pictures(); }
+// Straight to the camera; its window waits behind it, with ALBUM in its menu.
+static void camera_open(void) { open_window("CAMERA"); camera_go(); }
+
+const App app_camera = {
+    .title = "CAMERA", .icon = icon_camera, .w = 140, .h = 58,
+    .file = { { "TAKE PHOTOS", camera_go }, { "ALBUM", menu_album }, { "CLOSE WINDOW", close_front } },
+    .open = camera_open, .draw = draw_camera_body, .click = click_camera,
+};

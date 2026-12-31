@@ -34,6 +34,7 @@
 #include "ui.h"
 #include "desk.h"
 #include "windows.h"
+#include "app.h"
 #include "notebook.h"
 #include "drives.h"
 #include "trash.h"

@@ -10,6 +10,7 @@ u8 *paint_buf = NULL;       // PAINT_W * PAINT_H, 1 = black
 static int paint_tool = 0;         // 0 pen, 1 eraser, 2 fill
 static int paint_color = BLACK;    // BLACK, RED or BLUE
 static int paint_size = 1;         // 1 or 3 pixels
+static int paint_pen = 0;          // the press that is down began on the canvas
 static int paint_down = 0;         // a stroke is in progress
 static int paint_lx, paint_ly;     // last stroke point (canvas coords)
 static char paint_msg[24] = "";
@@ -143,7 +144,7 @@ void paint_track(const Window *wn, int cx, int cy, int drawing)
     paint_track_xy(cx - (wn->x + PT_CX), cy - (wn->y + PT_CY), drawing);
 }
 
-int paint_on_canvas(const Window *wn, int cx, int cy)
+static int paint_on_canvas(const Window *wn, int cx, int cy)
 {
     return in_rect(cx, cy, wn->x + PT_CX, wn->y + PT_CY, PAINT_W, PAINT_H);
 }
@@ -318,6 +319,7 @@ void click_paint(Window *wn, int cx, int cy)
             paint_action(i);
             return;
         }
+    if (!click_raised && paint_on_canvas(wn, cx, cy)) paint_pen = 1;
 }
 
 // ---- Paint on the bottom screen
@@ -372,3 +374,27 @@ void paint_pad_touch(int tx, int ty, int first)
         }
     paint_track_xy(tx - PP_CX, ty - PP_CY, 1);
 }
+
+// ---- the app
+static void menu_open_drawing(void) { open_folder("Pictures", "DOUBLE-CLICK A DRAWING"); }
+static void menu_save(void)         { paint_save(); }
+static void menu_save_new(void)     { paint_file[0] = 0; paint_save(); }
+static void menu_clear(void)        { paint_action(PB_CLEAR); }
+
+// Hold L and move to draw. Only a press that begins on the canvas is a
+// stroke, not the one that opened Paint or closed a box over it.
+static int paint_front(Window *wn, const Pointing *p)
+{
+    if (!p->down) paint_pen = 0;
+    int pen = p->over && paint_pen;
+    paint_track(wn, p->x, p->y, pen);
+    return pen && p->moved;
+}
+
+const App app_paint = {
+    .title = "PAINT", .icon = icon_paint, .w = 210, .h = 140, .space = 8,
+    .file = { { "NEW DRAWING", paint_ask_new }, { "OPEN DRAWING...", menu_open_drawing },
+              { "SAVE DRAWING", menu_save }, { "SAVE AS NEW", menu_save_new }, { "CLOSE WINDOW", close_front } },
+    .edit = { { "UNDO", paint_undo }, { "CLEAR DRAWING", menu_clear } },
+    .draw = draw_paint_body, .click = click_paint, .front = paint_front,
+};

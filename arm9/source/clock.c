@@ -493,8 +493,11 @@ void time_step(int s)
 
 int time_dirty = 0;                  // alarms changed: save when L is let go
 
+static int time_held = 0;               // frames a press that began in this window has lasted
+
 void click_time(Window *wn, int cx, int cy)
 {
+    time_held = 1;
     int x = wn->x, y = wn->y;
     if (cy < y + TM_TAB_Y + TM_TAB_H) {
         for (int i = 0; i < 4; i++)
@@ -580,3 +583,32 @@ int click_ring(int cx, int cy)
     else if (ring_kind == RING_ALARM && in_rect(cx, cy, RD_SNOOZE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) ring_stop(1);
     return 1;                               // the dialog takes every click while it shows
 }
+
+// ---- the app
+static int time_front(Window *wn, const Pointing *p)
+{
+    int redraw = (frame & 3) == 0;      // the clock, timer and stopwatch tick on screen
+    // hold L on a - or + to keep stepping
+    if (!p->down) time_held = 0;
+    else if (time_held) time_held++;
+    int s = p->over && time_held > 24 && (time_held & 3) == 0 ? time_step_at(wn, p->x, p->y) : -1;
+    if (s >= 0) {
+        time_step(s);
+        if (s < 100) time_dirty = 1;
+        redraw = 1;
+    }
+    if (time_dirty && !p->down) { settings_save(); time_dirty = 0; }
+    return redraw;
+}
+
+// Alarms and the timer, whatever window is in front, and the internet clock.
+static int time_every_frame(void)
+{
+    clock_sync_tick();
+    return time_tick() ? 2 : 0;
+}
+
+const App app_time = {
+    .title = "TIME", .icon = icon_clock, .w = 200, .h = 112, .space = 6,
+    .draw = draw_time_body, .click = click_time, .front = time_front, .tick = time_every_frame,
+};

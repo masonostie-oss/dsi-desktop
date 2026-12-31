@@ -730,3 +730,42 @@ void finder_open_sel(void)
     const char *err = open_path(path);
     if (err) { set_finder_msg(err); sound_beep(); }
 }
+
+// Show a folder at the top of the card, made if it isn't there: OPEN NOTE...
+void open_folder(const char *name, const char *hint)
+{
+    char d[64];
+    find_card_root();
+    snprintf(d, sizeof(d), "%s%s", card_root, name);
+    mkdir(d, 0777);
+    if (chdir(d) == 0) load_dir();
+    open_window("DRIVES");
+    set_finder_msg(hint);
+}
+
+// ---- the app
+static void menu_cut(void)   { clip_take(1); }
+static void menu_copy(void)  { clip_take(0); }
+static void menu_open_file(void)
+{
+    if (fsel >= 0 && fsel < nents) finder_open_sel();
+    else { set_finder_msg("PICK A FILE FIRST"); sound_beep(); }
+}
+static void menu_trash(void)
+{
+    if (fsel >= 0 && fsel < nents && strcmp(ents[fsel].name, "..")) ask_delete(fsel);
+    else { set_finder_msg("PICK A FILE FIRST"); sound_beep(); }
+}
+static void drives_opened(Window *wn) { (void)wn; if (sd_ok) load_dir(); }
+static int drives_scroll(Window *wn, int dir) { fscroll += dir; finder_clamp_scroll(wn); return 1; }
+
+const App app_drives = {
+    .title = "DRIVES", .icon = icon_hdd, .w = 170, .h = 120, .space = 1,
+    .file = { { "OPEN", menu_open_file }, { "GET INFO", get_info }, { "NEW FOLDER", new_folder },
+              { "RENAME...", rename_selected }, { "MAKE SHORTCUT", shortcut_selected },
+              { "MOVE TO TRASH", menu_trash }, { "SORT: NAME/SIZE/DATE", drives_sort_next },
+              { "CLOSE WINDOW", close_front } },
+    .edit = { { "UNDO", drives_undo }, { "CUT", menu_cut }, { "COPY", menu_copy }, { "PASTE", clip_paste } },
+    .opened = drives_opened, .draw = draw_finder_body, .click = click_finder, .scroll = drives_scroll,
+    .tick = copy_tick,
+};

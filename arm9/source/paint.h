@@ -21,7 +21,6 @@ extern int paint_hist_n;
 
 int paint_ensure(void);
 void paint_undo(void);
-int paint_on_canvas(const Window *wn, int cx, int cy);
 void paint_track(const Window *wn, int cx, int cy, int drawing);
 void set_paint_msg(const char *s);
 void put16(FILE *f, unsigned v);

@@ -370,3 +370,16 @@ void click_listen(Window *wn, int cx, int cy)
         lis_last_frame = frame;
     }
 }
+
+// ---- the app
+static void menu_next(void) { listen_skip(1); }
+static void listen_opened(Window *wn) { (void)wn; if (sd_ok) listen_scan(); }     // songs copied since last time
+static int listen_scroll(Window *wn, int dir) { lis_scroll += dir; lis_clamp_scroll(wn); return 1; }
+
+const App app_listen = {
+    .title = "LISTEN", .icon = icon_listen, .w = 200, .h = 140, .space = 5,
+    .file = { { "PLAY/PAUSE", listen_toggle }, { "NEXT SONG", menu_next }, { "STOP", music_stop },
+              { "CLOSE WINDOW", close_front } },
+    .opened = listen_opened, .draw = draw_listen_body, .click = click_listen, .scroll = listen_scroll,
+    .tick = listen_tick,
+};

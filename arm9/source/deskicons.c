@@ -249,7 +249,7 @@ void icon_open(int i)
 {
     if (i < 0 || i >= nicons) return;
     const Icon *ic = &icons[i];
-    if (!ic->path) { open_window(ic->name); return; }
+    if (!ic->path) { app_open(app_find(ic->name)); return; }
     const char *err = file_exists(ic->path) ? open_path(ic->path) : "ITS FILE ISN'T THERE ANY MORE.";
     if (!err) return;
     // say why, and where it pointed

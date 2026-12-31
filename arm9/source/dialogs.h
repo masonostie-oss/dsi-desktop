@@ -17,6 +17,7 @@ void ask_password(const char *ssid);
 void pw_type(char c);
 void ask_rename(const char *path);
 void rename_note(void);
+void rename_selected(void);
 void ren_type(char c);
 void draw_dialog(void);
 void dialog_click(int cx, int cy);

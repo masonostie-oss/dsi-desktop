@@ -1379,3 +1379,26 @@ void click_arcade(Window *wn, int cx, int cy)
         arc_last_frame = frame;
     }
 }
+
+// ---- the app
+static void menu_refresh(void) { arcade_scan(); set_arc_msg("REFRESHED"); }
+static void arcade_opened(Window *wn)
+{
+    if (!arc_view) return;
+    wn->x = 0;                          // the big tiles fill the screen
+    wn->y = MENU_H;
+    wn->w = W;
+    wn->h = H - MENU_H;
+}
+static int arcade_scroll(Window *wn, int dir)
+{
+    if (arc_view && !arc_info) { arc_sel += dir; at_keep_visible(wn); }
+    else { arc_scroll += dir; arc_clamp_scroll(wn); }
+    return 1;
+}
+
+const App app_arcade = {
+    .title = "ARCADE", .icon = icon_arcade, .w = 190, .h = 140, .space = 3,
+    .file = { { "REFRESH GAMES", menu_refresh }, { "CLOSE WINDOW", close_front } },
+    .opened = arcade_opened, .draw = draw_arcade_body, .click = click_arcade, .scroll = arcade_scroll,
+};

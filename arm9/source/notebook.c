@@ -606,3 +606,40 @@ void click_notes(Window *wn, int cx, int cy)
         note_scroll++;
     }
 }
+
+// ---- the app
+static void menu_open_note(void)  { open_folder("Documents", "DOUBLE-CLICK A NOTE"); }
+static void menu_save(void)       { note_save(); }
+static void menu_save_new(void)   { note_path[0] = 0; note_save(); }
+static void menu_cut(void)        { note_copy_sel(1); }
+static void menu_copy(void)       { note_copy_sel(0); }
+static void menu_clear(void)
+{
+    note_snapshot(0);
+    note_clear();
+    set_status("NOTE CLEARED");
+}
+static int notes_type(char ch) { note_type(ch); return 1; }
+static int notes_scroll(Window *wn, int dir) { (void)wn; note_follow = 0; note_scroll += dir; return 1; }
+
+// Selecting text: hold L (or A) and move.
+static int notes_front(Window *wn, const Pointing *p)
+{
+    if (!p->down) note_dragging = 0;
+    if (!note_dragging) return 0;
+    int i = note_index_at_xy(wn, p->x, p->y);
+    note_cur = i;
+    note_anchor = (i == note_drag_from) ? -1 : note_drag_from;
+    return moved_since_click(p->x, p->y);
+}
+
+const App app_notebook = {
+    .title = "NOTEBOOK", .icon = icon_notes, .w = 150, .h = 100, .space = 2,
+    .file = { { "NEW NOTE", note_ask_new }, { "OPEN NOTE...", menu_open_note }, { "SAVE NOTE", menu_save },
+              { "SAVE AS NEW", menu_save_new }, { "RENAME NOTE...", rename_note }, { "CLOSE WINDOW", close_front } },
+    .edit = { { "UNDO", note_undo_do }, { "CUT", menu_cut }, { "COPY", menu_copy }, { "PASTE", note_paste },
+              { "SELECT ALL", note_select_all }, { "INSERT DATE AND TIME", insert_date_time },
+              { "CLEAR NOTE", menu_clear } },
+    .draw = draw_notes_body, .click = click_notes, .type = notes_type, .arrow = note_move,
+    .scroll = notes_scroll, .front = notes_front,
+};

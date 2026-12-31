@@ -18,8 +18,6 @@ static char ren_name[33];         // the new name being typed, without the exten
 #define DLGS_W 56                   // three buttons: CANCEL, DON'T SAVE, SAVE
 #define DLGS_X(i) (DLG_X + 10 + (i) * (DLGS_W + 6))
 
-static void ask_leave(void) { dlg_kind = DLGK_LEAVE; }
-
 // Wi-Fi password (Settings > Wi-Fi > JOIN)
 static char pw_ssid[33];
 static char pw_text[NET_KEY_MAX + 1];
@@ -68,7 +66,7 @@ void rename_note(void)
     if (note_path[0]) ask_rename(note_path);
 }
 
-static void rename_selected(void)
+void rename_selected(void)
 {
     int f = find_win("DRIVES");
     if (f < 0 || fsel < 0 || fsel >= nents || !strcmp(ents[fsel].name, "..")) {
@@ -299,105 +297,6 @@ void dialog_click(int cx, int cy)
     }
 }
 
-static void menu_do(int action)
-{
-    switch (action) {
-        case MA_ABOUT:       open_window("ABOUT"); break;
-        case MA_SETTINGS:    open_window("SETTINGS"); break;
-        case MA_NEW_NOTE:    note_ask_new(); break;
-        case MA_SAVE_NOTE:   note_save(); break;
-        case MA_CLOSE_WIN:   if (nwins) close_win(nwins - 1); break;
-        case MA_INSERT_DATE: insert_date_time(); break;
-        case MA_CLEAR_NOTE:
-            note_snapshot(0);
-            note_clear();
-            open_window("NOTEBOOK");
-            set_status("NOTE CLEARED");
-            break;
-        case MA_DRIVES:      open_window("DRIVES"); break;
-        case MA_NOTEBOOK:    open_window("NOTEBOOK"); break;
-        case MA_ARCADE:      open_window("ARCADE"); break;
-        case MA_CALC:        open_window("CALCULATOR"); break;
-        case MA_PAINT:       open_window("PAINT"); break;
-        case MA_REFRESH:     open_window("ARCADE"); arcade_scan(); set_arc_msg("REFRESHED"); break;
-        case MA_TWILIGHT:    go_twilight(); break;
-        case MA_LEAVE:       ask_leave(); break;
-        case MA_UTILITIES:   open_window("UTILITIES"); break;
-        case MA_RENAME_NOTE: rename_note(); break;
-        case MA_RENAME_FILE: rename_selected(); break;
-        case MA_CUT:         clip_take(1); break;
-        case MA_COPY:        clip_take(0); break;
-        case MA_PASTE:       clip_paste(); break;
-        case MA_UNDO_DRIVES: drives_undo(); break;
-        case MA_NEW_FOLDER:  new_folder(); break;
-        case MA_DELETE:
-            if (fsel >= 0 && fsel < nents && strcmp(ents[fsel].name, "..")) ask_delete(fsel);
-            else { set_finder_msg("PICK A FILE FIRST"); sound_beep(); }
-            break;
-        case MA_OPEN_FILE:
-            if (fsel >= 0 && fsel < nents) finder_open_sel();
-            else { set_finder_msg("PICK A FILE FIRST"); sound_beep(); }
-            break;
-        case MA_NEW_DRAWING:  paint_ask_new(); break;
-        case MA_SAVE_NEW_DRAWING: paint_file[0] = 0; paint_save(); break;
-        case MA_OPEN_DRAWING: {
-            char d[64];
-            find_card_root();
-            snprintf(d, sizeof(d), "%sPictures", card_root);
-            mkdir(d, 0777);
-            if (chdir(d) == 0) load_dir();
-            open_window("DRIVES");
-            set_finder_msg("DOUBLE-CLICK A DRAWING");
-            break;
-        }
-        case MA_CAMERA: cam_view = 0; cam_pending = 1; break;
-        case MA_ALBUM:  cam_view = 1; cam_pending = 1; album_in_pictures(); break;
-        case MA_MUSIC_STOP: music_stop(); break;
-        case MA_GET_INFO:   get_info(); break;
-        case MA_SORT:       drives_sort_next(); break;
-        case MA_OPEN_NOTE: {
-            char d[64];
-            find_card_root();
-            snprintf(d, sizeof(d), "%sDocuments", card_root);
-            mkdir(d, 0777);
-            if (chdir(d) == 0) load_dir();
-            open_window("DRIVES");
-            set_finder_msg("DOUBLE-CLICK A NOTE");
-            break;
-        }
-        case MA_SAVE_NEW_NOTE: note_path[0] = 0; note_save(); break;
-        case MA_UNDO_NOTE:  note_undo_do(); break;
-        case MA_CUT_TEXT:   note_copy_sel(1); break;
-        case MA_COPY_TEXT:  note_copy_sel(0); break;
-        case MA_PASTE_TEXT: note_paste(); break;
-        case MA_SELECT_ALL: note_select_all(); break;
-        case MA_UNDO_DRAWING: paint_undo(); break;
-        case MA_EMPTY_TRASH: ask_empty_trash(); break;
-        case MA_CLEAN_UP:   icons_clean_up(); break;
-        case MA_SHORTCUT:   shortcut_selected(); break;
-        case MA_TRASH:      open_window("TRASH"); break;
-        case MA_SCREENSHOT: shot_pending = 1; break;
-        case MA_RESTART:    restart_desktop(); break;
-        case MA_MEMOS:      open_window("VOICE MEMOS"); break;
-        case MA_XFER:       open_window("FILE TRANSFER"); break;
-        case MA_MEMO_REC:   memo_record_toggle(); break;
-        case MA_MEMO_PLAY:  memo_play_toggle(); break;
-        case MA_MEMO_RENAME: memo_rename(); break;
-        case MA_MEMO_TRASH: memo_trash(); break;
-        case MA_SAVE_DRAWING: paint_save(); break;
-        case MA_CLEAR_DRAWING: paint_action(PB_CLEAR); break;
-        case MA_ADD_BOOKMARK: web_add_bookmark(); break;
-        case MA_WEB_HOME:    web_go("about:home", 1); break;
-        case MA_SHUTDOWN:    ask_shut_down(); break;
-        case MA_WEB:         web_open(); break;
-        case MA_LISTEN:      open_window("LISTEN"); break;
-        case MA_TIME:        open_window("TIME"); break;
-        case MA_POPPOL:      pp_open(); break;
-        case MA_MUSIC_PAUSE: listen_toggle(); break;
-        case MA_MUSIC_NEXT:  listen_skip(1); break;
-    }
-}
-
 // Returns 1 when the click was used by the menus.
 int menu_click(int cx, int cy)
 {
@@ -407,7 +306,7 @@ int menu_click(int cx, int cy)
         int i = menu_item_at(m, cx, cy);
         menu_open = -1;
         if (i >= 0) {
-            menu_do(menus[m].items[i].action);
+            menu_run(m, i);
             return 1;
         }
         if (cy >= MENU_H) return 1;      // a click outside just closes the menu

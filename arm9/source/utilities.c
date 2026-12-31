@@ -40,3 +40,9 @@ void click_utilities(Window *wn, int cx, int cy)
         }
     }
 }
+
+// ---- the app
+const App app_utilities = {
+    .title = "UTILITIES", .icon = icon_tools, .w = 244, .h = 60, .space = 11,
+    .draw = draw_utilities_body, .click = click_utilities,
+};

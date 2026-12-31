@@ -101,6 +101,7 @@ With Docker: `docker run --rm -v $PWD:/work -w /work skylyrac/blocksds:slim-v2.1
 | `arm9/source/deskicons.c` | Desktop icons and shortcuts: the grid, moving them, cleaning up |
 | `arm9/source/windows.c`, `menus.c`, `dialogs.c`, `keyboard.c` | Windows, the menu bar, boxes that ask something, and the bottom screen |
 | `arm9/source/notebook.c`, `drives.c`, `arcade.c`, `paint.c`, ... | One file for each app |
+| `arm9/source/app.h`, `apps.c` | What an app is, and the list of them |
 | `arm9/source/desktop.h` | Brings in the headers the desktop's own files share |
 | `arm9/source/poppol.c` | PopPol's facts file, matching rules and typo fixer |
 | `arm9/source/ppm.arm.c`, `ppm_kern.arm.c` | PopPol's neural network engine (ARM code in ITCM) |
@@ -113,6 +114,10 @@ With Docker: `docker run --rm -v $PWD:/work -w /work skylyrac/blocksds:slim-v2.1
 | `tools/pc-test/` | Runs the desktop on a PC, to test and take screenshots |
 | `tools/poppol-kit/` | Python kit to train PopPol's brain (PyTorch) |
 | `docs/` | The full feature list and screenshots |
+
+### Adding an app
+
+Every window belongs to an `App` (see `arm9/source/app.h`): a title, an icon, a size and the functions it needs, such as `draw`, `click` and `type`. Write one file with those and an `App` at the end, using `calculator.c` as a small example, and add it to the list in `apps.c`. It then shows up in the View menu, and PopPol and Spaces can open it.
 
 ## Credits
 

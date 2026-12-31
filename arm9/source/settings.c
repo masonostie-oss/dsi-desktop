@@ -640,3 +640,29 @@ void draw_about_body(const Window *wn)
     for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
         text(x, y + 28 + (int)i * 8, lines[i], BLACK);
 }
+
+// ---- the apps: Settings, and About
+static void settings_opened(Window *wn) { (void)wn; ed_touched = 0; battery_frame = -1000; }
+static int settings_scroll(Window *wn, int dir)
+{
+    (void)wn;
+    if (set_tab != SET_WIFI) return 0;
+    wf_scroll += dir;                   // clamped when drawn
+    return 1;
+}
+static int settings_tick(void)
+{
+    if (set_tab == SET_WIFI && find_win("SETTINGS") >= 0) net_poll();
+    return 0;
+}
+
+const App app_settings = {
+    .title = "SETTINGS", .icon = icon_gear, .w = 216, .h = 112, .space = 10,
+    .opened = settings_opened, .draw = draw_settings_body, .click = click_settings,
+    .scroll = settings_scroll, .tick = settings_tick,
+};
+
+const App app_about = {
+    .title = "ABOUT", .w = 160, .h = 134, .hidden = 1,
+    .draw = draw_about_body,
+};

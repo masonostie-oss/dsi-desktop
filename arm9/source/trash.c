@@ -292,3 +292,18 @@ void draw_confirm(void)
     draw_button(DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, "EMPTY");
     frame_rect(DLG_DELETE_X - 2, DLG_BTN_Y - 2, DLG_BTN_W + 4, NB_H + 4, BLACK);
 }
+
+// ---- the app
+static void trash_opened(Window *wn) { (void)wn; trash_scan(); }
+static int trash_scroll(Window *wn, int dir)
+{
+    (void)wn;
+    if (tr_n <= TRW_ROWS) return 0;
+    tr_scroll += dir;                   // clamped when drawn
+    return 1;
+}
+
+const App app_trash = {
+    .title = "TRASH", .icon = icon_trash, .w = 150, .h = 92,
+    .opened = trash_opened, .draw = draw_trash_body, .click = click_trash, .scroll = trash_scroll,
+};

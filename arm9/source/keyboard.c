@@ -103,17 +103,7 @@ int type_char(char ch)
     if (dlg_kind == DLGK_SAVE && ch == '\n') { save_yes(); return 1; }
     if (dlg_kind != DLGK_NONE || confirm_open) return 0;
     Window *fw = front_win();
-    if (!fw) return 0;
-    if (is_notes(fw)) { note_type(ch); return 1; }
-    if (is_web(fw)) { web_type(ch); return 1; }
-    if (is_poppol(fw)) { pp_type(ch); return 1; }
-    if (is_calc(fw)) {
-        if (ch == 'c' || ch == 'C') ch = 'C';
-        else if (ch == 'x' || ch == 'X') ch = '*';
-        calc_key(ch);
-        return 1;
-    }
-    return 0;
+    return fw && fw->app->type ? fw->app->type(ch) : 0;
 }
 
 void press_key(const Key *k)
@@ -135,9 +125,9 @@ void press_key(const Key *k)
     }
     sound_tick();
     char ch = shift_state ? k->sc : k->c;
-    if (ch >= KC_LEFT && ch <= KC_DOWN) {           // arrows: the Notebook only
+    if (ch >= KC_LEFT && ch <= KC_DOWN) {           // arrows: only some apps use them
         Window *aw = front_win();
-        if (dlg_kind == DLGK_NONE && aw && is_notes(aw)) note_move(ch, shift_state != 0);
+        if (dlg_kind == DLGK_NONE && aw && aw->app->arrow) aw->app->arrow(ch, shift_state != 0);
         if (shift_state == 1) shift_state = 0;
         return;
     }

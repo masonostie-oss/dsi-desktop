@@ -204,6 +204,7 @@ void render_top(int cx, int cy, int sel)
 }
 
 int dragging = 0, drag_dx = 0, drag_dy = 0;
+int click_raised = 0;       // the click also brought its window to the front
 int last_row = -1, last_row_frame = -1000;
 
 void click(int cx, int cy, int *sel)
@@ -243,36 +244,9 @@ void click(int cx, int cy, int *sel)
             dragging = 1;
             drag_dx = cx - wn->x;
             drag_dy = cy - wn->y;
-        } else if (is_notes(wn)) {
-            click_notes(wn, cx, cy);
-        } else if (is_finder(wn)) {
-            click_finder(wn, cx, cy);
-        } else if (is_arcade(wn)) {
-            click_arcade(wn, cx, cy);
-        } else if (is_listen(wn)) {
-            click_listen(wn, cx, cy);
-        } else if (is_time(wn)) {
-            click_time(wn, cx, cy);
-        } else if (is_web(wn)) {
-            click_web(wn, cx, cy);
-        } else if (is_camera(wn)) {
-            click_camera(wn, cx, cy);
-        } else if (strcmp(wn->title, "TRASH") == 0) {
-            click_trash(wn, cx, cy);
-        } else if (is_poppol(wn)) {
-            click_poppol(wn, cx, cy);
-        } else if (is_settings(wn)) {
-            click_settings(wn, cx, cy);
-        } else if (is_utilities(wn)) {
-            click_utilities(wn, cx, cy);
-        } else if (is_calc(wn)) {
-            click_calculator(wn, cx, cy);
-        } else if (is_paint(wn)) {
-            click_paint(wn, cx, cy);
-        } else if (is_memos(wn)) {
-            click_memos(wn, cx, cy);
-        } else if (is_xfer(wn)) {
-            click_xfer(wn, cx, cy);
+        } else if (wn->app->click) {
+            click_raised = !was_front;
+            wn->app->click(wn, cx, cy);
         }
         return;
     }

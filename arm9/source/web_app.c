@@ -603,3 +603,28 @@ void tz_text(char *out, size_t n)
     if (a % 60) snprintf(out, n, "UTC%c%d:%02d", tz_min < 0 ? '-' : '+', a / 60, a % 60);
     else snprintf(out, n, "UTC%c%d", tz_min < 0 ? '-' : '+', a / 60);
 }
+
+// ---- the app
+static void menu_home(void) { web_go("about:home", 1); }
+static int web_types(char ch) { web_type(ch); return 1; }
+static int web_scrolls(Window *wn, int dir) { web_scroll += dir * web_rows(wn) / 2; web_clamp_scroll(wn); return 1; }
+static int web_front(Window *wn, const Pointing *p)
+{
+    int link = p->over ? web_link_at(wn, p->x, p->y) : 0;
+    if (link == web_hover) return 0;
+    web_hover = link;
+    return 1;
+}
+static int web_every_frame(void)
+{
+    const Window *fw = front_win();
+    if (web_hover && !(fw && fw->app == &app_web)) { web_hover = 0; web_tick(); return 1; }
+    return web_tick();
+}
+
+const App app_web = {
+    .title = "WEB", .icon = icon_globe, .w = W, .h = H - MENU_H, .space = 4,
+    .file = { { "ADD BOOKMARK", web_add_bookmark }, { "HOME PAGE", menu_home }, { "CLOSE WINDOW", close_front } },
+    .open = web_open, .draw = draw_web_body, .click = click_web, .type = web_types,
+    .scroll = web_scrolls, .front = web_front, .tick = web_every_frame,
+};

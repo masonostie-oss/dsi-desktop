@@ -452,3 +452,13 @@ void click_memos(Window *wn, int cx, int cy)
         memo_last_frame = frame;
     }
 }
+
+// ---- the app
+static void memos_opened(Window *wn) { (void)wn; memo_scanned = 0; }
+
+const App app_memos = {
+    .title = "VOICE MEMOS", .icon = icon_mic, .w = 180, .h = 126, .space = 12,
+    .file = { { "NEW RECORDING", memo_record_toggle }, { "PLAY/STOP", memo_play_toggle },
+              { "RENAME...", memo_rename }, { "MOVE TO TRASH", memo_trash }, { "CLOSE WINDOW", close_front } },
+    .opened = memos_opened, .draw = draw_memos_body, .click = click_memos, .tick = memo_tick,
+};

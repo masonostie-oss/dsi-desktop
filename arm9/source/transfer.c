@@ -150,3 +150,11 @@ void click_xfer(Window *wn, int cx, int cy)
         else xfer_end();
     }
 }
+
+// ---- the app
+static int xfer_every_frame(void) { return xfer_tick() ? 2 : 0; }     // the menu bar shows it too
+
+const App app_transfer = {
+    .title = "FILE TRANSFER", .icon = icon_xfer, .w = 210, .h = 118, .space = 13,
+    .draw = draw_xfer_body, .click = click_xfer, .tick = xfer_every_frame,
+};

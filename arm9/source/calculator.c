@@ -176,3 +176,15 @@ void click_calculator(Window *wn, int cx, int cy)
     calc_key(calc_keys[r][c]);
     sound_tick();
 }
+
+// ---- the app
+static int calc_type(char ch)
+{
+    calc_key(ch == 'c' ? 'C' : ch == 'x' || ch == 'X' ? '*' : ch);
+    return 1;
+}
+
+const App app_calculator = {
+    .title = "CALCULATOR", .icon = icon_calc, .w = 100, .h = 112, .space = 7,
+    .draw = draw_calculator_body, .click = click_calculator, .type = calc_type,
+};

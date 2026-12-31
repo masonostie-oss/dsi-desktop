@@ -697,18 +697,6 @@ static void pp_say(const char *s)
     pp_pending = 0;
 }
 
-// The window titles PopPol may open (open_window keeps the pointer).
-static const char *pp_title(const char *t)
-{
-    static const char *const titles[] = { "DRIVES", "NOTEBOOK", "ARCADE", "SETTINGS", "TIME",
-                                          "LISTEN", "UTILITIES", "CALCULATOR", "PAINT",
-                                          "TRASH", "ABOUT", "VOICE MEMOS", "FILE TRANSFER",
-                                          "WEB", "CAMERA" };
-    for (unsigned i = 0; i < sizeof(titles) / sizeof(titles[0]); i++)
-        if (strcmp(titles[i], t) == 0) return titles[i];
-    return NULL;
-}
-
 void pp_answer(int yes)
 {
     if (!pp_pending) return;
@@ -720,10 +708,10 @@ void pp_answer(int yes)
     }
     switch (pp_rep.act) {
         case PP_DO_OPEN: {
-            const char *t = pp_title(pp_rep.arg);
+            const App *t = app_find(pp_rep.arg);
             if (t) {
                 pp_say("Done.");
-                open_window(t);
+                app_open(t);
             }
             break;
         }
@@ -1208,3 +1196,37 @@ void draw_tip(void)
     rect(bx, by + bh - 11, 1, 6, WHITE);
     for (int i = 0; i < n; i++) text(bx + 5, by + 5 + i * 8, lines[i], BLACK);
 }
+
+// ---- the app
+static int pp_types(char ch) { pp_type(ch); return 1; }
+static int pp_answers(u32 down)
+{
+    if (!pp_pending) return 0;
+    pp_answer((down & KEY_A) != 0);
+    return 1;
+}
+static int pp_scrolls(Window *wn, int dir)
+{
+    (void)wn;
+    if (pp_view != 1) return 0;
+    pp_chat_scroll -= dir;              // Y = newer, B = older
+    return 1;
+}
+// His answer appears a few letters at a time, and he thinks a bit each frame.
+static int pp_every_frame(void)
+{
+    int redraw = pp_tick();
+    if (pb_busy) {
+        int b = brain_tick();
+        if (!pb_busy) brain_done(b);
+        // the time is better spent thinking than drawing the same picture
+        if (!pb_busy || (frame & 7) == 0) redraw = 1;
+    }
+    return redraw;
+}
+
+const App app_poppol = {
+    .title = "POPPOL", .w = 208, .h = 150, .x = 24, .y = MENU_H + 6, .space = 9,
+    .open = pp_open, .draw = draw_poppol_body, .click = click_poppol, .type = pp_types,
+    .scroll = pp_scrolls, .answer = pp_answers, .tick = pp_every_frame,
+};

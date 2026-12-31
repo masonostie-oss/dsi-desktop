@@ -6,9 +6,11 @@
 #define WINDOWS_H__
 
 // Up to MAX_WINS windows. wins[nwins - 1] is the front one.
+struct App;
 typedef struct {
     int x, y, w, h;
     const char *title;
+    const struct App *app;
 } Window;
 
 #define TITLE_H 11
@@ -23,19 +25,12 @@ typedef struct {
 #define NB_H 9
 #define NB_SAVE_X 6
 
-extern Window wins[3];
+#define MAX_WINS 6
+extern Window wins[MAX_WINS];
 extern int nwins;
 
 Window *front_win(void);
 int find_win(const char *title);
-int is_finder(const Window *wn);
-int is_notes(const Window *wn);
-int is_arcade(const Window *wn);
-int is_listen(const Window *wn);
-int is_time(const Window *wn);
-int is_poppol(const Window *wn);
-int is_web(const Window *wn);
-int is_camera(const Window *wn);
 void bring_to_front(int i);
 void send_to_back(int i);
 void close_win(int i);
@@ -43,12 +38,6 @@ int win_at(int x, int y);
 void draw_arrow_box(int bx, int by, int up);
 void draw_button(int x, int y, int w, const char *label);
 const char *file_name_of(const char *path);
-int is_settings(const Window *wn);
-int is_utilities(const Window *wn);
-int is_calc(const Window *wn);
-int is_paint(const Window *wn);
-int is_memos(const Window *wn);
-int is_xfer(const Window *wn);
 int win_hidden(int i);
 void draw_window(const Window *wn, int active);
 Window *open_window(const char *title);
