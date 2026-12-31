@@ -464,11 +464,21 @@ int cam_frame(u32 down, int tx, int ty)
 
 // A drawing (a BMP the size of Paint's canvas) opens in Paint; SAVE then
 // writes back to the same file. Anything else opens in the camera's ALBUM.
-static int paint_open(const char *path)
+static int is_drawing(const char *path)
 {
     Bmp bm;
     if (!bmp_open(&bm, path)) return 0;
-    if (bm.w != PAINT_W || bm.h != PAINT_H || !paint_ensure()) { bmp_close(&bm); return 0; }
+    int yes = bm.w == PAINT_W && bm.h == PAINT_H;
+    bmp_close(&bm);
+    return yes;
+}
+
+static char paint_next[PATH_LEN];
+static void paint_open_next(void)
+{
+    const char *path = paint_next;
+    Bmp bm;
+    if (!paint_ensure() || !bmp_open(&bm, path)) { set_finder_msg("COULDN'T OPEN IT"); sound_beep(); return; }
     static const u32 pc[7] = { 0xFFFFFF, 0x000000, 0xFF0000, 0x0031FF, 0x00A040, 0xFFD800, 0x8030C0 };
     static const u8 pi[7] = { WHITE, BLACK, RED, BLUE, PGREEN, PYELLOW, PPURPLE };
     for (int y = 0; y < PAINT_H; y++) {
@@ -489,13 +499,13 @@ static int paint_open(const char *path)
     bmp_close(&bm);
     paint_hist_n = 0;
     snprintf(paint_file, sizeof(paint_file), "%s", path);
+    paint_is_saved();
     open_window("PAINT");
     char m[24];
     clip_copy(m, sizeof(m), file_name_of(path), 16);
     char mm[32];
     snprintf(mm, sizeof(mm), "OPENED %s", m);
     set_paint_msg(mm);
-    return 1;
 }
 
 void open_picture(const char *dir, const char *name)
@@ -503,7 +513,12 @@ void open_picture(const char *dir, const char *name)
     char p[PATH_LEN];
     size_t dl = strlen(dir);
     snprintf(p, sizeof(p), "%s%s%s", dir, (dl && dir[dl - 1] == '/') ? "" : "/", name);
-    if (paint_open(p)) return;
+    if (is_drawing(p)) {
+        if (paint_file[0] && !strcasecmp(p, paint_file) && paint_changed()) { open_window("PAINT"); return; }
+        snprintf(paint_next, sizeof(paint_next), "%s", p);
+        before_losing(LOSE_DRAWING, paint_open_next);
+        return;
+    }
     if (!isDSiMode()) { set_finder_msg("DRAWINGS ONLY IN DS MODE"); sound_beep(); return; }
     snprintf(alb_dir, sizeof(alb_dir), "%.*s", (int)(dl && dir[dl - 1] == '/' ? dl - 1 : dl), dir);
     snprintf(alb_want, sizeof(alb_want), "%s", name);

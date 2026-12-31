@@ -15,6 +15,22 @@ static int paint_lx, paint_ly;     // last stroke point (canvas coords)
 static char paint_msg[24] = "";
 char paint_file[PATH_LEN] = "";   // the drawing that's open, "" = a new one
 static int paint_msg_until = 0;
+static u32 paint_saved_sum = 0;   // the drawing as it was last opened or saved
+
+void paint_is_saved(void) { paint_saved_sum = paint_buf ? sum_of(paint_buf, PAINT_W * PAINT_H) : 0; }
+
+// Is there a drawing that isn't on the card?
+int paint_changed(void)
+{
+    if (!paint_buf) return 0;
+    if (paint_file[0]) return sum_of(paint_buf, PAINT_W * PAINT_H) != paint_saved_sum;
+    for (int i = 0; i < PAINT_W * PAINT_H; i++)
+        if (paint_buf[i] != WHITE) return 1;
+    return 0;
+}
+
+static void paint_new_now(void) { paint_action(PB_CLEAR); open_window("PAINT"); }
+void paint_ask_new(void) { before_losing(LOSE_DRAWING, paint_new_now); }
 
 int paint_ensure(void)
 {
@@ -137,9 +153,11 @@ void set_paint_msg(const char *s)
 void put16(FILE *f, unsigned v) { fputc(v & 255, f); fputc(v >> 8, f); }
 void put32(FILE *f, u32 v)      { put16(f, v & 0xFFFF); put16(f, v >> 16); }
 
-void paint_save(void)
+// Returns 1 when the drawing is safely on the card.
+int paint_save(void)
 {
-    if (!sd_ok || !paint_ensure()) { set_paint_msg("NO SD CARD"); return; }
+    if (!sd_ok || !paint_ensure()) { set_paint_msg("NO SD CARD"); sound_beep(); return 0; }
+    if (paint_file[0] && copy_uses(paint_file)) { set_paint_msg("STILL BEING COPIED"); sound_beep(); return 0; }
     char dir[64], path[PATH_LEN];
     int n = 0;
     if (paint_file[0]) {                      // save over the drawing that was opened
@@ -152,12 +170,12 @@ void paint_save(void)
             snprintf(path, sizeof(path), "%s/DRAW%d.BMP", dir, n);
             if (!file_exists(path)) break;
         }
-        if (n >= 1000) { set_paint_msg("999 DRAWINGS: TIDY PICTURES"); sound_beep(); return; }
+        if (n >= 1000) { set_paint_msg("999 DRAWINGS: TIDY PICTURES"); sound_beep(); return 0; }
     }
     // a safe save: DRAWn.BMP.new first, then swapped in, so a power cut
     // or a full card never leaves half a drawing over the old one
     FILE *f = safe_open_w(path);
-    if (!f) { set_paint_msg("SAVE FAILED"); sound_beep(); return; }
+    if (!f) { set_paint_msg("SAVE FAILED"); sound_beep(); return 0; }
     u32 row = (PAINT_W + 3) & ~3u;            // 8 bits per pixel, rows padded to 4
     u32 data = row * PAINT_H, off = 14 + 40 + 64;
     fputc('B', f); fputc('M', f);
@@ -186,7 +204,9 @@ void paint_save(void)
     else if (n) snprintf(msg, sizeof(msg), "SAVED DRAW%d", n);
     else snprintf(msg, sizeof(msg), "SAVED");
     if (ok && !paint_file[0]) snprintf(paint_file, sizeof(paint_file), "%s", path);   // SAVE again updates it
+    if (ok) paint_is_saved();
     set_paint_msg(msg);
+    return ok;
 }
 
 // toolbar under the canvas
@@ -266,11 +286,13 @@ static void draw_pb(int i, int x, int y, int w, int h)
 static void draw_canvas(int ox, int oy)
 {
     frame_rect(ox - 1, oy - 1, PAINT_W + 2, PAINT_H + 2, BLACK);
+    int w = ox + PAINT_W > W ? W - ox : PAINT_W;       // the part that is on the screen
+    if (ox < 0 || w <= 0) return;
     for (int y = 0; y < PAINT_H; y++) {
         const u8 *row = paint_buf + y * PAINT_W;
         u8 *out = dst + (oy + y) * W + ox;
         if (oy + y < 0 || oy + y >= H) continue;
-        memcpy(out, row, PAINT_W);     // canvas pixels are palette indexes
+        memcpy(out, row, (size_t)w);   // canvas pixels are palette indexes
     }
 }
 

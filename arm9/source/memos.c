@@ -59,6 +59,21 @@ static void memo_path(int i, char *out, size_t n)
 
 static void memo_say(const char *s) { clip_copy(memo_msg, sizeof(memo_msg), s, (int)sizeof(memo_msg) - 1); }
 
+// How long a WAV is, from what its header says about the samples. Ours are 8
+// kHz mono, but any song can be put in the Memos folder.
+static u32 wav_secs(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    u8 h[44];
+    u32 per_sec = 0, size = 0;
+    if (fread(h, 1, 44, f) == 44 && !memcmp(h, "RIFF", 4) && !memcmp(h + 12, "fmt ", 4)) per_sec = rd32(h, 28);
+    fseek(f, 0, SEEK_END);
+    size = (u32)ftell(f);
+    fclose(f);
+    return per_sec && size > 44 ? (size - 44) / per_sec : 0;
+}
+
 static void memo_scan(void)
 {
     memo_scanned = 1;
@@ -77,8 +92,7 @@ static void memo_scan(void)
         snprintf(m->name, sizeof(m->name), "%s", e->d_name);
         char p[128];
         snprintf(p, sizeof(p), "%s/%s", d, e->d_name);
-        struct stat st;
-        m->secs = (stat(p, &st) == 0 && st.st_size > 44) ? (u32)((st.st_size - 44) / (MEMO_RATE * 2)) : 0;
+        m->secs = wav_secs(p);
         nmemos++;
     }
     closedir(dir);
@@ -118,6 +132,8 @@ static void rec_fix_header(void)
     fseek(rec_f, 0, SEEK_SET);
     fwrite(h, 1, 44, rec_f);
     fseek(rec_f, here, SEEK_SET);
+    fflush(rec_f);
+    fsync(fileno(rec_f));                  // the card knows how long it is, too
 }
 
 // From the FIFO interrupt: copy the finished half into the ring.
@@ -267,6 +283,17 @@ static void rec_finish(void)
     memo_scroll = 0;
 }
 
+// Leaving the desktop: stop, take in the last part and close the file.
+void memo_finish_now(void)
+{
+    if (!rec_on) return;
+    memo_record_stop();
+    for (int i = 0; i < 10; i++) { cothread_yield_irq(IRQ_VBLANK); rec_write_queued(0); }
+    rec_finish();
+}
+
+const char *memo_recording_to(void) { return rec_on ? rec_path : NULL; }
+
 void memo_record_toggle(void)
 {
     if (rec_on) memo_record_stop();
@@ -314,8 +341,9 @@ void memo_trash(void)
     if (memo_playing >= 0) { listen_stop(); memo_playing = -1; }
     char p[128];
     memo_path(memo_sel, p, sizeof(p));
-    if (trash_move(p)) { sound_trash(); memo_say("MOVED TO THE TRASH"); }
-    else { sound_beep(); memo_say("COULDN'T MOVE IT"); }
+    const char *busy = file_busy(p);
+    if (!busy && trash_move(p)) { sound_trash(); memo_say("MOVED TO THE TRASH"); }
+    else { sound_beep(); memo_say(busy ? busy : "COULDN'T MOVE IT"); }
     memo_scan();
 }
 

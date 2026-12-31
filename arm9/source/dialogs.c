@@ -5,6 +5,7 @@
 #include "desktop.h"
 
 static void nds_box_play(void);
+static void unlaunch_box(void);
 
 // "Leave the desktop?" (START, or Special > Leave Desktop) and renaming a
 // file (Notebook's RENAME, File > Rename in Notebook or Drives). Both sit in
@@ -14,6 +15,8 @@ static char ren_ext[16];          // its extension, kept as it is (".txt")
 static char ren_name[33];         // the new name being typed, without the extension
 #define DLG3_W 44
 #define DLG3_X(i) (DLG_X + 6 + (i) * (DLG3_W + 4))
+#define DLGS_W 56                   // three buttons: CANCEL, DON'T SAVE, SAVE
+#define DLGS_X(i) (DLG_X + 10 + (i) * (DLGS_W + 6))
 
 static void ask_leave(void) { dlg_kind = DLGK_LEAVE; }
 
@@ -98,6 +101,8 @@ static void do_rename(void)
         dlg_kind = DLGK_RENAME;              // try another name
         return;
     }
+    const char *busy = file_busy(ren_path);
+    if (busy) { set_status(busy); set_finder_msg(busy); sound_beep(); return; }
     if (rename(ren_path, to) != 0) {
         set_status("RENAME FAILED");
         set_finder_msg("RENAME FAILED");
@@ -128,6 +133,50 @@ void ren_type(char c)
     if (n < sizeof(ren_name) - 1) { ren_name[n] = c; ren_name[n + 1] = 0; }
 }
 
+static void unlaunch_box(void)
+{
+    dlg_kind = DLGK_UNLAUNCH;
+    unl_hold = 0;
+}
+
+// ---- "Save changes?"
+// before_losing(what, go) asks about each thing in `what` that would be lost,
+// one at a time, and then calls go. CANCEL (or B) forgets about it.
+static int save_left = 0, save_now = 0;
+static void (*save_go)(void) = NULL;
+
+static void save_next(void)
+{
+    dlg_kind = DLGK_NONE;
+    if ((save_left & LOSE_NOTE) && note_changed()) save_now = LOSE_NOTE;
+    else if ((save_left & LOSE_DRAWING) && paint_changed()) save_now = LOSE_DRAWING;
+    else if ((save_left & LOSE_JOBS) && jobs_running()) save_now = LOSE_JOBS;
+    else {
+        void (*go)(void) = save_go;
+        save_go = NULL;
+        if (go) go();
+        return;
+    }
+    dlg_info[4][0] = 0;
+    dlg_kind = DLGK_SAVE;
+}
+
+void before_losing(int what, void (*go)(void))
+{
+    save_left = what;
+    save_go = go;
+    save_next();
+}
+
+// SAVE (or ENTER): the next question only comes when this one is on the card.
+void save_yes(void)
+{
+    int ok = save_now == LOSE_NOTE ? note_save() : save_now == LOSE_DRAWING ? paint_save() : 1;
+    if (!ok) { snprintf(dlg_info[4], sizeof(dlg_info[4]), "IT COULDN'T BE SAVED. IS THE CARD FULL?"); return; }
+    save_left &= ~save_now;
+    save_next();
+}
+
 void draw_dialog(void)
 {
     if (dlg_kind == DLGK_NONE) return;
@@ -144,6 +193,23 @@ void draw_dialog(void)
         draw_button(DLG3_X(2), DLG_BTN_Y, DLG3_W, "TWILIGHT");
         draw_button(DLG3_X(3), DLG_BTN_Y, DLG3_W, "UNLAUNCH");
         frame_rect(DLG3_X(0) - 2, DLG_BTN_Y - 2, DLG3_W + 4, NB_H + 4, BLACK);
+    } else if (dlg_kind == DLGK_SAVE) {
+        char nm[48];
+        const char *p = save_now == LOSE_NOTE ? note_path : paint_file;
+        if (save_now == LOSE_JOBS) {
+            text_s(DLG_X + 10, DLG_Y + 8, "STILL WORKING", BLACK, 2);
+            text(DLG_X + 10, DLG_Y + 25, jobs_running(), BLACK);
+            text(DLG_X + 10, DLG_Y + 33, rec_on ? "STOPPING KEEPS WHAT IT HAS SO FAR." : "STOPPING LEAVES OUT WHAT ISN'T DONE.", BLACK);
+        } else {
+            text_s(DLG_X + 10, DLG_Y + 8, "SAVE CHANGES?", BLACK, 2);
+            clip_copy(nm, sizeof(nm), p[0] ? file_name_of(p) : save_now == LOSE_NOTE ? "A NEW NOTE" : "A NEW DRAWING", 44);
+            text(DLG_X + 10, DLG_Y + 25, nm, BLACK);
+            text(DLG_X + 10, DLG_Y + 33, dlg_info[4][0] ? dlg_info[4] : "IT ISN'T ON THE CARD YET.", BLACK);
+        }
+        draw_button(DLGS_X(0), DLG_BTN_Y, DLGS_W, "CANCEL");
+        draw_button(DLGS_X(1), DLG_BTN_Y, DLGS_W, save_now == LOSE_JOBS ? "STOP IT" : "DON'T SAVE");
+        if (save_now != LOSE_JOBS) draw_button(DLGS_X(2), DLG_BTN_Y, DLGS_W, "SAVE");
+        frame_rect(DLGS_X(save_now == LOSE_JOBS ? 0 : 2) - 2, DLG_BTN_Y - 2, DLGS_W + 4, NB_H + 4, BLACK);
     } else if (dlg_kind == DLGK_UNLAUNCH) {
         text_s(DLG_X + 10, DLG_Y + 8, "HOLD A AND B", BLACK, 2);
         text(DLG_X + 10, DLG_Y + 25, "KEEP HOLDING THEM: THE DSI RESTARTS", BLACK);
@@ -194,6 +260,12 @@ void draw_dialog(void)
 
 void dialog_click(int cx, int cy)
 {
+    if (dlg_kind == DLGK_SAVE) {
+        if (in_rect(cx, cy, DLGS_X(0), DLG_BTN_Y, DLGS_W, NB_H)) { dlg_kind = DLGK_NONE; save_go = NULL; }
+        else if (in_rect(cx, cy, DLGS_X(1), DLG_BTN_Y, DLGS_W, NB_H)) { save_left &= ~save_now; save_next(); }
+        else if (save_now != LOSE_JOBS && in_rect(cx, cy, DLGS_X(2), DLG_BTN_Y, DLGS_W, NB_H)) save_yes();
+        return;
+    }
     if (dlg_kind == DLGK_NDS) {
         if (in_rect(cx, cy, DLG_CANCEL_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
         else if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) nds_box_play();
@@ -206,16 +278,15 @@ void dialog_click(int cx, int cy)
     if (dlg_kind == DLGK_LEAVE) {
         if (in_rect(cx, cy, DLG3_X(0), DLG_BTN_Y, DLG3_W, NB_H)) dlg_kind = DLGK_NONE;
         else if (in_rect(cx, cy, DLG3_X(1), DLG_BTN_Y, DLG3_W, NB_H)) {
-            music_stop();
-            net_off();
-            systemShutDown();
+            dlg_kind = DLGK_NONE;
+            ask_shut_down();
         } else if (in_rect(cx, cy, DLG3_X(2), DLG_BTN_Y, DLG3_W, NB_H)) {
             dlg_kind = DLGK_NONE;
             go_twilight();
         } else if (in_rect(cx, cy, DLG3_X(3), DLG_BTN_Y, DLG3_W, NB_H)) {
             if (!isDSiMode()) { sound_beep(); return; }
-            dlg_kind = DLGK_UNLAUNCH;
-            unl_hold = 0;
+            dlg_kind = DLGK_NONE;
+            before_losing(LOSE_ALL, unlaunch_box);
         }
     } else if (dlg_kind == DLGK_UNLAUNCH) {
         if (in_rect(cx, cy, DLG_DELETE_X, DLG_BTN_Y, DLG_BTN_W, NB_H)) dlg_kind = DLGK_NONE;
@@ -233,7 +304,7 @@ static void menu_do(int action)
     switch (action) {
         case MA_ABOUT:       open_window("ABOUT"); break;
         case MA_SETTINGS:    open_window("SETTINGS"); break;
-        case MA_NEW_NOTE:    open_window("NOTEBOOK"); note_new(); break;
+        case MA_NEW_NOTE:    note_ask_new(); break;
         case MA_SAVE_NOTE:   note_save(); break;
         case MA_CLOSE_WIN:   if (nwins) close_win(nwins - 1); break;
         case MA_INSERT_DATE: insert_date_time(); break;
@@ -267,7 +338,7 @@ static void menu_do(int action)
             if (fsel >= 0 && fsel < nents) finder_open_sel();
             else { set_finder_msg("PICK A FILE FIRST"); sound_beep(); }
             break;
-        case MA_NEW_DRAWING:  paint_action(PB_CLEAR); open_window("PAINT"); break;
+        case MA_NEW_DRAWING:  paint_ask_new(); break;
         case MA_SAVE_NEW_DRAWING: paint_file[0] = 0; paint_save(); break;
         case MA_OPEN_DRAWING: {
             char d[64];
@@ -317,7 +388,7 @@ static void menu_do(int action)
         case MA_CLEAR_DRAWING: paint_action(PB_CLEAR); break;
         case MA_ADD_BOOKMARK: web_add_bookmark(); break;
         case MA_WEB_HOME:    web_go("about:home", 1); break;
-        case MA_SHUTDOWN:    music_stop(); net_off(); systemShutDown(); break;
+        case MA_SHUTDOWN:    ask_shut_down(); break;
         case MA_WEB:         web_open(); break;
         case MA_LISTEN:      open_window("LISTEN"); break;
         case MA_TIME:        open_window("TIME"); break;

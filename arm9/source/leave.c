@@ -23,6 +23,7 @@ u32 rd32(const u8 *b, int off)
 const char *launch_staged(void)
 {
     if (!nds_staged) return "STAGE FIRST";
+    finish_files();
     music_stop();
     net_off();
     sound_stop_all();                 // the new program starts in silence
@@ -47,6 +48,62 @@ void find_card_root(void)
     }
 }
 
+// ---- nothing half-done is left behind
+// What is being written to the card right now, in words, or NULL.
+const char *jobs_running(void)
+{
+    if (rec_on) return "A VOICE MEMO IS RECORDING.";
+    if (copy_busy()) return "FILES ARE STILL BEING COPIED.";
+    if (xf_state == 2 && xfer_info()->dir == XFER_RECEIVING) return "A FILE IS STILL ARRIVING.";
+    return NULL;
+}
+
+// Close every file that is open for writing: a recording is kept, a copy or
+// an arriving file that isn't whole is taken away again.
+void finish_files(void)
+{
+    memo_finish_now();
+    copy_stop();
+    if (xf_state == 2) { xfer_stop(); xf_state = 0; }
+}
+
+// Is this file, or something in this folder, in use? Moving or deleting an
+// open file can damage the card's file table, so the answer is a reason to
+// say no. A song that is playing is simply stopped.
+int path_under(const char *p, const char *top)
+{
+    size_t n = strlen(top);
+    return n && p[0] && !strncasecmp(p, top, n) && (!p[n] || p[n] == '/' || top[n - 1] == '/');
+}
+
+const char *file_busy(const char *path)
+{
+    if (memo_recording_to() && path_under(memo_recording_to(), path)) return "IT'S STILL RECORDING";
+    if (copy_uses(path)) return "IT'S STILL BEING COPIED";
+    if (xf_state == 2 && xfer_info()->dir != XFER_IDLE &&
+        (path_is_dir(path) || !strncasecmp(file_name_of(path), (const char *)xfer_info()->name, sizeof(xfer_info()->name) - 1)))
+        return "FILE TRANSFER IS USING IT";
+    if (path_under(music_path(), path)) listen_stop();
+    return NULL;
+}
+
+static void shut_down_now(void)
+{
+    finish_files();
+    music_stop();
+    net_off();
+    systemShutDown();
+}
+void ask_shut_down(void) { before_losing(LOSE_ALL, shut_down_now); }
+
+static void twilight_exit(void)
+{
+    finish_files();
+    music_stop();
+    net_off();
+    exit(0);
+}
+
 // Go to TWiLight Menu++. Its launcher lives at <card>/BOOT.NDS, so start that
 // with our own launcher. This works whoever started the desktop (TWiLight,
 // or Unlaunch when the desktop is the DSi's startup app). Only if BOOT.NDS
@@ -63,9 +120,7 @@ void go_twilight(void)
         set_status("TO TWILIGHT");
         return;
     }
-    music_stop();
-    net_off();
-    exit(0);
+    before_losing(LOSE_ALL, twilight_exit);
 }
 
 // Badge menu > RESTART DESKTOP: start our own .nds again.

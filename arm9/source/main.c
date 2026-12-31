@@ -4,6 +4,13 @@
 
 #include "desktop.h"
 
+static int launch_wait = 0;   // frames to wait so "LAUNCHING" is seen
+static void launch_soon(void)
+{
+    set_status("LAUNCHING");
+    launch_wait = 3;
+}
+
 int main(int argc, char **argv)
 {
     desk_mem_init();
@@ -76,7 +83,6 @@ int main(int argc, char **argv)
     int sel = -1;
     int touch_started_in_tabs = 0;
     int held_key = -1, held_frames = 0;
-    int launch_wait = 0;   // frames to wait after R so "LAUNCHING" is seen
 
     // Redraw a screen only when something on it may have changed. Nothing
     // animates except the Notes text cursor (which blinks every 16 frames)
@@ -123,7 +129,8 @@ int main(int argc, char **argv)
                 sel_frames = 0;
             }
         }
-        if ((down & KEY_START) && !cam_on)     // ask first: Rescue menu, Shut down or Cancel
+        // START asks before leaving; not over another box, which may hold typing
+        if ((down & KEY_START) && !cam_on && (dlg_kind == DLGK_NONE || dlg_kind == DLGK_LEAVE))
             dlg_kind = (dlg_kind == DLGK_LEAVE) ? DLGK_NONE : DLGK_LEAVE;
         if (!cam_on && (held & KEY_L) && (held & KEY_R) && (down & (KEY_L | KEY_R))) {
             shot_pending = 1;                  // L + R: a screenshot
@@ -137,8 +144,7 @@ int main(int argc, char **argv)
                 set_status("STAGE FIRST");
                 sound_beep();
             } else {
-                set_status("LAUNCHING");
-                launch_wait = 3;
+                before_losing(LOSE_ALL, launch_soon);
             }
         }
         if (launch_wait > 0 && --launch_wait == 0) {
@@ -297,6 +303,7 @@ int main(int argc, char **argv)
             else unl_hold = 0;
             redraw_top = 1;
             if (unl_hold >= 45) {
+                finish_files();
                 music_stop();
                 net_off();
                 systemReboot();

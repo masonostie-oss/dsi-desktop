@@ -14,7 +14,7 @@ typedef struct {
 } Key;
 
 // dialogs over the top screen (they are drawn with the menus)
-enum { DLGK_NONE, DLGK_LEAVE, DLGK_RENAME, DLGK_PASSWORD, DLGK_INFO, DLGK_UNLAUNCH, DLGK_NDS };
+enum { DLGK_NONE, DLGK_LEAVE, DLGK_RENAME, DLGK_PASSWORD, DLGK_INFO, DLGK_UNLAUNCH, DLGK_NDS, DLGK_SAVE };
 
 #define MODE_KEYS 0
 #define MODE_PAD  1

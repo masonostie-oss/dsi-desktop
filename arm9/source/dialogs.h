@@ -5,6 +5,14 @@
 #ifndef DIALOGS_H__
 #define DIALOGS_H__
 
+// what before_losing() asks about
+#define LOSE_NOTE    1
+#define LOSE_DRAWING 2
+#define LOSE_JOBS    4                   // a recording, a copy or a file arriving
+#define LOSE_ALL     (LOSE_NOTE | LOSE_DRAWING | LOSE_JOBS)
+
+void before_losing(int what, void (*go)(void));
+void save_yes(void);
 void ask_password(const char *ssid);
 void pw_type(char c);
 void ask_rename(const char *path);

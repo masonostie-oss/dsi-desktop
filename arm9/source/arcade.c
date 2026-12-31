@@ -234,17 +234,25 @@ int file_exists(const char *p)
 
 // Set "KEY = value" lines in sd:/_nds/nds-bootstrap.ini, keeping every other
 // line (TWiLight's settings) as it was. Returns 0 on failure.
-#define INI_MAX 16384
 static int ini_set_keys(const char *ini_path, const char *const *keys,
                         const char *const *vals, int nkeys)
 {
-    char *in = malloc(INI_MAX), *out = malloc(INI_MAX + 4096);
-    if (!in || !out) { free(in); free(out); return 0; }
-    size_t n = 0;
-    FILE *f = fopen(ini_path, "rb");
+    // the whole file, however long, plus room for our own lines
+    size_t n = 0, size = 0;
+    FILE *f = safe_open_r(ini_path);
     if (f) {
-        n = fread(in, 1, INI_MAX - 1, f);
+        fseek(f, 0, SEEK_END);
+        size = (size_t)ftell(f);
+        fseek(f, 0, SEEK_SET);
+    }
+    size_t room = size + 64;
+    for (int k = 0; k < nkeys; k++) room += strlen(keys[k]) + strlen(vals[k]) + 8;
+    char *in = malloc(size + 64), *out = malloc(room);
+    if (!in || !out) { if (f) fclose(f); free(in); free(out); return 0; }
+    if (f) {
+        n = fread(in, 1, size, f);
         fclose(f);
+        if (n != size) { free(in); free(out); return 0; }       // not all of it: leave it alone
     }
     in[n] = 0;
     if (n == 0) { strcpy(in, "[NDS-BOOTSTRAP]\n"); n = strlen(in); }
@@ -268,10 +276,9 @@ static int ini_set_keys(const char *ini_path, const char *const *keys,
             }
         }
         if (hit >= 0 && !done[hit]) {
-            o += snprintf(out + o, INI_MAX + 4096 - o, "%s = %s\n", keys[hit], vals[hit]);
+            o += snprintf(out + o, room - o, "%s = %s\n", keys[hit], vals[hit]);
             done[hit] = 1;
         } else if (hit < 0) {
-            if (o + len >= INI_MAX + 4096) break;
             memcpy(out + o, p, len);
             o += len;
             if (!eol) out[o++] = '\n';
@@ -280,13 +287,14 @@ static int ini_set_keys(const char *ini_path, const char *const *keys,
     }
     for (int k = 0; k < nkeys; k++)
         if (!done[k])
-            o += snprintf(out + o, INI_MAX + 4096 - o, "%s = %s\n", keys[k], vals[k]);
+            o += snprintf(out + o, room - o, "%s = %s\n", keys[k], vals[k]);
 
     int ok = 0;
-    f = fopen(ini_path, "wb");
+    f = safe_open_w(ini_path);
     if (f) {
         ok = fwrite(out, 1, o, f) == o;
-        fclose(f);
+        if (ok) ok = safe_commit(f, ini_path);
+        else { fclose(f); safe_drop(ini_path); }
     }
     free(in);
     free(out);
@@ -369,7 +377,7 @@ static int arc_prepare_save(const char *rom, char *sav, size_t savsz)
         ok = fwrite(zeros, 1, n, f) == n;
         if ((at & 0x3FFFF) == 0) music_keepalive();
     }
-    fclose(f);
+    if (fclose(f) != 0) ok = 0;
     return ok;
 }
 
@@ -390,7 +398,7 @@ static GameOpts opts_get(const char *game)
     GameOpts o = opts_default;
     char p[64], line[ARC_PATH_LEN + 32];
     opts_path(p, sizeof(p));
-    FILE *f = fopen(p, "rb");
+    FILE *f = safe_open_r(p);
     if (!f) return o;
     while (fgets(line, sizeof(line), f)) {
         line[strcspn(line, "\r\n")] = 0;
@@ -408,10 +416,9 @@ static GameOpts opts_get(const char *game)
 
 static void opts_set(const char *game, GameOpts o)
 {
-    char p[64], tmp[72];
+    char p[64];
     opts_path(p, sizeof(p));
-    snprintf(tmp, sizeof(tmp), "%s.new", p);
-    FILE *in = fopen(p, "rb"), *out = fopen(tmp, "wb");
+    FILE *in = safe_open_r(p), *out = safe_open_w(p);
     if (!out) { if (in) fclose(in); return; }
     char line[ARC_PATH_LEN + 32];
     if (in) {
@@ -428,9 +435,7 @@ static void opts_set(const char *game, GameOpts o)
         fclose(in);
     }
     fprintf(out, "%d|%d|%d|%d|%s\n", o.cpu, o.vram, o.dsi, o.lang, game);
-    fclose(out);
-    remove(p);
-    rename(tmp, p);
+    safe_commit(out, p);
 }
 
 static const char *const lang_names[8] = { "JAPANESE", "ENGLISH", "FRENCH", "GERMAN",
@@ -493,7 +498,7 @@ static int make_fat12_image(const char *path, u32 size)
     sec[0x1FE] = 0x55;
     sec[0x1FF] = 0xAA;
 
-    FILE *f = fopen(path, "wb");
+    FILE *f = safe_open_w(path);          // never leaves half a save behind
     if (!f) return 0;
     int ok = fwrite(sec, 1, 0x200, f) == 0x200;
     memset(sec, 0, sizeof(sec));
@@ -506,8 +511,10 @@ static int make_fat12_image(const char *path, u32 size)
         if (fat_start) { sec[0] = sec[1] = sec[2] = 0; }
         if ((at & 0xFFFF) == 0) music_keepalive();
     }
+    if (ok) return safe_commit(f, path);
     fclose(f);
-    return ok;
+    safe_drop(path);
+    return 0;
 }
 
 // <rom folder>/saves/<name><ext>
@@ -563,7 +570,7 @@ static const char *arc_start_dsiware(const Game *g)
     if (pub && !file_exists(pubp) && !make_fat12_image(pubp, pub)) return "SAVE FILE FAILED";
     if (prv && !file_exists(prvp) && !make_fat12_image(prvp, prv)) return "SAVE FILE FAILED";
     if (bnr_save && !file_exists(bnrp)) {
-        FILE *b = fopen(bnrp, "wb");
+        FILE *b = safe_open_w(bnrp);
         if (!b) return "SAVE FILE FAILED";
         static u8 zero[0x400];
         memset(zero, 0, sizeof(zero));
@@ -573,7 +580,8 @@ static const char *arc_start_dsiware(const Game *g)
             ok = fwrite(zero, 1, sizeof(zero), b) == sizeof(zero);
             zero[0] = zero[1] = 0;
         }
-        fclose(b);
+        if (ok) ok = safe_commit(b, bnrp);
+        else { fclose(b); safe_drop(bnrp); }
         if (!ok) return "SAVE FILE FAILED";
     }
 

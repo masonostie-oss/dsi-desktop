@@ -17,6 +17,14 @@ static inline FILE *safe_open_w(const char *path)
     return fopen(t, "wb");
 }
 
+// Give up on a save: the file that was there stays as it is.
+static inline void safe_drop(const char *path)
+{
+    char t[600];
+    snprintf(t, sizeof(t), "%s.new", path);
+    remove(t);
+}
+
 static inline int safe_commit(FILE *f, const char *path)
 {
     char t[600];

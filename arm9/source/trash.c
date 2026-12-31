@@ -95,9 +95,12 @@ int trash_move(const char *path)
     mkdir(td, 0777);
     free_name(to, sizeof(to), td, file_name_of(path));
     if (rename(path, to) != 0) return 0;
+    safe_drop(path);                     // a cut-short save of it goes too, or it would come back
     snprintf(trash_last, sizeof(trash_last), "%s", to);
     snprintf(idx, sizeof(idx), "%s/.where.txt", td);
-    FILE *f = fopen(idx, "ab");
+    FILE *f = safe_open_r(idx);          // brings back one a power cut left as .new
+    if (f) fclose(f);
+    f = fopen(idx, "ab");
     if (f) { fprintf(f, "%s\t%s\n", file_name_of(to), path); fclose(f); }
     return 1;
 }
@@ -107,6 +110,8 @@ void ask_delete(int idx)
     char path[PATH_LEN];
     path_in_cwd(path, sizeof(path), ents[idx].name);
     if (is_trash_dir(path)) { set_finder_msg("THE TRASH CAN'T GO IN THE TRASH"); sound_beep(); return; }
+    const char *busy = file_busy(path);
+    if (busy) { set_finder_msg(busy); sound_beep(); return; }
     if (!trash_move(path)) { set_finder_msg("COULDN'T MOVE IT TO THE TRASH"); sound_beep(); return; }
     du_set(DU_TRASH, path, trash_last);
     sound_trash();
@@ -188,6 +193,7 @@ static void trash_empty(void)
     find_card_root();
     snprintf(td, sizeof(td), "%s_trash", card_root);
     trash_scan();
+    if (file_busy(td)) { set_status("SOMETHING IN IT IS IN USE"); sound_beep(); return; }
     int gone = 0;
     for (int i = 0; i < tr_n; i++) {
         char p[PATH_LEN];
@@ -215,7 +221,7 @@ static void trash_put_back(void)
     snprintf(idx, sizeof(idx), "%s/.where.txt", td);
     snprintf(from, sizeof(from), "%s/%s", td, tr_names[tr_sel]);
     // read the index, keep every line except this item's
-    FILE *f = fopen(idx, "rb");
+    FILE *f = safe_open_r(idx);
     char *keep = NULL;
     size_t kl = 0;
     if (f) {
@@ -243,9 +249,8 @@ static void trash_put_back(void)
     if (slash) snprintf(dir, sizeof(dir), "%.*s", (int)(slash - back), back);
     if (!slash || !path_is_dir(dir)) snprintf(dir, sizeof(dir), "%.*s", (int)strlen(card_root) - 1, card_root);
     free_name(to, sizeof(to), dir, back[0] ? file_name_of(back) : tr_names[tr_sel]);
-    if (rename(from, to) != 0) { free(keep); set_status("COULDN'T PUT IT BACK"); sound_beep(); return; }
-    f = fopen(idx, "wb");
-    if (f) { if (keep) fwrite(keep, 1, kl, f); fclose(f); }
+    if (file_busy(from) || rename(from, to) != 0) { free(keep); set_status("COULDN'T PUT IT BACK"); sound_beep(); return; }
+    if (keep && (f = safe_open_w(idx))) { fwrite(keep, 1, kl, f); safe_commit(f, idx); }
     free(keep);
     trash_scan();
     tr_sel = -1;

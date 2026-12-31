@@ -288,10 +288,10 @@ void tips_init(const char *dir, tips_var_fn var)
         if (!text) {
             // first run: write the built-in tips so they can be edited
             // (pp_init has already made the folder)
-            FILE *w = fopen(path, "wb");
+            FILE *w = safe_open_w(path);
             if (w) {
                 fwrite(default_tips, 1, sizeof(default_tips) - 1, w);
-                fclose(w);
+                safe_commit(w, path);
             }
         }
     }

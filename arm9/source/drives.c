@@ -53,16 +53,45 @@ static void fdrag_follow(void)
     if (fdrag_idx < 0) fdrag_active = 0;
 }
 
-static void read_dir(void);
+static int read_dir(void);
+
+// A note or drawing whose save was cut short by a power cut is still here as
+// NAME.TXT.new, whole. Give it its name back, when nothing else has it.
+static int is_cut_short(const char *n)
+{
+    size_t l = strlen(n);
+    return l > 8 && l < NAME_MAX_LEN && !strcmp(n + l - 4, ".new") &&
+           (!strncasecmp(n + l - 8, ".txt", 4) || !strncasecmp(n + l - 8, ".bmp", 4));
+}
+
+static int rescue_saves(void)
+{
+    char got[4][NAME_MAX_LEN];
+    int n = 0, back = 0;
+    DIR *d = opendir(".");
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < 4)
+        if (e->d_type != DT_DIR && is_cut_short(e->d_name)) strcpy(got[n++], e->d_name);
+    closedir(d);
+    while (n--) {
+        char base[NAME_MAX_LEN];
+        snprintf(base, sizeof(base), "%.*s", (int)strlen(got[n]) - 4, got[n]);
+        if (!file_exists(base) && rename(got[n], base) == 0) { set_finder_msg("GOT BACK AN UNFINISHED SAVE"); back = 1; }
+    }
+    return back;
+}
 
 void load_dir(void)
 {
-    read_dir();
+    if (read_dir() && rescue_saves()) read_dir();
     fdrag_follow();
 }
 
-static void read_dir(void)
+// Returns 1 when a cut-short save (*.new) is among the files.
+static int read_dir(void)
 {
+    int cut_short = 0;
     nents = 0;
     fscroll = 0;
     fsel = -1;
@@ -74,7 +103,7 @@ static void read_dir(void)
         add_ent("..", 1);
 
     DIR *d = opendir(".");
-    if (!d) return;
+    if (!d) return 0;
 
     // pass 0: folders first, pass 1: files
     for (int pass = 0; pass < 2; pass++) {
@@ -87,6 +116,7 @@ static void read_dir(void)
             int is_dir = (e->d_type == DT_DIR);
             if (is_dir == (pass == 0))
                 add_ent(e->d_name, is_dir);
+            if (pass && !is_dir && is_cut_short(e->d_name)) cut_short = 1;
         }
     }
     closedir(d);
@@ -109,6 +139,7 @@ static void read_dir(void)
         }
         ents[j] = t;
     }
+    return cut_short;
 }
 
 static void enter_dir(const char *name)
@@ -363,7 +394,28 @@ static int cj_walk(const char *from, const char *to, int depth)
     return ok;
 }
 
-static int copy_busy(void) { return cj_n > 0; }
+int copy_busy(void) { return cj_n > 0; }
+
+// Stop a copy: what is whole stays, the file being written goes.
+void copy_stop(void)
+{
+    if (!cj_n) return;
+    if (cj_in) {
+        fclose(cj_in);
+        fclose(cj_out);
+        cj_in = cj_out = NULL;
+        unlink(cj[cj_i].to);
+    }
+    cj_n = 0;
+}
+
+// Is a copy still reading or writing this file, or something in this folder?
+int copy_uses(const char *path)
+{
+    for (int i = cj_i; i < cj_n; i++)
+        if (path_under(cj[i].from, path) || path_under(cj[i].to, path)) return 1;
+    return 0;
+}
 
 void clip_paste(void)
 {
@@ -384,6 +436,9 @@ void clip_paste(void)
         sound_beep();
         return;
     }
+    const char *busy = clip_cut ? file_busy(clip_path) : NULL;
+    if (!busy && memo_recording_to() && path_under(memo_recording_to(), clip_path)) busy = "IT'S STILL RECORDING";
+    if (busy) { set_finder_msg(busy); sound_beep(); return; }
     if (clip_cut) {
         if (rename(clip_path, to) != 0) { set_finder_msg("COULDN'T MOVE IT"); sound_beep(); return; }
         du_set(DU_MOVE, clip_path, to);
@@ -486,6 +541,8 @@ void path_fix_after_move(const char *from, const char *to)
 void drives_undo(void)
 {
     if (copy_busy()) { set_finder_msg("STILL COPYING"); sound_beep(); return; }
+    const char *busy = du_kind == DU_COPY ? file_busy(du_a) : du_b[0] ? file_busy(du_b) : NULL;
+    if (busy) { set_finder_msg(busy); sound_beep(); return; }
     int ok = 0;
     switch (du_kind) {
         case DU_TRASH: {
@@ -496,7 +553,7 @@ void drives_undo(void)
             char td[64], idx[96];
             trash_dir_for(du_a, td, sizeof(td));
             snprintf(idx, sizeof(idx), "%s/.where.txt", td);
-            FILE *f = fopen(idx, "rb");
+            FILE *f = safe_open_r(idx);
             if (f) {
                 fseek(f, 0, SEEK_END);
                 long sz = ftell(f);
@@ -512,7 +569,7 @@ void drives_undo(void)
                     kl += l;
                 }
                 fclose(f);
-                if (keep && (f = fopen(idx, "wb"))) { fwrite(keep, 1, kl, f); fclose(f); }
+                if (keep && (f = safe_open_w(idx))) { fwrite(keep, 1, kl, f); safe_commit(f, idx); }
                 free(keep);
             }
             ok = 1;
@@ -607,8 +664,7 @@ const char *open_path(const char *path)
     }
     if (is_nds(name) || is_gba(name)) return game_start(path);
     if (is_txt(name)) {
-        if (!note_load(path)) return status_msg;
-        open_window("NOTEBOOK");
+        note_open(path);
         return NULL;
     }
     if (name_is_bmp(name)) {

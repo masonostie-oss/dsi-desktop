@@ -575,15 +575,13 @@ void click_settings(Window *wn, int cx, int cy)
             char p[96];
             find_card_root();
             snprintf(p, sizeof(p), "%s_nds/poppol/facts.txt", card_root);
-            if (note_load(p)) open_window("NOTEBOOK");
+            note_open(p);
         }
         break;
     case SET_SYSTEM:
         if (in_rect(cx, cy, x + 8, y + SR(2), 60, NB_H)) go_twilight();
         else if (in_rect(cx, cy, x + 74, y + SR(2), 50, NB_H)) {
-            music_stop();
-            net_off();
-            systemShutDown();
+            ask_shut_down();
         }
         break;
     }

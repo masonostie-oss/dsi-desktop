@@ -33,6 +33,7 @@
 #define CH_RIGHT  15           // lowest free ones, so they stay out of the way
 
 static FILE *song_fp = NULL;
+static char song_path[520];
 static u32 data_start, data_bytes;
 static u32 RING;                      // ring length in samples
 static u32 rate, nch, bits, block;    // block = bytes per frame
@@ -99,12 +100,15 @@ static int buffers(void)
     return ring[0] && ring[1] && chunk_buf;
 }
 
+const char *music_path(void) { return song_fp ? song_path : ""; }
+
 const char *music_open(const char *path)
 {
     music_close();
     if (!buffers()) return "OUT OF MEMORY";
     song_fp = fopen(path, "rb");
     if (!song_fp) return "CAN'T OPEN FILE";
+    snprintf(song_path, sizeof(song_path), "%s", path);
 
     u8 h[12];
     if (fread(h, 1, 12, song_fp) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {

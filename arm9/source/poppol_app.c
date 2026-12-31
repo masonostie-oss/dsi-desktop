@@ -725,8 +725,7 @@ void pp_answer(int yes)
             break;
         case PP_DO_NEW_NOTE:
             pp_say("Here's a fresh note.");
-            open_window("NOTEBOOK");
-            note_new();
+            note_ask_new();
             break;
         default:
             break;

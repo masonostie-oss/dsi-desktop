@@ -113,8 +113,9 @@ u16 *oamAllocateGfx(OamState *o, int s, int f) { return spr; }
 void oamSet(OamState *o, int id, int x, int y, int pr, int pal, int sz, int fmt, const void *g, int aff, bool dbl, bool hide, bool hf, bool vf, bool mos) { sx = x; sy = y; shide = hide; }
 void oamUpdate(OamState *o) {}
 void irqSet(u32 m, void (*f)(void)) { vbl = f; } void irqEnable(u32 m) {}
-void swiWaitForVBlank(void) { nframe++; if (vbl) vbl(); }
-int cothread_yield_irq(u32 f) { nframe++; if (vbl) vbl(); return 0; }
+static void mic_frame(void);
+void swiWaitForVBlank(void) { nframe++; if (vbl) vbl(); mic_frame(); }
+int cothread_yield_irq(u32 f) { swiWaitForVBlank(); return 0; }
 void dmaCopy(const void *s, void *d, u32 n) { memcpy(d, s, n); }
 bool isDSiMode(void) { return dsimode; }
 void systemShutDown(void) { die("SHUT DOWN"); __builtin_unreachable(); }
@@ -123,7 +124,19 @@ bool systemSetBacklightLevel(u32 l) { return true; }
 void powerOn(int b) {} void powerOff(int b) {} void enableSleep(void) {} void disableSleep(void) {}
 u32 getBatteryLevel(void) { return 13; }
 bool fifoSendDatamsg(int c, int n, u8 *d) { return true; } bool fifoSendValue32(int c, u32 v) { return true; }
-int soundMicRecord(void *b, u32 n, int f, int q, void (*cb)(void *, int)) { return 1; } void soundMicOff(void) {}
+static struct { s16 *b; int n, got, half; void (*cb)(void *, int); } mic;    // hums a 250 Hz tone
+int soundMicRecord(void *b, u32 n, int f, int q, void (*cb)(void *, int)) { mic.b = b; mic.n = n; mic.got = mic.half = 0; mic.cb = cb; return 1; }
+void soundMicOff(void) { mic.cb = NULL; }
+static void mic_frame(void)
+{
+    if (!mic.cb) return;
+    mic.got += 8000 * 2 / 60;
+    if (mic.got < mic.n / 2) return;
+    s16 *h = mic.b + (mic.half ? mic.n / 4 : 0);
+    for (int i = 0; i < mic.n / 4; i++) h[i] = i % 32 < 16 ? 1500 : -1500;
+    mic.got -= mic.n / 2; mic.half ^= 1;
+    mic.cb(h, mic.n / 2);
+}
 bool cameraInit(void) { return false; } void cameraDeinit(void) {} bool cameraSelect(CameraDevice d) { return false; }
 bool cameraStartTransfer(void *a, u8 m, u8 n) { return false; } void cameraStopTransfer(void) {} bool cameraTransferActive(void) { return false; }
 void sound_init(void) {} void sound_startup(void) {} void sound_tick(void) {} void sound_trash(void) {}
@@ -132,12 +145,13 @@ void sound_beep(void) { say("beep"); } void sound_alarm(void) { say("alarm"); } 
 
 // a pretend song that is 3:20 long
 static int mst; static long mfrom, mstart;
-const char *music_open(const char *p) { mst = 0; return NULL; }
+static char mpath[600];
+const char *music_open(const char *p) { mst = 0; snprintf(mpath, sizeof mpath, "%s", p); return NULL; }
 void music_play_from(u32 f) { mst = 1; mfrom = f; mstart = nframe; }
 u32 music_pos(void) { return mst == 1 ? mfrom + (nframe - mstart) * 533 : mfrom; }
 void music_pause(void) { mfrom = music_pos(); mst = 2; } void music_resume(void) { mst = 1; mstart = nframe; }
 void music_stop(void) { mst = 0; } void music_close(void) { mst = 0; } int music_update(void) { return 0; } void music_keepalive(void) {}
-int music_state(void) { return mst; } u32 music_len(void) { return 200 * 32000; } u32 music_rate(void) { return 32000; } int music_stereo(void) { return 1; }
+int music_state(void) { return mst; } const char *music_path(void) { return mst ? mpath : ""; } u32 music_len(void) { return 200 * 32000; } u32 music_rate(void) { return 32000; } int music_stereo(void) { return 1; }
 
 // Wi-Fi: a pretend network; pages come from <card>/web.html
 static net_state_t nst; static int nfet; static char *nbody; static u32 nlen; static char nurl[512];

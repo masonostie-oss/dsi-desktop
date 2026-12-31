@@ -22,11 +22,60 @@ static int text_clip_len = 0;
 static char *note_undo = NULL;             // EDIT > UNDO: the note before the last change
 static int note_undo_len = -1, note_undo_cur = 0;
 static int note_last_edit = -1000, note_edit_kind = 0;
+static u32 note_saved_sum = 0;             // the note as it was last opened or saved
+static int note_saved_len = 0;
+static int note_bom = 0, note_crlf = 0;    // how the file marks its start and its lines
+
+// ---- letters
+// The note holds the file's bytes exactly as they are. An accented letter or
+// a curly quote takes two to four bytes (UTF-8): the first is drawn as ?, the
+// rest take no room, and the cursor steps over them together.
+static int note_nowidth(int i)
+{
+    u8 c = (u8)note[i];
+    if (c == '\r') return 1;
+    return (c & 0xC0) == 0x80 && i > 0 && (u8)note[i - 1] >= 0x80;
+}
+static int note_next(int i)
+{
+    if (i < note_len) i++;
+    while (i < note_len && note_nowidth(i)) i++;
+    return i;
+}
+static int note_prev(int i)
+{
+    if (i > 0) i--;
+    while (i > 0 && note_nowidth(i)) i--;
+    return i;
+}
+
+// A checksum, to tell whether something has changed since it was saved.
+u32 sum_of(const void *p, size_t n)
+{
+    const u8 *b = p;
+    u32 h = 2166136261u;
+    while (n--) h = (h ^ *b++) * 16777619u;
+    return h;
+}
+
+static void note_is_saved(void)
+{
+    note_saved_len = note_len;
+    note_saved_sum = sum_of(note, (size_t)note_len);
+}
+
+// Is there something in the note that isn't on the card?
+int note_changed(void)
+{
+    if (!note_path[0]) return note_len > 0;
+    return note_len != note_saved_len || sum_of(note, (size_t)note_len) != note_saved_sum;
+}
 
 void note_set_cursor(int i)
 {
     if (i < 0) i = 0;
     if (i > note_len) i = note_len;
+    while (i < note_len && note_nowidth(i)) i++;       // never inside a letter
     note_cur = i;
     note_anchor = -1;
     note_follow = 1;
@@ -123,8 +172,8 @@ void note_move(int key, int extend)
     int a, b;
     int had = note_sel(&a, &b);
     int to = note_cur;
-    if (key == KC_LEFT)  to = (!extend && had) ? a : note_cur - 1;
-    if (key == KC_RIGHT) to = (!extend && had) ? b : note_cur + 1;
+    if (key == KC_LEFT)  to = (!extend && had) ? a : note_prev(note_cur);
+    if (key == KC_RIGHT) to = (!extend && had) ? b : note_next(note_cur);
     if (key == KC_UP || key == KC_DOWN) {
         int r, c;
         note_rowcol(note_cur, note_cols, &r, &c);
@@ -142,7 +191,7 @@ void note_type(char c)
     int a, b;
     if (c == '\b') {
         if (note_sel(&a, &b)) { note_snapshot(0); note_delete_range(a, b); }
-        else if (note_cur > 0) { note_snapshot(2); note_delete_range(note_cur - 1, note_cur); }
+        else if (note_cur > 0) { note_snapshot(2); note_delete_range(note_prev(note_cur), note_cur); }
     } else {
         note_snapshot(note_sel(&a, &b) ? 0 : 1);
         note_insert(&c, 1);
@@ -158,12 +207,17 @@ void note_new(void)
     note_scroll = 0;
     note_set_cursor(0);
     note_undo_len = -1;
+    note_bom = note_crlf = 0;
+    note_is_saved();
     set_status("NEW NOTE");
 }
 
-void note_save(void)
+// Returns 1 when the note is safely on the card.
+int note_save(void)
 {
-    if (!sd_ok) { set_status("NO SD CARD"); return; }
+    if (!sd_ok) { set_status("NO SD CARD"); sound_beep(); return 0; }
+    if (note_path[0] && copy_uses(note_path)) { set_status("IT'S STILL BEING COPIED"); sound_beep(); return 0; }
+    int fresh = !note_path[0];
 
     if (!note_path[0]) {
         // new notes go in <card>/Documents: note1.txt, note2.txt, ...
@@ -173,19 +227,35 @@ void note_save(void)
         mkdir(dir, 0777);
         for (int n = 1; n < 1000; n++) {
             snprintf(note_path, sizeof(note_path), "%s/note%d.txt", dir, n);
-            FILE *t = fopen(note_path, "r");
-            if (!t) break;
-            fclose(t);
+            if (!file_exists(note_path)) break;
             note_path[0] = 0;
         }
-        if (!note_path[0]) { set_status("TOO MANY NOTES"); return; }
+        if (!note_path[0]) { set_status("TOO MANY NOTES"); sound_beep(); return 0; }
     }
 
     FILE *f = safe_open_w(note_path);
-    if (!f) { set_status("SAVE FAILED"); note_path[0] = 0; return; }
-    size_t wrote = fwrite(note, 1, (size_t)note_len, f);
-    int ok = safe_commit(f, note_path);
-    set_status(wrote == (size_t)note_len && ok ? "SAVED" : "SAVE FAILED");
+    int ok = f != NULL;
+    if (ok) {
+        if (note_bom && fwrite("\xEF\xBB\xBF", 1, 3, f) != 3) ok = 0;
+        for (int i = 0; i < note_len && ok; ) {        // whole lines, with the file's own endings
+            const char *nl = note_crlf ? memchr(note + i, '\n', (size_t)(note_len - i)) : NULL;
+            size_t n = nl ? (size_t)(nl - (note + i)) : (size_t)(note_len - i);
+            if (n && fwrite(note + i, 1, n, f) != n) ok = 0;
+            i += (int)n;
+            if (nl) { if (fwrite("\r\n", 1, 2, f) != 2) ok = 0; i++; }
+        }
+        if (!ok) { fclose(f); safe_drop(note_path); }
+        else ok = safe_commit(f, note_path);
+    }
+    if (!ok) {
+        if (fresh) note_path[0] = 0;                   // it has no file after all
+        set_status("CARD FULL OR LOCKED?");
+        sound_beep();
+        return 0;
+    }
+    note_is_saved();
+    set_status("SAVED");
+    return 1;
 }
 
 int note_load(const char *path)
@@ -201,24 +271,50 @@ int note_load(const char *path)
     fclose(f);
     if (n > NOTE_MAX) { set_status("FILE TOO BIG"); return 0; }
 
-    note_len = 0;
-    for (size_t i = 0; i < n; i++) {
-        char c = buf[i];
-        if (c == '\r') continue;                        // drop Windows CRs
-        if (c == '\t') c = ' ';
-        if (c == '\n' || (c >= 32 && c < 127))
-            note[note_len++] = c;
+    // Accents, tabs and anything else stay as they are, so saving puts back
+    // what was there. Windows line ends (when every line has one) and the
+    // UTF-8 mark at the start are taken off here and put back by note_save.
+    size_t from = 0, lf = 0, cr = 0, pairs = 0;
+    note_bom = n >= 3 && !memcmp(buf, "\xEF\xBB\xBF", 3);
+    if (note_bom) from = 3;
+    for (size_t i = from; i < n; i++) {
+        if (buf[i] == '\r') { cr++; if (i + 1 < n && buf[i + 1] == '\n') pairs++; }
+        else if (buf[i] == '\n') lf++;
     }
+    note_crlf = lf && cr == lf && pairs == lf;
+    note_len = 0;
+    for (size_t i = from; i < n; i++)
+        if (!note_crlf || buf[i] != '\r') note[note_len++] = buf[i];
     note[note_len] = 0;
     note_scroll = 0;
-    note_cur = 0;
+    note_set_cursor(0);
     note_anchor = -1;
     note_undo_len = -1;
     note_follow = 0;   // show the top of the file
 
     clip_copy(note_path, sizeof(note_path), path, (int)sizeof(note_path));
+    note_is_saved();
     return 1;
 }
+
+static char open_next[PATH_LEN];
+static void note_open_next(void)
+{
+    if (note_load(open_next)) open_window("NOTEBOOK");
+    else { set_finder_msg(status_msg); sound_beep(); }
+}
+
+// Open a text file, asking first when the note there has changes. The file
+// that is already open just comes to the front, as it is.
+void note_open(const char *path)
+{
+    if (note_path[0] && !strcasecmp(path, note_path) && note_changed()) { open_window("NOTEBOOK"); return; }
+    snprintf(open_next, sizeof(open_next), "%s", path);
+    before_losing(LOSE_NOTE, note_open_next);
+}
+
+static void note_new_now(void) { open_window("NOTEBOOK"); note_new(); }
+void note_ask_new(void) { before_losing(LOSE_NOTE, note_new_now); }
 
 #define NB_SAVE_W 26
 #define NB_NEW_X 36
@@ -236,6 +332,7 @@ static int notes_text_y(const Window *wn) { return wn->y + TITLE_H + 4; }
 // column each one is drawn at. A word that doesn't fit on the rest of a line
 // moves to the next one (unless it is longer than a whole line).
 typedef struct { int i, row, col; } NPos;
+static int is_gap(char c) { return c == ' ' || c == '\t'; }
 
 static void np_wrap(NPos *p, int cols)
 {
@@ -243,17 +340,18 @@ static void np_wrap(NPos *p, int cols)
     char c = note[p->i];
     if (c == '\n') return;
     if (p->col >= cols) { p->row++; p->col = 0; return; }
-    if (p->col > 0 && c != ' ' && note[p->i - 1] == ' ') {
+    if (p->col > 0 && !is_gap(c) && is_gap(note[p->i - 1])) {
         int wl = 0;
-        while (p->i + wl < note_len && note[p->i + wl] != ' ' && note[p->i + wl] != '\n' && wl <= cols) wl++;
+        for (int k = p->i; k < note_len && !is_gap(note[k]) && note[k] != '\n' && wl <= cols; k++)
+            if (!note_nowidth(k)) wl++;
         if (p->col + wl > cols && wl <= cols) { p->row++; p->col = 0; }
     }
 }
-static void np_begin(NPos *p, int cols) { p->i = 0; p->row = 0; p->col = 0; np_wrap(p, cols); }
+static void np_begin(NPos *p, int cols) { p->i = note_len && note_nowidth(0) ? note_next(0) : 0; p->row = 0; p->col = 0; np_wrap(p, cols); }
 static void np_next(NPos *p, int cols)
 {
     if (note[p->i] == '\n') { p->row++; p->col = 0; } else p->col++;
-    p->i++;
+    p->i = note_next(p->i);
     np_wrap(p, cols);
 }
 
@@ -330,7 +428,8 @@ void draw_notes_body(const Window *wn)
             char c = p.i < note_len ? note[p.i] : 0;
             int in_sel = p.i >= sa && p.i < sb;
             if (in_sel) rect(cx - 1, cy - 1, (c == '\n' ? 2 : 4), NOTE_ROW_H, colour_ui() ? HI : BLACK);
-            if (c && c != '\n') char_s(cx, cy, c, in_sel ? WHITE : BLACK, 1);
+            if ((u8)c >= 127 || (c && c < 32 && c != '\n' && c != '\t')) c = '?';     // not in our font
+            if (c && c != '\n' && c != '\t') char_s(cx, cy, c, in_sel ? WHITE : BLACK, 1);
             if (p.i == note_cur && sa < 0 && active && ((frame >> 4) & 1))
                 rect(cx - 1, cy - 1, 1, 7, BLACK);
         }
@@ -355,7 +454,12 @@ void draw_notes_body(const Window *wn)
     const char *msg = (frame < status_until) ? status_msg
                     : (note_path[0] ? file_name_of(note_path) : "UNSAVED");
     char shown[24];
-    clip_copy(shown, sizeof(shown), msg, (wn->w - (NB_REN_X + NB_REN_W + 12)) / 4);
+    int fit = (wn->w - (NB_REN_X + NB_REN_W + 12)) / 4;
+    clip_copy(shown, sizeof(shown), msg, fit);
+    if (frame >= status_until && note_path[0] && note_changed()) {      // a star: not saved yet
+        clip_copy(shown, sizeof(shown), msg, fit - 2);
+        strcat(shown, " *");
+    }
     text(wn->x + NB_REN_X + NB_REN_W + 6, ty + 2, shown, BLACK);
 }
 
@@ -409,7 +513,7 @@ void click_notes(Window *wn, int cx, int cy)
     if (in_rect(cx, cy, wn->x + NB_SAVE_X, ty, NB_SAVE_W, NB_H))
         note_save();
     else if (in_rect(cx, cy, wn->x + NB_NEW_X, ty, NB_NEW_W, NB_H))
-        note_new();
+        note_ask_new();
     else if (in_rect(cx, cy, wn->x + NB_REN_X, ty, NB_REN_W, NB_H))
         rename_note();
     else if (in_rect(cx, cy, wn->x + wn->w - 12, ay, 10, 10)) {

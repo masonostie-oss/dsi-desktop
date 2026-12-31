@@ -10,6 +10,8 @@ extern int rec_on;
 
 void memo_record_toggle(void);
 int memo_tick(void);
+void memo_finish_now(void);
+const char *memo_recording_to(void);
 void memo_play_toggle(void);
 void memo_rename(void);
 void memo_trash(void);
