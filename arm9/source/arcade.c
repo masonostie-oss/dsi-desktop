@@ -786,6 +786,23 @@ void arcade_play(int i)
     set_arc_msg("STARTING...");
 }
 
+// Start a DS game by its path, whatever the window is showing. PopPol asks
+// for one by name, and the list may be on GBA or re-read by then.
+int arcade_play_path(const char *path)
+{
+    for (int i = 0; i < ngames; i++) {
+        if (strcmp(games[i].path, path) != 0) continue;
+        arc_tab = ARC_TAB_NDS;
+        arc_info = 0;
+        arc_sel = i;
+        arcade_play(i);
+        return arcade_go;
+    }
+    set_arc_msg("CAN'T FIND THAT GAME");
+    sound_beep();
+    return 0;
+}
+
 // ---- Arcade window
 #define AB_PLAY_W 30
 #define ARC_TAB_W 40

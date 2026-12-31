@@ -23,6 +23,7 @@ static char pp_in[PP_IN_MAX + 1];       // what is being typed
 static char pp_asked[PP_IN_MAX + 1];    // the last question
 static pp_reply_t pp_rep;               // the last answer
 static int pp_has_reply = 0;
+static char pp_game[ARC_PATH_LEN];   // the game PopPol asked about
 int pp_pending = 0;              // an action waits for Yes / No
 static int pp_shown = 0;                // letters of the answer shown so far
 static int pp_face = PP_FACE_IDLE;
@@ -651,6 +652,10 @@ static void pp_show_reply(const char *q)
     pp_has_reply = 1;
     pp_shown = 0;
     pp_pending = (pp_rep.kind == PP_ACT);
+    // hold on to the game itself: its place in the list can change before Yes
+    pp_game[0] = 0;
+    if (pp_pending && pp_rep.act == PP_DO_PLAY && pp_rep.game >= 0 && pp_rep.game < ngames)
+        snprintf(pp_game, sizeof(pp_game), "%s", games[pp_rep.game].path);
     pp_face = (pp_rep.kind == PP_UNSURE) ? PP_FACE_UNSURE : PP_FACE_HAPPY;
     if (pp_rep.kind == PP_UNSURE && pp_rep.nsuggest > 0) {
         for (int i = 0; i < pp_rep.nsuggest; i++)
@@ -680,7 +685,8 @@ static const char *pp_title(const char *t)
 {
     static const char *const titles[] = { "DRIVES", "NOTEBOOK", "ARCADE", "SETTINGS", "TIME",
                                           "LISTEN", "UTILITIES", "CALCULATOR", "PAINT",
-                                          "TRASH", "ABOUT", "VOICE MEMOS", "FILE TRANSFER" };
+                                          "TRASH", "ABOUT", "VOICE MEMOS", "FILE TRANSFER",
+                                          "WEB", "CAMERA" };
     for (unsigned i = 0; i < sizeof(titles) / sizeof(titles[0]); i++)
         if (strcmp(titles[i], t) == 0) return titles[i];
     return NULL;
@@ -705,9 +711,9 @@ void pp_answer(int yes)
             break;
         }
         case PP_DO_PLAY:
-            pp_say("Starting it now. Have fun!");
             open_window("ARCADE");
-            arcade_play(pp_rep.game);
+            pp_say(arcade_play_path(pp_game) ? "Starting it now. Have fun!"
+                                             : "Hmm, it didn't start. Arcade says why.");
             break;
         case PP_DO_MUSIC_TOGGLE:
             listen_toggle();

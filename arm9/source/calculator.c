@@ -8,6 +8,7 @@
 // Works in fixed point: values are 64-bit integers counting millionths, so
 // 0.1 + 0.2 is exactly 0.3 and nothing needs the (slow, software) floats.
 #define CALC_SCALE 1000000LL
+#define CALC_LIMIT (999999999999LL * CALC_SCALE)   // the biggest number it shows
 static long long calc_acc = 0;       // left-hand value
 static long long calc_cur = 0;       // number being typed
 static int calc_op = 0;              // pending + - * / or 0
@@ -20,11 +21,26 @@ static long long calc_apply(long long a, long long b, int op)
     switch (op) {
         case '+': return a + b;
         case '-': return a - b;
-        case '*': return (a / 1000) * (b / 1000) + (a / 1000) * (b % 1000) / 1000
-                         + (a % 1000) * (b / 1000) / 1000;
-        case '/':
-            if (b == 0 || a > 9000000000000000LL || a < -9000000000000000LL) { calc_error = 1; return 0; }
-            return (a * 1000 / b) * 1000 + ((a * 1000 % b) * 1000) / b;
+        case '*': {
+            // whole part and millionths apart, so nothing runs over on the way
+            if (fabs((double)a * (double)b) > (double)CALC_LIMIT * CALC_SCALE * 1.001) { calc_error = 1; return 0; }
+            long long ah = a / CALC_SCALE, al = a % CALC_SCALE;
+            long long bh = b / CALC_SCALE, bl = b % CALC_SCALE;
+            return ah * bh * CALC_SCALE + ah * bl + al * bh + al * bl / CALC_SCALE;
+        }
+        case '/': {
+            if (b == 0) { calc_error = 1; return 0; }
+            int neg = (a < 0) != (b < 0);
+            unsigned long long ua = a < 0 ? -a : a, ub = b < 0 ? -b : b;
+            unsigned long long q = ua / ub, r = ua % ub;
+            if (q > (unsigned long long)(CALC_LIMIT / CALC_SCALE)) { calc_error = 1; return 0; }
+            for (int i = 0; i < 6; i++) {         // long division, a digit at a time
+                r *= 10;
+                q = q * 10 + r / ub;
+                r %= ub;
+            }
+            return neg ? -(long long)q : (long long)q;
+        }
     }
     return b;
 }
@@ -81,8 +97,8 @@ void calc_key(char c)
             }
         }
     }
-    long long lim = 999999999999LL * CALC_SCALE;
-    if (calc_acc > lim || calc_acc < -lim || calc_cur > lim || calc_cur < -lim) calc_error = 1;
+    if (calc_acc > CALC_LIMIT || calc_acc < -CALC_LIMIT ||
+        calc_cur > CALC_LIMIT || calc_cur < -CALC_LIMIT) calc_error = 1;
 }
 
 static void calc_format(char *out, size_t n, long long v)

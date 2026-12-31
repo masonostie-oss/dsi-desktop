@@ -11,6 +11,8 @@ static int fsort = 0;            // Drives: 0 by name, 1 by size, 2 by date
 Ent *ents;
 
 int nents = 0;
+static char fdrag_name[NAME_MAX_LEN];   // what is being dragged
+static char fdrag_dir[256];
 int fscroll = 0;
 int fsel = -1;
 static char cwd_str[256] = "";
@@ -39,7 +41,27 @@ static void add_ent(const char *name, int dir)
     nents++;
 }
 
+// The list can be read again while a file is being dragged (a copy or a
+// recording just finished): find the same file again, or let go of it.
+static void fdrag_follow(void)
+{
+    if (fdrag_idx < 0) return;
+    fdrag_idx = -1;
+    if (!strcmp(fdrag_dir, cwd_str))
+        for (int i = 0; i < nents; i++)
+            if (!strcmp(ents[i].name, fdrag_name)) fdrag_idx = i;
+    if (fdrag_idx < 0) fdrag_active = 0;
+}
+
+static void read_dir(void);
+
 void load_dir(void)
+{
+    read_dir();
+    fdrag_follow();
+}
+
+static void read_dir(void)
 {
     nents = 0;
     fscroll = 0;
@@ -278,6 +300,7 @@ static int clip_cut = 0;
 typedef struct { char from[PATH_LEN], to[PATH_LEN]; } CopyJob;
 static CopyJob *cj = NULL;
 static int cj_n = 0, cj_i = 0, cj_max = 0, cj_files = 0;
+static int cj_failed = 0, cj_short = 0;     // files that didn't copy; not everything fitted the list
 static FILE *cj_in = NULL, *cj_out = NULL;
 static u8 *cj_buf = NULL;
 static u32 cj_done = 0, cj_size = 0;
@@ -304,6 +327,7 @@ void clip_take(int cut)
 }
 
 // A free name for <name> in <dir>: NAME.EXT, NAME COPY.EXT, NAME COPY 2.EXT...
+// Never one that is taken: with none left, <out> is empty and using it fails.
 void free_name(char *out, size_t n, const char *dir, const char *name)
 {
     const char *dot = strrchr(name, '.');
@@ -312,7 +336,8 @@ void free_name(char *out, size_t n, const char *dir, const char *name)
     size_t dl = strlen(dir);
     const char *sep = (dl && dir[dl - 1] == '/') ? "" : "/";
     snprintf(out, n, "%s%s%s", dir, sep, name);
-    for (int k = 1; k < 100 && file_exists(out); k++) {
+    for (int k = 1; file_exists(out); k++) {
+        if (k > 9999) { out[0] = 0; return; }
         if (k == 1) snprintf(out, n, "%s%s%.*s COPY%s", dir, sep, base, name, ext);
         else snprintf(out, n, "%s%s%.*s COPY %d%s", dir, sep, base, name, k, ext);
     }
@@ -383,10 +408,11 @@ void clip_paste(void)
     if (!cj) cj = malloc(cj_max * sizeof(CopyJob));
     if (!cj_buf) cj_buf = malloc(32 * 1024);
     if (!cj || !cj_buf) { set_finder_msg("NOT ENOUGH MEMORY"); sound_beep(); return; }
-    cj_n = cj_i = cj_files = 0;
+    cj_n = cj_i = cj_files = cj_failed = 0;
     int ok = isdir ? cj_walk(clip_path, to, 0) : cj_add(clip_path, to);
     if (!ok && !cj_n) { set_finder_msg("COULDN'T COPY IT"); sound_beep(); return; }
-    if (!ok) set_finder_msg("TOO MANY FILES: COPYING SOME");
+    cj_short = !ok;
+    if (cj_short) set_finder_msg("TOO MANY FILES: COPYING SOME");
     du_set(DU_COPY, to, NULL);
     if (isdir) load_dir();
 }
@@ -399,8 +425,13 @@ int copy_tick(void)
         if (cj_i >= cj_n) {
             cj_n = 0;
             load_dir();
-            set_finder_msg(cj_files ? "COPIED" : "COPY FAILED");
-            if (cj_files) sound_tick(); else sound_beep();
+            char m[32];
+            if (!cj_files) snprintf(m, sizeof(m), "COPY FAILED");
+            else if (cj_failed) snprintf(m, sizeof(m), "%d COPIED, %d FAILED", cj_files, cj_failed);
+            else if (cj_short) snprintf(m, sizeof(m), "ONLY %d COPIED: TOO MANY", cj_files);
+            else snprintf(m, sizeof(m), "COPIED");
+            set_finder_msg(m);
+            if (cj_files && !cj_failed && !cj_short) sound_tick(); else sound_beep();
             return 1;
         }
         cj_in = fopen(cj[cj_i].from, "rb");
@@ -408,6 +439,7 @@ int copy_tick(void)
         if (!cj_in || !cj_out) {
             if (cj_in) fclose(cj_in);
             cj_in = NULL;
+            cj_failed++;
             cj_i++;
             return 0;
         }
@@ -418,12 +450,14 @@ int copy_tick(void)
     }
     size_t got = fread(cj_buf, 1, 32 * 1024, cj_in);
     int bad = got && fwrite(cj_buf, 1, got, cj_out) != got;
+    if (ferror(cj_in)) bad = 1;
     cj_done += (u32)got;
     if (got < 32 * 1024 || bad) {
         fclose(cj_in);
         if (fclose(cj_out) != 0) bad = 1;
         cj_in = cj_out = NULL;
-        if (bad) unlink(cj[cj_i].to);        // only our own half-made copy
+        if (cj_done != cj_size) bad = 1;     // it stopped early
+        if (bad) { unlink(cj[cj_i].to); cj_failed++; }   // only our own half-made copy
         else cj_files++;
         cj_i++;
     }
@@ -559,6 +593,8 @@ void click_finder(Window *wn, int cx, int cy)
         last_row_frame = frame;
         if (strcmp(ents[idx].name, "..") != 0) {
             fdrag_idx = idx;           // might become a drag to the trash
+            snprintf(fdrag_name, sizeof(fdrag_name), "%s", ents[idx].name);
+            snprintf(fdrag_dir, sizeof(fdrag_dir), "%s", cwd_str);
             fdrag_active = 0;
             fdrag_sx = cx;
             fdrag_sy = cy;

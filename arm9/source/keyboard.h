@@ -29,6 +29,7 @@ extern int dlg_kind;
 
 void build_keys(void);
 int key_at(int tx, int ty);
+int type_char(char ch);
 void press_key(const Key *k);
 void render_bottom(int mode, int cx, int cy, int pressed);
 

@@ -267,7 +267,7 @@ int main(int argc, char **argv)
         if (pressed_key >= 0 && pressed_key == held_key && keys[pressed_key].c == '\b') {
             held_frames++;
             if (held_frames > 30 && (held_frames & 3) == 0)
-                note_type('\b');
+                type_char('\b');
         } else {
             held_frames = 0;
         }
@@ -388,7 +388,7 @@ int main(int argc, char **argv)
                 int dx = cx - fdrag_sx, dy = cy - fdrag_sy;
                 if (dx * dx + dy * dy > 16) fdrag_active = 1;
             } else {
-                if (fdrag_active && fdrag_idx < nents && over_trash(cx, cy))
+                if (fdrag_active && over_trash(cx, cy))
                     ask_delete(fdrag_idx);
                 fdrag_idx = -1;
                 fdrag_active = 0;
@@ -408,7 +408,7 @@ int main(int argc, char **argv)
         if (pad_painting) redraw_top = redraw_bot = 1;
         if (moved && mode == MODE_PAD) redraw_bot = 1;
         if (pressed_key != prev_pressed) redraw_bot = 1;
-        if (held_frames > 30) redraw_top = 1;          // DEL repeat edits the note
+        if (held_frames > 30) redraw_top = 1;          // DEL repeat edits what's in front
         if ((frame & 15) == 0 || launch_wait) redraw_top = 1;
         prev_cx = cx;
         prev_cy = cy;

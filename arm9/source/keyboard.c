@@ -94,6 +94,27 @@ int unl_hold = 0;   // frames A and B have been held, while asking for Unlaunch
 char dlg_info[5][56];
 int dlg_kind = DLGK_NONE;
 
+// Send one typed character to whatever is in front. Returns 0 when nothing
+// there takes typing, so it never ends up in a note that can't be seen.
+int type_char(char ch)
+{
+    if (dlg_kind == DLGK_RENAME) { ren_type(ch); return 1; }
+    if (dlg_kind == DLGK_PASSWORD) { pw_type(ch); return 1; }
+    if (dlg_kind != DLGK_NONE || confirm_open) return 0;
+    Window *fw = front_win();
+    if (!fw) return 0;
+    if (is_notes(fw)) { note_type(ch); return 1; }
+    if (is_web(fw)) { web_type(ch); return 1; }
+    if (is_poppol(fw)) { pp_type(ch); return 1; }
+    if (is_calc(fw)) {
+        if (ch == 'c' || ch == 'C') ch = 'C';
+        else if (ch == 'x' || ch == 'X') ch = '*';
+        calc_key(ch);
+        return 1;
+    }
+    return 0;
+}
+
 void press_key(const Key *k)
 {
     if (k->c == KC_PAGE_ABC || k->c == KC_PAGE_123 || k->c == KC_PAGE_SYM) {
@@ -119,31 +140,7 @@ void press_key(const Key *k)
         if (shift_state == 1) shift_state = 0;
         return;
     }
-    if (dlg_kind == DLGK_RENAME || dlg_kind == DLGK_PASSWORD) {
-        if (dlg_kind == DLGK_RENAME) ren_type(ch);
-        else pw_type(ch);
-        if (shift_state == 1) shift_state = 0;
-        return;
-    }
-    Window *fw = front_win();
-    if (fw && is_web(fw)) {
-        web_type(ch);
-        if (shift_state == 1) shift_state = 0;
-        return;
-    }
-    if (fw && is_poppol(fw)) {
-        pp_type(ch);
-        if (shift_state == 1) shift_state = 0;
-        return;
-    }
-    if (fw && is_calc(fw)) {
-        if (ch == 'c' || ch == 'C') ch = 'C';
-        else if (ch == 'x' || ch == 'X') ch = '*';
-        calc_key(ch);
-        if (shift_state == 1) shift_state = 0;
-        return;
-    }
-    note_type(ch);
+    if (!type_char(ch)) sound_beep();               // nothing here takes typing
     if (shift_state == 1) shift_state = 0;
 }
 

@@ -16,6 +16,7 @@
 #include <malloc.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <math.h>
 #include <ctype.h>
 #include "icons.h"
 #include "launch.h"             // .nds staging and hand-off

@@ -41,6 +41,7 @@ u8 arc_kind_of(const char *path);
 int file_exists(const char *p);
 const char *arc_play_game(Game *g, u8 k);
 void arcade_play(int i);
+int arcade_play_path(const char *path);
 void arc_clamp_scroll(const Window *wn);
 void at_keep_visible(const Window *wn);
 void draw_arcade_body(const Window *wn);
