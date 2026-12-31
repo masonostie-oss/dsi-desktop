@@ -3,6 +3,7 @@
 The full list, app by app. The [README](../README.md) has the short version.
 
 - Top screen: menu bar, desktop with icons and a wallpaper, arrow cursor
+- Desktop icons: double-click to open one, or hold L (or A) on it and move the pointer to put it somewhere else. It lands on the nearest free place and stays there (ICON_ lines in the settings file). VIEW > TIDY UP ICONS puts them all back
 - Draggable windows with a striped title bar and close box
 - Up to two windows open at once. Click a window to bring it to the front; opening a third closes the one at the back
 - Bottom screen: an on-screen keyboard laid out like a phone's: letters on the first page; 123 for numbers and common punctuation; #+= for the rest. SHIFT works as before: tap once for one capital, twice quickly for caps lock. A strip of arrow keys sits above the letters to move the Notebook's cursor, and the letter you're pressing pops up above your finger. There's also an absolute-position trackpad, with a KEYS/PAD tab to switch

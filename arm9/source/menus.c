@@ -17,7 +17,8 @@ static const MenuItem mi_view[]  = { { "DRIVES", MA_DRIVES }, { "NOTEBOOK", MA_N
                                      { "PAINT", MA_PAINT }, { "VOICE MEMOS", MA_MEMOS },
                                      { "FILE TRANSFER", MA_XFER },
                                      { "CAMERA", MA_CAMERA },
-                                     { "TRASH", MA_TRASH }, { "SETTINGS", MA_SETTINGS } };
+                                     { "TRASH", MA_TRASH }, { "SETTINGS", MA_SETTINGS },
+                                     { "TIDY UP ICONS", MA_TIDY } };
 static const MenuItem mi_spec[]  = { { "PLAY/PAUSE MUSIC", MA_MUSIC_PAUSE }, { "NEXT SONG", MA_MUSIC_NEXT },
                                      { "EMPTY TRASH...", MA_EMPTY_TRASH }, { "TAKE SCREENSHOT (L+R)", MA_SCREENSHOT },
                                      { "LEAVE DESKTOP...", MA_LEAVE }, { "SHUT DOWN", MA_SHUTDOWN } };

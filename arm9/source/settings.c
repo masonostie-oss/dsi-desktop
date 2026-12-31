@@ -53,6 +53,11 @@ void settings_load(void)
             if (sscanf(line, "UISOUNDS=%d", &v) == 1) ui_sounds = v ? 1 : 0;
             if (sscanf(line, "CHIME=%d", &v) == 1) startup_chime = v ? 1 : 0;
             if (sscanf(line, "TZ=%d", &v) == 1 && v >= -12 * 60 && v <= 14 * 60) { tz_min = v; tz_known = 1; }
+            char ic[16];
+            int ix, iy;
+            if (sscanf(line, "ICON_%15[A-Z]=%d,%d", ic, &ix, &iy) == 3)
+                for (int i = 0; i < NUM_ICONS; i++)
+                    if (!strcmp(ic, icons[i].name)) { icons[i].x = ix; icons[i].y = iy; }
             int a, h, m, on;
             if (sscanf(line, "ALARM%d=%d:%d,%d", &a, &h, &m, &on) == 4 && a >= 1 && a <= NALARMS &&
                 h >= 0 && h < 24 && m >= 0 && m < 60) {
@@ -62,6 +67,7 @@ void settings_load(void)
             }
         }
         fclose(f);
+        icons_check();
     }
     apply_volume();
     sound_set_ui(ui_sounds);
@@ -82,6 +88,8 @@ void settings_save(void)
     if (wall == WP_PICTURE) fprintf(f, "WALLPIC=%s\n", wall_pic);
     for (int i = 0; i < NALARMS; i++)
         fprintf(f, "ALARM%d=%02d:%02d,%d\n", i + 1, alarms[i].h, alarms[i].m, alarms[i].on);
+    for (int i = 0; i < NUM_ICONS; i++)
+        if (icon_moved(i)) fprintf(f, "ICON_%s=%d,%d\n", icons[i].name, icons[i].x, icons[i].y);
     safe_commit(f, p);
 }
 

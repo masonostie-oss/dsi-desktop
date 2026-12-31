@@ -302,6 +302,7 @@ static void menu_do(int action)
         case MA_SELECT_ALL: note_select_all(); break;
         case MA_UNDO_DRAWING: paint_undo(); break;
         case MA_EMPTY_TRASH: ask_empty_trash(); break;
+        case MA_TIDY:       icons_tidy(); settings_save(); sound_tick(); break;
         case MA_TRASH:      open_window("TRASH"); break;
         case MA_SCREENSHOT: shot_pending = 1; break;
         case MA_RESTART:    restart_desktop(); break;

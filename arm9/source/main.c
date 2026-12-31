@@ -38,6 +38,7 @@ int main(int argc, char **argv)
     keysSetRepeat(20, 4);
     cursor_init();
     sound_init();
+    icons_tidy();
     settings_load();
     if (wall == WP_PICTURE && !(sd_ok && wall_pic[0] && wall_load(wall_pic))) wall = 0;
     theme_apply();
@@ -381,6 +382,9 @@ int main(int argc, char **argv)
                 dragging = 0;
             }
         }
+
+        // ---- dragging a desktop icon
+        if (idrag >= 0 && idrag_tick(cx, cy, (held & CLICK_KEYS) != 0)) redraw_top = 1;
 
         // ---- dragging a file to the trash
         if (fdrag_idx >= 0) {

@@ -208,7 +208,8 @@ void blit_icon(const u16 *icon, int x, int y, int invert)
         }
 }
 
-const Icon icons[] = {
+// Where the desktop icons live until they are moved.
+static const Icon icon_home[NUM_ICONS] = {
     { icon_hdd,    "DRIVES",  W - ICON_W - 12, MENU_H + 8 },
     { icon_trash,  "TRASH",   W - ICON_W - 12, H - ICON_H - 14 },
     { icon_notes,  "NOTEBOOK", 14, MENU_H + 8 },
@@ -220,19 +221,154 @@ const Icon icons[] = {
     { icon_listen, "LISTEN",  14, MENU_H + 92 },
     { icon_globe,  "WEB",     14, MENU_H + 120 },
 };
+Icon icons[NUM_ICONS];
+
+void icons_tidy(void) { memcpy(icons, icon_home, sizeof(icons)); }
+int icon_moved(int i) { return icons[i].x != icon_home[i].x || icons[i].y != icon_home[i].y; }
 
 int icon_hit(int i, int x, int y)
 {
-    return in_rect(x, y, icons[i].x - 2, icons[i].y - 2, ICON_W + 4, ICON_H + 12);
+    const Icon *ic = &icons[i];
+    int w = text_w(ic->name) + 2;
+    return in_rect(x, y, ic->x - 2, ic->y - 2, ICON_W + 4, ICON_H + 12) ||
+           in_rect(x, y, ic->x + ICON_W / 2 - w / 2, ic->y + ICON_H + 2, w, 8);
+}
+
+// How much of the screen an icon and its name take up.
+static void icon_box(const Icon *ic, int *x0, int *x1)
+{
+    int half = text_w(ic->name) / 2 + 2;
+    if (half < ICON_W / 2 + 1) half = ICON_W / 2 + 1;
+    *x0 = ic->x + ICON_W / 2 - half;
+    *x1 = ic->x + ICON_W / 2 + half;
+}
+#define ICON_BOX_H (ICON_H + 10)
+
+// Would icon i at (x, y) be on the screen, below the menu bar and clear of
+// the others?
+static int icon_fits(int i, int x, int y)
+{
+    Icon me = icons[i];
+    int a0, a1, b0, b1;
+    me.x = x; me.y = y;
+    icon_box(&me, &a0, &a1);
+    if (a0 < 0 || a1 >= W || y < MENU_H + 2 || y + ICON_BOX_H > H) return 0;
+    for (int k = 0; k < NUM_ICONS; k++) {
+        if (k == i) continue;
+        icon_box(&icons[k], &b0, &b1);
+        if (a0 <= b1 && b0 <= a1 && y < icons[k].y + ICON_BOX_H && icons[k].y < y + ICON_BOX_H) return 0;
+    }
+    return 1;
+}
+
+// Put icon i down at (x, y), or at the nearest free place to it.
+void icon_drop(int i, int x, int y)
+{
+    if (x < 0) x = 0;
+    if (x > W) x = W;
+    if (y < 0) y = 0;
+    if (y > H) y = H;
+    for (int r = 0; r <= W; r++) {             // rings around it, growing
+        int best = 1 << 30, bx = 0, by = 0;
+        for (int dy = -r; dy <= r; dy++)
+            for (int dx = -r; dx <= r; dx += (dy == -r || dy == r || !r) ? 1 : 2 * r) {
+                int d = dx * dx + dy * dy;
+                if (d < best && icon_fits(i, x + dx, y + dy)) { best = d; bx = x + dx; by = y + dy; }
+            }
+        if (best < 1 << 30) { icons[i].x = bx; icons[i].y = by; return; }
+    }
+}
+
+// After reading saved places: anything off the screen or on top of another
+// icon goes to the nearest free place.
+void icons_check(void)
+{
+    for (int i = 0; i < NUM_ICONS; i++)
+        if (!icon_fits(i, icons[i].x, icons[i].y)) icon_drop(i, icons[i].x, icons[i].y);
+}
+
+// How light the wallpaper under this box is, 0 (black) to 31 (white). It asks
+// the screen's own palette, so it is right for every theme and for photos.
+static int light_under(int x, int y, int w, int h)
+{
+    int sum = 0, n = 0;
+    for (int j = y; j < y + h; j += 2)
+        for (int i = x; i < x + w; i++) {
+            if (i < 0 || i >= W || j < 0 || j >= H) continue;
+            u16 c = BG_PALETTE[dst[j * W + i]];
+            sum += 5 * (c & 31) + 9 * ((c >> 5) & 31) + 2 * ((c >> 10) & 31);
+            n++;
+        }
+    return n ? sum / (16 * n) : 31;
+}
+
+// Which dots of an icon belong to it: everything the white around it can't
+// reach. Row j, column i is bit i + 1 of mask[j + 1]; the rim is empty.
+static void icon_shape(const u16 *bits, u16 mask[ICON_H + 2])
+{
+    u16 out[ICON_H + 2], ink[ICON_H + 2] = { 0 };
+    const u16 all = (1 << (ICON_W + 2)) - 1;
+    for (int j = 0; j < ICON_H; j++)
+        for (int i = 0; i < ICON_W; i++)
+            if ((bits[j] >> (ICON_W - 1 - i)) & 1) ink[j + 1] |= 2 << i;
+    for (int j = 0; j < ICON_H + 2; j++) out[j] = (j == 0 || j == ICON_H + 1) ? all : 1 | (2 << ICON_W);
+    for (int again = 1; again;) {
+        again = 0;
+        for (int j = 0; j < ICON_H + 2; j++) {
+            u16 v = out[j] | (out[j] << 1) | (out[j] >> 1);
+            if (j) v |= out[j - 1];
+            if (j <= ICON_H) v |= out[j + 1];
+            v &= all & ~ink[j];
+            if (v & ~out[j]) { out[j] |= v; again = 1; }
+        }
+    }
+    for (int j = 0; j < ICON_H + 2; j++) mask[j] = all & ~out[j];
+}
+
+// An icon with nothing behind it: only its own dots, with a thin rim where
+// the wallpaper is too dark for a black outline.
+static void blit_icon_clear(const u16 *bits, int x, int y, int invert, int rim)
+{
+    u16 m[ICON_H + 2];
+    icon_shape(bits, m);
+    for (int j = 0; j < ICON_H + 2; j++) {
+        u16 near = m[j] | (m[j] << 1) | (m[j] >> 1);
+        u16 up = j ? m[j - 1] : 0, dn = j <= ICON_H ? m[j + 1] : 0;
+        near |= up | dn;
+        for (int i = 0; i < ICON_W + 2; i++) {
+            if ((m[j] >> i) & 1) {
+                u8 c = icon_px(bits, i - 1, j - 1);
+                if (invert && colour_ui()) c = c == WHITE ? HI : c == HI ? WHITE : c;
+                else if (invert) c = c == BLACK ? WHITE : BLACK;
+                px(x + i - 1, y + j - 1, c);
+            } else if ((rim || (invert && !colour_ui())) && ((near >> i) & 1)) {
+                px(x + i - 1, y + j - 1, invert && !colour_ui() && !rim ? BLACK : WHITE);
+            }
+        }
+    }
 }
 
 void draw_icon_with_label(const Icon *ic, int selected)
 {
-    blit_icon(ic->bits, ic->x, ic->y, selected);
-
     int w = text_w(ic->name);
     int lx = ic->x + ICON_W / 2 - w / 2;
     int ly = ic->y + ICON_H + 3;
-    rect(lx - 1, ly - 1, w + 2, 7, selected ? BLACK : WHITE);
-    text(lx, ly, ic->name, selected ? WHITE : BLACK);
+    int rim = light_under(ic->x, ic->y, ICON_W, ICON_H) < 21;
+    // white letters on a dark wallpaper; photos turn dark sooner, their
+    // colours are busier than a pattern's
+    int dark = light_under(lx, ly, w, 5) < (wall == WP_PICTURE ? 18 : 12);
+
+    blit_icon_clear(ic->bits, ic->x, ic->y, selected, rim);
+    if (selected) {
+        rect(lx - 1, ly - 1, w + 2, 7, colour_ui() ? HI : dark ? WHITE : BLACK);
+        text(lx, ly, ic->name, !colour_ui() && dark ? BLACK : WHITE);
+        return;
+    }
+    // the letters with a thin edge of the other colour, and nothing else
+    u8 ink = dark ? WHITE : BLACK, edge = dark ? BLACK : WHITE;
+    text(lx + 1, ly, ic->name, edge);
+    text(lx - 1, ly, ic->name, edge);
+    text(lx, ly + 1, ic->name, edge);
+    text(lx, ly - 1, ic->name, edge);
+    text(lx, ly, ic->name, ink);
 }

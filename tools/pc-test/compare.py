@@ -20,6 +20,7 @@ def script(seed):
         elif k<.78: o.append('tap %d %d %d'%(r.randrange(256),r.randrange(192),r.choice([2,3,40])))
         elif k<.88: o.append('key %s %d'%(r.choice(['A','B','Y','SELECT','START','L+R','LEFT','DOWN','A+B','R','LID']),r.choice([2,2,3,35,60])))
         elif k<.94: o+=['move %d %d'%(r.randrange(40,230),r.randrange(30,150)),'down','dragto %d %d'%(r.randrange(256),r.randrange(192)),'up']
+        elif k<.97: o+=['move %d %d'%run.IC[r.choice(list(run.IC))],'down','dragto %d %d'%(r.randrange(256),r.randrange(192)),'up','wait 30']
         else: o.append('wait %d'%r.choice([10,60,200]))
         if i%4==3: o.append('shot %04d'%i)
     return run.expand('\n'.join(o))

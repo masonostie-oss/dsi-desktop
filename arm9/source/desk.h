@@ -27,6 +27,7 @@ extern int finder_msg_until;
 extern int dragging;
 extern int drag_dx;
 extern int drag_dy;
+extern int idrag;
 extern int last_row;
 extern int last_row_frame;
 
@@ -39,6 +40,7 @@ void desk_mem_init(void);
 void cursor_init(void);
 void cursor_place(int cx, int cy, int show);
 void render_top(int cx, int cy, int sel);
+int idrag_tick(int cx, int cy, int held);
 void click(int cx, int cy, int *sel);
 int power_tick(u32 held, u32 down);
 
