@@ -109,6 +109,7 @@ With Docker: `docker run --rm -v $PWD:/work -w /work skylyrac/blocksds:slim-v2.1
 | `arm9/source/net.c`, `web.c`, `xfer.c` | Wi-Fi, the web browser, and File Transfer's web server |
 | `arm9/source/launch.c`, `loader/` | Starting other .nds programs |
 | `arm7/source/main.c` | The ARM7: clock, lights, camera, microphone and Wi-Fi |
+| `tools/pc-test/` | Runs the desktop on a PC, to test and take screenshots |
 | `tools/poppol-kit/` | Python kit to train PopPol's brain (PyTorch) |
 | `docs/` | The full feature list and screenshots |
 
