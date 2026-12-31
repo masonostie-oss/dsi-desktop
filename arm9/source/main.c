@@ -190,7 +190,8 @@ int main(int argc, char **argv)
         if (pb_busy) {
             int b = brain_tick();
             if (!pb_busy) brain_done(b);
-            if (find_win("POPPOL") >= 0) redraw_top = 1;
+            // the time is better spent thinking than drawing the same picture
+            if ((!pb_busy || (frame & 7) == 0) && find_win("POPPOL") >= 0) redraw_top = 1;
         }
         if (tip_tick()) redraw_top = 1;
 

@@ -396,6 +396,11 @@ static void brain_setup(void)
     }
 }
 
+// What he settled on for the last few questions, so asking again is instant.
+static struct { u32 q; int pick; } pb_kept[16];
+static int pb_kept_at = 0, pb_known = -1;
+static u32 pb_sum = 0;
+
 static int brain_start(const char *q)
 {
     if (!pb_ok || pb_busy) return 0;
@@ -405,6 +410,10 @@ static int brain_start(const char *q)
     pp_fix_typos(fixed);
     pb_n = ppm_encode_question(&pb_model, fixed, pb_ids, PPM_MAXCTX - 1, NULL, 0);
     if (pb_n < 2) return 0;
+    pb_sum = sum_of(pb_ids, (size_t)pb_n * sizeof(pb_ids[0]));
+    pb_known = -1;
+    for (int i = 0; i < 16; i++)
+        if (pb_kept[i].q == pb_sum && pb_kept[i].pick > 0) pb_known = pb_kept[i].pick;
     pb_pos = 0;
     pb_op = 0;
     pb_frames = 0;
@@ -413,12 +422,15 @@ static int brain_start(const char *q)
     return 1;
 }
 
-// Runs the brain for about half a frame (or one step at least).
+// Runs the brain for about half a frame, or most of one while he is in front.
 // Returns the entry it picked once done, or -1 while still thinking.
 int brain_tick(void)
 {
     if (!pb_busy) return -1;
     pb_frames++;
+    if (pb_known > 0) { pb_busy = 0; return pb_known; }
+    Window *fw = front_win();
+    int room = fw && is_poppol(fw) ? 200 : 140;      // of the 263 lines in a frame
     int v0 = REG_VCOUNT, ops = ppm_ops(&pb_model);
     for (;;) {
         ppm_op(&pb_model, pb_op);
@@ -432,13 +444,18 @@ int brain_tick(void)
                     if (pb_model.words[i][0] != '@') continue;
                     if (best < 0 || lg[i] > lg[best]) best = i;
                 }
+                if (best > 0) {
+                    pb_kept[pb_kept_at].q = pb_sum;
+                    pb_kept[pb_kept_at].pick = best;
+                    pb_kept_at = (pb_kept_at + 1) & 15;
+                }
                 return best;
             }
             ppm_begin(&pb_model, pb_ids[pb_pos], pb_pos, pb_pos == pb_n - 1);
         }
         int used = REG_VCOUNT - v0;
         if (used < 0) used += 263;
-        if (used > 140) return -1;
+        if (used > room) return -1;
     }
 }
 
