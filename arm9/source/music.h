@@ -20,6 +20,7 @@ void music_close(void);
 int  music_update(void);                  // once a frame; 1 = the song ended
 void music_keepalive(void);               // top up during long jobs
 int  music_state(void);
+const char *music_path(void);             // the file that is open, or ""
 u32  music_pos(void);                     // frames played so far
 u32  music_len(void);                     // frames in the song
 u32  music_rate(void);                    // frames per second

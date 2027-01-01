@@ -2,3 +2,8 @@ build/
 *.nds
 *.elf
 *.map
+__pycache__/
+
+# what tools/pc-test leaves where it is run
+/out/
+/cards/

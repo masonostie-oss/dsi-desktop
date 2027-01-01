@@ -1,0 +1,26 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      # Same BlocksDS every time, so a build only changes when the code does.
+      - name: Build dsi-desktop.nds
+        run: docker run --rm -v "$PWD:/work" -w /work skylyrac/blocksds:slim-v2.1.0 make -j4
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dsi-desktop
+          path: dsi-desktop.nds
+          if-no-files-found: error

@@ -49,6 +49,11 @@ static const char default_tips[] =
 "if: open.DRIVES = 1\n"
 "say: To delete a file, hold L on it and drag it onto the Trash.\n"
 "\n"
+"@shortcuts\n"
+"on: open DRIVES\n"
+"if: open.DRIVES = 3\n"
+"say: Drag a file or folder from Drives onto the desktop to make a shortcut to it.\n"
+"\n"
 "@arcade\n"
 "on: open ARCADE\n"
 "if: open.ARCADE = 1\n"
@@ -283,10 +288,10 @@ void tips_init(const char *dir, tips_var_fn var)
         if (!text) {
             // first run: write the built-in tips so they can be edited
             // (pp_init has already made the folder)
-            FILE *w = fopen(path, "wb");
+            FILE *w = safe_open_w(path);
             if (w) {
                 fwrite(default_tips, 1, sizeof(default_tips) - 1, w);
-                fclose(w);
+                safe_commit(w, path);
             }
         }
     }

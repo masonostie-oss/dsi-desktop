@@ -353,7 +353,7 @@ static void do_tag(const char *tag, const char *tend, const char *base)
             n = tag_attr(p, tend, "value", &v);
             if (n > 0 && n < 40) { put_char('['); put_text(v, v + n); put_char(']'); }
         } else if (n < 0 || strncasecmp(v, "text", 4) == 0 || strncasecmp(v, "search", 6) == 0) {
-            put_str("[____]");
+            put_str("[can't type here]");
         }
     }
 }
@@ -396,7 +396,9 @@ void web_join(char *out, size_t n, const char *base, const char *rel)
 {
     while (*rel == ' ') rel++;
     if (strncmp(rel, "http://", 7) == 0 || strncmp(rel, "https://", 8) == 0 ||
-        strncmp(rel, "gemini://", 9) == 0) {
+        strncmp(rel, "gemini://", 9) == 0 ||
+        // the desktop's own links, on its own pages only
+        (strncmp(rel, "about:", 6) == 0 && strncmp(base, "about:", 6) == 0)) {
         snprintf(out, n, "%s", rel);
         return;
     }

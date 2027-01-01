@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 
 #include "poppol.h"
+#include "safefile.h"
 
 // ---------------------------------------------------------------- built-in facts
 // Written to facts.txt the first time, so it can be edited in Notebook.
@@ -210,7 +211,7 @@ static const char default_facts[] =
 "\n"
 "@theme\n"
 "ask: change the theme | change the colors | dark mode | change the look\n"
-"say: Open Settings and tap LOOK, then tap THEME. There's Classic Mac, DSi Retro, Cyber Terminal and OWL Mono.\n"
+"say: Open Settings and tap LOOK, then tap THEME. There's Classic Mac, DSi Retro, Cyber Terminal, OWL Mono and Ostie Works.\n"
 "\n"
 "@copy-paste\n"
 "ask: copy a file | move a file | paste a file | copy and paste | cut a file\n"
@@ -692,7 +693,7 @@ int pp_init(const pp_host_t *h, const char *dir)
     if (dir) {
         char path[160];
         snprintf(path, sizeof(path), "%sfacts.txt", dir);
-        FILE *f = fopen(path, "rb");
+        FILE *f = safe_open_r(path);
         if (f && file_is_old_default(f)) {
             // the C11 facts, never edited: swap in the bigger built-in set
             fclose(f);
@@ -705,10 +706,10 @@ int pp_init(const pp_host_t *h, const char *dir)
             size_t dl = strlen(d);
             if (dl > 1 && d[dl - 1] == '/') d[dl - 1] = 0;
             mkdir(d, 0777);
-            FILE *w = fopen(path, "wb");
+            FILE *w = safe_open_w(path);
             if (w) {
                 fwrite(default_facts, 1, sizeof(default_facts) - 1, w);
-                fclose(w);
+                safe_commit(w, path);
             }
         } else {
             fseek(f, 0, SEEK_END);
